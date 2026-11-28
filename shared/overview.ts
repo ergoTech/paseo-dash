@@ -23,12 +23,13 @@ export const overviewInput = z.object({
  * end is the normal one, not a failure, yet only a person moves the task on), and work to decide on:
  * a PR/MR `closed` without a merge, `merged` without the task done (`qa` instead when its agent is gone
  * and only a recorded QA card's run is left), `accept` for a task in review with no PR/MR. A task in review whose PR/MR is open waits for its merge on the forge and is listed under
- * `review` instead. In a project this machine reconciles (server/reconcile) the open PR/MRs are also one
+ * `review` instead. A task whose PR/MRs, in whatever repositories, are part merged and part still open
+ * is `partial`, with each as a link, unless its agent is at work or waits on its own question. In a project this machine reconciles (server/reconcile) the open PR/MRs are also one
  * `merge` list, in the order to merge them, each with its own blockers, and every other card the rule
  * left open is a `reconcile` group, cards that wait for the same thing together, each with the links to
  * what the decision rests on.
  */
-export const NEEDS_KINDS = ["permission", "question", "failed", "sync", "answer", "subagent", "stopped", "checkout", "closed", "merged", "accept", "qa", "merge", "reconcile"] as const;
+export const NEEDS_KINDS = ["permission", "question", "failed", "sync", "answer", "subagent", "stopped", "checkout", "closed", "partial", "merged", "accept", "qa", "merge", "reconcile"] as const;
 export type NeedsKind = (typeof NEEDS_KINDS)[number];
 
 /**

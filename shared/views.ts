@@ -4,6 +4,7 @@ import { otherChat, subAgent } from "./chats.ts";
 import { liveOverlap } from "./live.ts";
 import { mergedPr } from "./board.ts";
 import { GLYPHS } from "./map.ts";
+import { cardPrs } from "./card-prs.ts";
 
 /**
  * Reads for the dashboard's own screens (04-ux.md, Surfaces). God Mode has its own, shorter reads
@@ -111,6 +112,8 @@ export const taskViewRpc = defineRpc({
      * created, as this machine last read them (03-model.md, Work merged outside the dashboard).
      */
     merged: z.array(mergedPr),
+    /** With a run whose PR/MRs reach more than its own: each, in every repository, and how many are merged. */
+    prs: cardPrs.optional(),
     /** Merged PR/MRs that name the task in their description only: shown with a link, never as its merged work. */
     mentioned: z.array(z.object({ label: z.string(), url: z.string() })).optional(),
     /** With a live run: what it waits on (shared/overview.ts WAIT_STATES) and the fact; null without one. */

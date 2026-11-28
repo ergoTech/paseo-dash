@@ -12,7 +12,8 @@ import { type MatchedBy, namedIds } from "../tracker/merged.ts";
  * or plans on its branch. A mention in a description is never enough.
  */
 
-export type Way = MatchedBy | "run";
+/** `sub_agent`: from the branch of a checkout a sub-agent of the run worked in (tracker/card-ties.ts). */
+export type Way = MatchedBy | "run" | "sub_agent";
 
 export interface TieIndex {
   /** PR/MR (by prKey) → the cards whose run reported it, and those that link it. */

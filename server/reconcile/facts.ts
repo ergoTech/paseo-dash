@@ -34,6 +34,11 @@ export interface PrFact {
   elsewhere: boolean;
   /** The branch's tip when commits were pushed after the merge, "" when none were or it could not be told. */
   pushedAfter: string;
+  /**
+   * Set for a PR/MR of another repository than the card's project (spread.ts): tied to the card
+   * already, never proof enough to close it, and merged into `target` of its own repository.
+   */
+  repo?: { target: string };
 }
 
 /** Ties by which a card names a PR/MR as part of its work, whether or not it is the card's alone. */
@@ -46,7 +51,8 @@ const NAMED: Way[] = ["run", "link", "branch", "id_in_branch", "closes_issue"];
  * that names the card in its title and landed in another branch. A merged one that is another card's,
  * on a branch they share, is that card's to verify.
  */
-export const named = (pr: Pick<PrFact, "own" | "ways" | "state" | "theirs" | "elsewhere">): boolean =>
+export const named = (pr: Pick<PrFact, "own" | "ways" | "state" | "theirs" | "elsewhere" | "repo">): boolean =>
+  Boolean(pr.repo && pr.state !== "closed") ||
   !(pr.state === "merged" && pr.theirs) &&
   (pr.own || pr.elsewhere || pr.ways.some((way) => NAMED.includes(way)) || ((pr.state === "open" || pr.state === "draft") && pr.ways.includes("id_in_title")));
 
@@ -131,3 +137,7 @@ export interface CardFacts {
 }
 
 export const merged = (facts: CardFacts) => facts.prs.filter((pr) => pr.state === "merged");
+
+/** Whether a merged PR/MR is in the branch work is merged into where it lives: the card's trunk, or its repository's. */
+export const inTarget = (pr: Pick<PrFact, "base" | "repo">, trunk: string): boolean =>
+  pr.repo ? !pr.repo.target || !pr.base || pr.base === pr.repo.target : Boolean(trunk) && pr.base === trunk;

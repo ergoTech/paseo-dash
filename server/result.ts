@@ -10,6 +10,7 @@ import type { PaseoApi } from "./paseo.ts";
 import { type CommandRunner, forgeOf, systemCommand } from "./tracker/forge.ts";
 import { prDetails } from "./tracker/details.ts";
 import { stoppedReading } from "./reconcile/stopped.ts";
+import { cardPrsView, partialText } from "./tracker/card-prs.ts";
 
 /**
  * Reviewing a task's result from the task screen (04-ux.md, Review and close): what its PR/MR holds
@@ -26,6 +27,8 @@ type SendBack = RpcOutput<typeof tasksSendBackRpc>;
 
 /** How long a read of a gone agent's card waits for its forge, before the PR/MR itself is read (Paseo stops waiting at 30 s). */
 const GONE_WAIT_MS = 12_000;
+/** How long it waits, beside that, for the card's PR/MRs across repositories. */
+const SPREAD_WAIT_MS = 12_000;
 
 /** The run's own PR/MR: the tracker's view of the live run, else the run's recorded one. */
 function runUrl(ctx: WriteContext, task: Task): string {
@@ -58,22 +61,29 @@ async function readResult(ctx: WriteContext, asked: string, run: CommandRunner):
   const { found } = resolveTaskForRead([...ctx.dashboard.spaces.values()], asked);
   if (!found.ok) return { result: answer({ error: found.error }) };
   const { entity: task, space } = found.value;
+  const spreading = ctx.dashboard.cards.within(space, task, SPREAD_WAIT_MS);
+  /** The card's PR/MRs of every repository go with every answer about the task, its own unread or not. */
+  const all = async (fields: Partial<TaskResult>) => {
+    await spreading;
+    const prs = cardPrsView(ctx.dashboard.cards.latest(space, task));
+    return answer({ ...fields, ...(prs ? { prs } : {}) });
+  };
   // A card whose agent is gone may not have been read yet: ask before saying there is no PR/MR.
   if (!resultUrl(ctx, task) && ctx.dashboard.reconciler.stoppedHold(space, task, ctx.host ?? localHost())) await ctx.dashboard.reconciler.readNow(space, task, GONE_WAIT_MS);
   const url = resultUrl(ctx, task);
-  if (!url) return { task, result: answer({}) };
+  if (!url) return { task, result: await all({}) };
   const project = task.project ? space.sync.plan.space?.projects[task.project] : undefined;
   const projectId = task.project ? space.record.mapping[task.project] : undefined;
   const root = projectId ? ctx.dashboard.projectRoots.get(projectId) : undefined;
   const link = { url, label: "", title: "", state: "", base: "", head: "" };
-  if (!project || !root) return { task, result: answer({ pr: link, error: `Project ${task.project ?? "(none)"} has no checkout on this Mac, so its forge cannot be asked; open the link instead.` }) };
+  if (!project || !root) return { task, result: await all({ pr: link, error: `Project ${task.project ?? "(none)"} has no checkout on this Mac, so its forge cannot be asked; open the link instead.` }) };
   const forge = forgeOf(project.remote);
   try {
     const details = await prDetails(root, project.remote, url, run);
     const { changes, checks, review, merge: _merge, merged_at: _at, merge_sha: _sha, head_sha: _head, created_at: _created, fork: _fork, verified: _verified, ...pr } = details;
-    return { task, forge, result: answer({ pr, changes, checks, review }) };
+    return { task, forge, result: await all({ pr, changes, checks, review }) };
   } catch (error) {
-    return { task, forge, result: answer({ pr: link, error: String((error as Error)?.message ?? error) }) };
+    return { task, forge, result: await all({ pr: link, error: String((error as Error)?.message ?? error) }) };
   }
 }
 
@@ -109,6 +119,7 @@ export async function taskChecks(ctx: WriteContext, input: RpcInput<typeof tasks
     checks_url: checksUrl,
     pr_title: pr?.title ?? "",
     read_at: result.read_at,
+    ...(result.prs ? { prs: result.prs } : {}),
     error: result.error && url && !result.error.includes(url) ? `${result.error.replace(/[.\s]*$/, ".")} Link: ${url}` : result.error,
   };
 }
@@ -155,7 +166,10 @@ export async function acceptCheck(ctx: WriteContext, input: RpcInput<typeof acce
       : !local && task.run_host && task.run_host !== localHost()
         ? `its agent on ${task.run_host} keeps running; stop it in its chat if it should`
         : "no agent of it runs on this Mac";
-  return { ...held, result: resultLine(await readResult(ctx, task.id, run)), agent, error: "" };
+  const read = await readResult(ctx, task.id, run);
+  // Accepting a card with part of its PR/MRs still open is said before it is confirmed.
+  const partial = partialText(ctx.dashboard.cardPrsOf(task));
+  return { ...held, result: [resultLine(read), partial].filter(Boolean).join("; "), agent, error: "" };
 }
 
 /**

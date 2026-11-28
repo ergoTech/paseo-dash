@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { readJsonFile, writeJsonFile } from "../json-file.ts";
+import type { Way } from "../reconcile/ties.ts";
 
 /**
  * Runtime state of the runs started on this machine (`plugin-data/dashboard/runs.json`, 0600): the
@@ -54,6 +55,39 @@ const adoptedSchema = z.object({
 });
 export type Adopted = z.output<typeof adoptedSchema>;
 
+/** A checkout a sub-agent of the run worked in: its Paseo project, that project's main checkout and its branch. */
+const subCheckoutSchema = z.object({ projectId: z.string(), root: z.string(), branch: z.string(), remote: z.string().optional() });
+export type SubCheckout = z.output<typeof subCheckoutSchema>;
+
+/** One PR/MR of a card in any repository, as its last reading had it (tracker/card-prs.ts). */
+const cardPrSchema = z.object({
+  url: z.string(),
+  /** "#7", "!412". */
+  label: z.string(),
+  /** The label in the card's own project, else with the repository's path: "acme/gateway!6". */
+  name: z.string(),
+  /** In the card's own project's repository. */
+  home: z.boolean(),
+  /** Its repository's path, `acme/gateway`. */
+  repo: z.string(),
+  state: z.enum(["open", "draft", "merged", "closed"]),
+  title: z.string(),
+  head: z.string(),
+  headSha: z.string(),
+  base: z.string(),
+  /** The branch work is merged into in its repository; "" when not known. */
+  target: z.string(),
+  mergeSha: z.string(),
+  mergedAt: z.string(),
+  createdAt: z.string(),
+  /** Null when not read; "none" also when every check was skipped or neutral. */
+  checks: z.object({ state: z.enum(["passing", "failing", "pending", "waiting", "none"]), passed: z.number(), failing: z.array(z.string()) }).nullable(),
+  review: z.string(),
+  merge: z.object({ state: z.enum(["yes", "no", "unknown"]), why: z.string() }),
+  ways: z.array(z.custom<Way>((value) => typeof value === "string")),
+});
+export type CardPr = z.output<typeof cardPrSchema>;
+
 const runSchema = z.object({
   run_id: z.string(),
   space: z.string(),
@@ -107,6 +141,13 @@ const runSchema = z.object({
    * decide whether it still holds (server/needs.ts).
    */
   waitingOn: z.object({ kind: z.enum(["ci", "review", "subagent", "user"]), note: z.string().optional(), at: z.string() }).optional(),
+  /** The checkouts the run's sub-agents worked in, kept past their agents: their PR/MRs are the card's (tracker/card-prs.ts). */
+  subCheckouts: z.array(subCheckoutSchema).optional(),
+  /** The run had more sub-agents than are followed. */
+  subAgentsCut: z.boolean().optional(),
+  /** The card's PR/MRs of every repository as last read: one seen open is not forgotten over a restart. */
+  // A value that cannot be read is dropped: it never costs the whole file.
+  cardPrs: z.array(cardPrSchema).optional().catch(undefined),
   /** What Paseo last reported the agent runs with: its current mode and its effective effort ids. */
   reported: z.object({ modeId: z.string().optional(), effortId: z.string().optional() }).optional(),
 });

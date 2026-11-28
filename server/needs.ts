@@ -7,6 +7,7 @@ import { cut, localHost, localRun } from "./api/view.ts";
 import { landedText } from "./tracker/landed.ts";
 import { stoppedReading } from "./reconcile/stopped.ts";
 import { cardLabel, openCard } from "./qa-cards.ts";
+import { type CardPrReading, inOrder, isOpenPr, isPartial, names, partialText } from "./tracker/card-prs.ts";
 
 /**
  * One task's state as every read tells it (06-god-mode.md, One state in every read): what its run's
@@ -28,7 +29,7 @@ export interface Need {
   next: string;
   /** Since when it waits, ISO time, where known; else "". */
   since: string;
-  /** A `qa` wait's cards and the merged work behind it, as links. */
+  /** A `qa` wait's cards and the merged work behind it, or a partly merged card's PR/MRs, as links. */
   links?: { label: string; url: string }[];
 }
 
@@ -57,6 +58,14 @@ const NEXT = {
 } as const;
 
 export const SYNC_NEXT = NEXT.sync;
+
+/** The one step of a partly merged card. */
+export const partialNext = (reading: CardPrReading): string =>
+  `finish and merge ${names(reading.prs.filter(isOpenPr), true)}, or close what is not this card's work; release it to done only after that`;
+
+/** A partly merged card's PR/MRs as links, the open ones first. */
+export const prLinks = (reading: Pick<CardPrReading, "prs">): { label: string; url: string }[] =>
+  inOrder(reading.prs).filter((pr) => pr.state !== "closed").map((pr) => ({ label: `${pr.name} ${pr.state}`, url: pr.url }));
 
 export type { WaitState } from "../shared/overview.ts";
 
@@ -97,7 +106,8 @@ export function waitState(dashboard: Dashboard, task: Task, host = localHost(), 
   if (need?.kind === "checkout") return { state: "checkout", note: need.why };
   // Merged work of a card whose agent is stopped, QA's wait included: it is still stopped, and the note
   // says what is merged. With a sub-agent of it still open, the state below says that instead.
-  if ((need?.kind === "merged" || need?.kind === "qa") && (run ? run.activity === "stopped" && !openSubAgents(dashboard.chats.of(run)).length : task.run_host === host)) return { state: run ? "stopped" : "record_lost", note: need.why };
+  if ((need?.kind === "merged" || need?.kind === "qa" || need?.kind === "partial") && (run ? run.activity === "stopped" && !openSubAgents(dashboard.chats.of(run)).length : task.run_host === host)) return { state: run ? "stopped" : "record_lost", note: need.why };
+  if (need?.kind === "partial" && run?.activity === "waiting") return { state: task.status === "review" ? "waiting_for_review" : "answer", note: need.why };
   if (need?.kind === "stopped") return { state: run ? "stopped" : "record_lost", note: need.why };
   if (need?.kind === "subagent") return { state: "subagent_open", note: need.why };
   if (need?.kind === "answer") return { state: run?.waitingOn?.kind !== "user" && /^blocked: /.test(task.progress_note ?? "") ? "blocked" : "answer", note: need.why };
@@ -253,6 +263,10 @@ export function needOf(dashboard: Dashboard, task: Task, host = localHost(), now
     const next = gone?.next ?? (chat.state === "closed" ? NEXT.subClosed : NEXT.sub);
     return { ...need("subagent", flat(`${subAgentWhy(chat)}${merged}`), next, run.activityAt), chatId: openSubAgents(chat)[0]!.id };
   }
+  // Part of its work merged and part still open: that is said, whatever else the merged part waits for.
+  const reading = dashboard.cardPrsOf(task);
+  const partial = isPartial(reading) ? reading : undefined;
+  if (gone?.partial) return { ...need("partial", flat(gone.why), gone.next, run?.activityAt ?? ""), links: gone.sources };
   if (gone?.qa) {
     const links = gone.qa.map(({ card }) => ({ label: cardLabel(card), url: card.url }));
     return { ...need("qa", flat(`Trello ${gone.qa.map(openCard).join("; ")}; ${gone.why}`), gone.next, run?.activityAt ?? ""), links: [...links, ...gone.sources] };
@@ -261,6 +275,11 @@ export function needOf(dashboard: Dashboard, task: Task, host = localHost(), now
   // Nothing merged, but work of it standing: the agent is gone all the same, and the step is that work.
   // A review whose run's own PR/MR is known waits for its merge as before.
   if (gone?.pending.length && (open || (!own && !task.run_pr))) return need("stopped", flat(gone.why), gone.next, run?.activityAt ?? "");
+  // An agent that asks, or waits on its sub-agents or checks, is heard first; one at work needs nobody yet.
+  const asks = run?.waitingOn?.kind === "user" || /^blocked: /.test(task.progress_note ?? "");
+  if (partial && !busy && !(open && run?.activity === "waiting" && (asks || idleWait(dashboard, run, now)))) {
+    return { ...need("partial", flat(partialText(partial)), partialNext(partial), run?.activityAt ?? ""), links: prLinks(partial) };
+  }
   if (own?.state === "merged") {
     const left =
       task.status === "review"
@@ -274,12 +293,15 @@ export function needOf(dashboard: Dashboard, task: Task, host = localHost(), now
     if (idleWait(dashboard, run, now)) return undefined;
     const blocked = /^blocked: /.test(task.progress_note ?? "") ? task.progress_note! : "";
     const said = run.waitingOn?.kind === "user" ? `it asks for your answer${run.waitingOn.note ? `: ${run.waitingOn.note}` : ""}` : "";
-    return need(
+    const answer = need(
       "answer",
       blocked ? `the agent is ${flat(blocked)}` : said ? flat(said) : run.lastMessage ? `the agent waits: ${flat(run.lastMessage)}` : "the agent finished its turn and waits for you",
-      "reply in the agent's chat; if the work is finished, release the task to done",
+      partial
+        ? `reply in the agent's chat; ${partialText(partial)}: release it to done only once those are merged or closed`
+        : "reply in the agent's chat; if the work is finished, release the task to done",
       run.activityAt,
     );
+    return partial ? { ...answer, links: prLinks(partial) } : answer;
   }
   if (own?.state === "closed" && !busy) {
     return need("closed", flat(`${own.label} ${own.note ?? "closed without a merge"}`), `reopen it or tell the agent ${talk(task, run)}; or release the task (to todo to start it again, or to canceled)`);

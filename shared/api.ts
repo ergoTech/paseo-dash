@@ -4,6 +4,7 @@ import { otherChat, runChat } from "./chats.ts";
 import { GLYPHS } from "./map.ts";
 import { ISSUE_URL_MAX } from "./issues.ts";
 import { PRIORITIES, QA_CARD_STATES, REQUIREMENT_KINDS } from "./model.ts";
+import { cardPrs } from "./card-prs.ts";
 
 /**
  * The plan's reads and writes, for the dashboard UI and for God Mode
@@ -169,6 +170,8 @@ export const tasksGetRpc = defineRpc({
     progress: z.string(),
     blocked_by: z.string(),
     pr: z.string(),
+    /** With a run whose PR/MRs reach more than its own: each, in every repository, and how many are merged. */
+    prs: cardPrs.optional(),
     chat_id: z.string(),
     /** For a run whose agent is stopped: what became of its chat, and its unarchived sub-agents. */
     chat: runChat.optional(),
@@ -464,6 +467,8 @@ export const tasksResultRpc = defineRpc({
     checks_url: z.string(),
     pr_title: z.string(),
     read_at: z.string(),
+    /** With a run whose PR/MRs reach more than its own: each, in every repository, and how many are merged. */
+    prs: cardPrs.optional(),
     error: z.string(),
   }),
 });
@@ -848,6 +853,8 @@ export const reconcileRpc = defineRpc({
             by: z.string(),
           }),
         ),
+        /** PR/MRs of the card still open or drafts, in any repository, when it has some. */
+        open: z.array(z.object({ pr: z.string(), url: z.string(), state: z.string() })).optional(),
         /** Acceptance lines not ticked, at most RECONCILE_LEFT. */
         left: z.array(z.string()),
         left_count: z.number().int(),

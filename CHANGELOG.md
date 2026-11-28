@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+### A card's PR/MRs in other repositories
+
+- A card's PR/MRs are read in every project of its space mapped on this Mac and in every repository a
+  sub-agent of its run worked in: by the run's branch, a sub-agent's branch, the card's id in a title
+  or branch, a link or the run's report; never by a mention in a description. `tasks.get`,
+  `tasks.result`, `tasks.delivery`, `tasks.reconcile` and the task screen list them ("1 of 4 merged",
+  state, draft and checks of each).
+- A card is not merged while any of them is open: neither the run's merge nor the closing rule ends it,
+  and Needs you lists a partial merge as its own kind, `partial`, with the links. What could not be
+  read holds the closing too, and the task says why.
+- A merge now ends a run only on the machine that ran it: another machine does not know where its
+  sub-agents worked. A run whose machine is off waits for it, or for a person.
+- A repository outside the space is read only for a sub-agent of the run, a link of the card or the
+  run's report, when Paseo has a project of it: add it to the space to have it read for every card.
+
 ### A stopped run says what became of its chat
 
 - "Its agent is gone" is said only when Paseo has no such agent. A stopped run now says whether its

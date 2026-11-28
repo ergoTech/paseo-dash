@@ -535,7 +535,7 @@ output: {
                  chat?: RunChat }[];  // most urgent kind first, then the longest waiting where known; since: ISO or ""
   // RunChat, for a stopped run once read: { id: string; state: "closed" | "archived" | "gone";
   //   sub_agents: { id: string; state: "needs_input" | "working" | "idle" | "failed" | "closed"; directory: string }[] }
-  // NeedsKind: "permission" | "question" | "failed" | "sync" | "answer" | "subagent" | "stopped" | "checkout" | "closed" | "merged" | "accept"
+  // NeedsKind: "permission" | "question" | "failed" | "sync" | "answer" | "subagent" | "stopped" | "checkout" | "closed" | "partial" | "merged" | "accept"
   // next: what the user can do now, one line ("release it: to done if it is finished, to todo to start it again")
   running:    { task: string; title: string; activity: "launching" | "working" | "waiting" | "failed" | "stopped"; host: string; chat_id: string; since: string }[];  // waiting, failed first, then the longest running, stopped last; since: run_started
   // stopped: no agent of this Mac at work on it (closed, archived, gone, or none known here); another machine's run: working
@@ -561,7 +561,9 @@ closed, archived or gone; also a run this Mac holds in the plan with no record o
 tracked checkout on the trunk with no agent at work (`checkout`: its agent's end is the normal one,
 not a failure, but no PR/MR moves the task, so only the user does; `why` says whether its work
 landed on `origin/<trunk>`), a run's PR/MR closed without a merge while no agent works on it (`closed`), merged without the task
-done (`merged`, with the tracker's reason), and a task in review with no PR/MR (`accept`; with the
+done (`merged`, with the tracker's reason), a task whose PR/MRs, in whatever repositories, are part
+merged and part still open (`partial`, each linked under `cards`; 03-model.md, PR/MRs across
+repositories), and a task in review with no PR/MR (`accept`; with the
 URL the agent reported when the tracker has not confirmed it yet). Agent states are this machine's
 runs only. A task in review whose PR/MR is open waits for the forge and is listed under `review`.
 Conflicts stay a count per space (`spaces[].conflicts`, listed in Settings): nothing clears them
@@ -673,6 +675,9 @@ output: {
   blocked_by: string;          // "LAC-5RT2M «TOTP contract» (in_progress)" or ""
   pr: string;                  // the live run's PR/MR as the tracker last saw it: "!412 open", "#7 merged — <why nothing moved>";
                                // otherwise the run's PR/MR link, or "". No checks or review: those are task_result
+  prs?: CardPrs;               // when the card's PR/MRs are more than its own one, in any repository; also on task_result
+  // CardPrs: { summary: "1 of 4 merged"; merged: number; total: number; more?: number; unread?: string;
+  //   list: { pr: string; url: string; state: "open" | "draft" | "merged" | "closed"; checks: string }[] }   // at most 12
   chat_id: string;             // "" when no agent on this machine, or it is gone
   chat?: RunChat;              // a stopped run's chat and its unarchived sub-agents, once read
   other_chats?: {              // sub-agents of other tasks' runs naming this task; never for done or canceled
@@ -989,6 +994,7 @@ The steps (`next`), per kind:
 | `stopped`, chat not read | check its chat in Paseo and continue it if it is there; otherwise release it |
 | `checkout` | by the landed reading: its work is on `origin/<trunk>`, release it to done if it is finished; or commit and push it first; or check that it reached `origin/<trunk>`. Each: or release it to todo to start it again; "its workspace is still open in Paseo" while it is |
 | `closed` | reopen it or tell the agent; or release the task (to todo to start it again, or to canceled) |
+| `partial` | finish and merge the open ones, or close what is not this card's work; release it to done only after that |
 | `merged` | in review: accept the work if it is finished, otherwise send it back with what is left; in progress: release it to done if the work is finished, otherwise tell the agent what is left |
 | `accept` | accept the work, or send it back with what to change (`accept_task`, `send_back`) |
 | `qa` | a recorded QA card: say what replaced it, or get its run done and record the result (QA cards below) |

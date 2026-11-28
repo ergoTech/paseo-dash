@@ -2,12 +2,13 @@ import type { RpcInput, RpcOutput } from "@getpaseo/plugin";
 import type { Milestone } from "../shared/model.ts";
 import { NEEDS_KINDS, type overviewRpc } from "../shared/overview.ts";
 import type { Dashboard } from "./dashboard.ts";
-import { hasLiveRun } from "../shared/model.ts";
+import { closed, hasLiveRun } from "../shared/model.ts";
+import { isPartial, partialText } from "./tracker/card-prs.ts";
 import { blockers, localHost, localRun, milestoneOf, prText, tasksOf } from "./api/view.ts";
 import type { SpaceSync } from "./sync/space-sync.ts";
 import { planProblems } from "./plan/load.ts";
 import { unreadCount } from "./events.ts";
-import { flat, needOf, runActivity, SYNC_NEXT, waitState } from "./needs.ts";
+import { flat, needOf, partialNext, prLinks, runActivity, SYNC_NEXT, waitState } from "./needs.ts";
 import { cardLabel, qaNeed } from "./qa-cards.ts";
 import { reconcileNeeds } from "./reconcile/needs.ts";
 import { stoppedReading } from "./reconcile/stopped.ts";
@@ -98,7 +99,8 @@ export function readOverview(dashboard: Dashboard, { space, limit }: RpcInput<ty
         // Work found for a gone agent's card names its own step: the rule's hold on the claim would hide it.
         const gone = stoppedReading(dashboard, task, host);
         // A `qa` wait names its QA cards, in a reconciled project and outside one.
-        const cards = needed.links ? [{ task: task.id, title: task.title, note: needed.why, source: "Trello, as last recorded", links: needed.links }] : held?.cards;
+        const source = needed.kind === "qa" ? "Trello, as last recorded" : "the forges, as last read";
+        const cards = needed.links ? [{ task: task.id, title: task.title, note: needed.why, source, links: needed.links }] : held?.cards;
         need({ task: task.id, title: task.title, why: needed.why, next: gone && needed.next === gone.next ? needed.next : (held?.next ?? needed.next), chat_id: needed.chatId ?? own, kind: needed.kind, space: key, ...(cards ? { cards } : {}), ...(chat ? { chat } : {}) }, needed.since);
       }
       if (task.status !== "in_progress") continue;
@@ -110,6 +112,15 @@ export function readOverview(dashboard: Dashboard, { space, limit }: RpcInput<ty
       const links = qa.cards.map((run) => ({ label: cardLabel(run.card), url: run.card.url }));
       const cards = [{ task: task.id, title: task.title, note: flat(qa.why), source: "Trello, as last recorded", links }];
       need({ task: task.id, title: task.title, why: flat(qa.why), next: qa.next, chat_id: "", kind: "qa", space: key, cards });
+    }
+    // A card no run holds any more, with part of its PR/MRs merged and part still open.
+    for (const task of tasks) {
+      if (hasLiveRun(task) || closed(task)) continue;
+      const reading = dashboard.cards.latest(entry, task);
+      if (!reading || !isPartial(reading)) continue;
+      const why = flat(partialText(reading));
+      const cards = [{ task: task.id, title: task.title, note: why, source: "the forges, as last read", links: prLinks(reading) }];
+      need({ task: task.id, title: task.title, why, next: partialNext(reading), chat_id: "", kind: "partial", space: key, cards });
     }
     for (const item of reconcileNeeds(dashboard, entry)) need({ ...item, chat_id: "", space: key });
     const review = tasks.filter((t) => t.status === "review");

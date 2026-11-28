@@ -14,6 +14,7 @@ export const HOLD_ORDER = [
   "released",
   "forge",
   "no_pr",
+  "partial",
   "tie",
   "open_pr",
   "closed_pr",

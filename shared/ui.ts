@@ -3,6 +3,7 @@ import { z } from "zod";
 import { SEND_BACK_MAX, tasksCreateRpc } from "./api.ts";
 import { GLYPHS } from "./map.ts";
 import { RUN_ACTIVITIES } from "./overview.ts";
+import { cardPrs } from "./card-prs.ts";
 
 /**
  * Actions only the dashboard's own screens offer (04-ux.md, Main flows). They are not described to
@@ -357,6 +358,8 @@ export const uiTaskResultRpc = defineRpc({
     /** approved, changes requested, review required, or empty when the forge does not say. */
     review: z.string(),
     read_at: z.string(),
+    /** As `tasks.result` has it: the card's PR/MRs of every repository. */
+    prs: cardPrs.optional(),
     error: z.string(),
   }),
 });

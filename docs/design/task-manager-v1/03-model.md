@@ -507,7 +507,7 @@ The one table of allowed transitions; every handler checks it, and nothing else 
 | `in_progress` (unheld) → `in_progress` | A person (Start), ChatGPT (`start_task`, confirmed); never the autopilot | Claim: a new live run, with the branch check of a `todo` start (added 2026-11-24) |
 | `in_progress` → `review` | The run: its PR/MR seen open and not a draft for the first time (tracker; recorded as `run_pr`), or its agent reports `done`; a person on the run's machine | Run-scoped; an edge, fired once per piece of evidence, never by a later observation of the same open PR/MR |
 | `review` → `in_progress` | A person on the run's machine ("continue work") | Run-scoped; the tracker does not move it forward again for a PR/MR it already recorded |
-| `in_progress` → `done`, `review` → `done` | The run: its own PR/MR merged with every acceptance line ticked (tracker, from any machine), or with lines left once the run's workspace is archived (tracker, on the run's machine) | Run-scoped; ends the run |
+| `in_progress` → `done`, `review` → `done` | The run: its own PR/MR merged with every acceptance line ticked, or with lines left once the run's workspace is archived (tracker, on the run's machine only), and no PR/MR of the card open or unread (PR/MRs across repositories) | Run-scoped; ends the run |
 | `in_progress` or `review` → `todo`, `canceled` or `done` | A person, confirmed: the Paseo dialog or ChatGPT `release_task` (`disruptive`) | Release; ends the run |
 | `in_progress` → `todo` | The run: its start failed before Paseo was asked for its agent (on the run's machine) | Run-scoped release; ends the run |
 | `todo` → `done`, `todo` → `canceled` | A person, ChatGPT (`update_task`) | No run involved; "Mark done" on work merged outside the dashboard is this transition (a draft is accepted first) |
@@ -635,6 +635,65 @@ Merged code is not accepted work. A task with merged work stays as it is; its st
 start_plan) says what was merged and how many acceptance lines are open, nothing starts it on its own
 (the autopilot, Start next, Start ready tasks, a new task's start), and a start of it alone tells its
 agent what was merged and to do only what is left (`## Already merged`).
+
+#### PR/MRs across repositories (runtime, per machine)
+
+A run often does part of its work outside its card's project, itself or through sub-agents
+(JOBBY-DRZJQ). Each machine reads, for every open card with a run (and for one it may close by rule),
+the card's PR/MRs in:
+
+- every project of the card's space mapped on this machine;
+- every repository where a sub-agent of the run worked: Paseo's child agents of the run's agent
+  (`paseo.parent-agent-id`, theirs too, archived ones included) whose checkout is a worktree of
+  its own. A main checkout stands on whatever its owner left there, so it counts for nothing. The
+  checkouts seen are kept with the run in `runs.json`, since Paseo forgets an agent; only the machine
+  that ran the card knows them.
+
+A repository outside the space is looked at only for a sub-agent of the run, or for a link of the
+card or the run's report, and only when Paseo has a project of it on this machine. Add it to the
+space's projects to have it read for every card. A space project not mapped on this machine is not
+read at all.
+
+| What ties a PR/MR to the card | Limits |
+| --- | --- |
+| its run reported it; the card links it (five links at most) | its repository is one that is read |
+| the id in its title or source branch | not when another card's run reported it; an id in the title does not outweigh a branch that another card's id or plan makes that card's |
+| its source branch is the run's branch, in any of those repositories | not a trunk; not when its title names another card, or another card plans that branch in that project |
+| its source branch is a sub-agent's, in that repository | the same, and opened after the card was created (an older one is a review of someone's branch) |
+
+A description never ties one. A PR/MR merged or closed before the card existed is not its work. Each
+read lists a repository's open PR/MRs and latest merges (up to 100 each, shared by the cards for two
+minutes) and asks for the card's branches and id only where a list is cut short of the run's start,
+keeping those answers for fifteen; each tied PR/MR is then read for its state, draft and checks, except
+the one PR/MR of the card's own project when it is the only one. Passes run every five minutes and
+after a turn of the run's agent; a read that needs the answer waits a few seconds for it, never past
+Paseo's 30.
+
+`tasks.get`, `tasks.result` and the task screen list them with "1 of 4 merged" when they say more than
+the card's own single PR/MR; `delivery`, `reconcile`, a hold whose agent is gone and the closing rule
+weigh them with the card's own:
+
+- **A card is not merged while any PR/MR of it is open.** Neither the run's own merge nor the closing
+  rule ends it then, nor while one of another repository landed outside its target branch (one merged
+  into a branch that a later merge carried there counts as landed), nor while something of the card
+  could not be read. A PR/MR once seen open stays open until a forge says otherwise, also when its
+  repository cannot be read any more (kept in `runs.json` over a restart).
+- **What counts as not read.** A repository that does not answer holds the closing when it shows work
+  of the card (its own project, a sub-agent's, one a link or an earlier reading names) or ever answered
+  on this machine (`card-repos.json`); one that never answered and shows none is only noted, so
+  a repository this machine may not read does not hold every card of the space for good. Past a limit
+  (200 sub-agents, 50 of their checkouts, 30 PR/MRs, five links), a link into a repository that is not
+  read, or a sub-agent's repository gone from this machine also holds it. Needs you and the task say why.
+- **Only the run's own machine ends a run by its merge.** Another machine does not know where its
+  sub-agents worked, so it leaves the run as it is and says so; before this, any machine with the forge
+  CLI ended it.
+- **Partial merge** (some merged, some open) is its own Needs you kind, `partial`, with a link to each.
+  An agent at work needs nobody yet, and an agent that asks is heard first, the links beside its
+  question.
+- Another repository's PR/MR alone never closes a card: a closing still needs a merged PR/MR of the
+  card's own project.
+
+A person marking the task done or releasing it is not held back.
 
 #### Requirements
 
@@ -888,6 +947,7 @@ Under `$PASEO_HOME/plugin-data/dashboard/` (`~/.paseo` when `PASEO_HOME` is unse
 | `spaces.json` | Registered spaces: remote URL, managed clone path, project mapping, last sync, problems, seen operation ids |
 | `journal.json` | Operations written locally and not yet on origin, each with its `op_id` (see [sync](05-architecture.md#sync-and-concurrency)) |
 | `runs.json` | One entry per task run started or tracked on this machine: run id, ids of workspace and agent, activity, last agent message excerpt, last report, PR/MR snapshot, the start job with its attempts and their exact stored requests; for a tracked workspace, its kind, directory and trunk and the last landed reading ([05-architecture.md](05-architecture.md#tracking-a-paseo-workspace-as-a-task)) |
+| `card-repos.json` | Which repositories' PR/MR lists ever answered on this machine: one that stops answering then holds the closing of the cards it is read for ([PR/MRs across repositories](#prmrs-across-repositories-runtime-per-machine)) |
 | `seen.json` | Per task and per space template: hash of the instructions the local user last saw in Paseo or wrote |
 | `laconote.json` | This machine's Laconote API URL and web URL |
 | `imports.json` | Per Laconote meeting (the API's meeting id, or a hash of a pasted export's title and date), the action items already made drafts, by their words |

@@ -13,6 +13,7 @@ import { mergeBlockers } from "./reconcile/merge.ts";
 import { cardLabel, type QaRun, type QaRunStatus, readAt } from "./qa-cards.ts";
 import { type AppFacts, afterMerge, type DeliveryStage, type MergeFact, qaState, runStep, type StageHolds, short, stageHolds, trelloCard } from "./reconcile/steps.ts";
 import { followUp, goneCode, stoppedReading } from "./reconcile/stopped.ts";
+import { type CardPr, type CardPrReading, inOrder, isOpenPr, names, partialText, split, spreads } from "./tracker/card-prs.ts";
 
 export { DELIVERY_STAGES, stageHolds, trelloCard } from "./reconcile/steps.ts";
 export type { AppFacts, DeliveryStage, StageHolds } from "./reconcile/steps.ts";
@@ -105,9 +106,30 @@ function mergeOf(dashboard: Dashboard, plan: Plan, task: Task): MergeFact | unde
   return undefined;
 }
 
+/** One PR/MR of a card spread over repositories as the code step says it. */
+const prFact = (pr: CardPr) => `${pr.name} ${pr.state}${pr.mergeSha ? ` (${short(pr.mergeSha)})` : ""}${isOpenPr(pr) && pr.checks ? `, ${pr.checks.state === "none" ? "no checks" : `checks ${pr.checks.state}`}` : ""}`;
+
+/** The code step of a card whose PR/MRs reach more than its own: how many are merged, and each. */
+function codeStep(reading: CardPrReading, step: string): DeliveryView["steps"][number] {
+  const { merged, open, total } = split(reading.prs);
+  const missing = reading.unread[0] ?? reading.blind[0];
+  return {
+    step,
+    state: !total ? "none" : !open.length ? (missing ? "not all read" : "merged") : merged.length ? "partly merged" : "waiting to merge",
+    fact: [`${merged.length} of ${total} merged: ${inOrder(reading.prs).map(prFact).join("; ")}`, missing ? `not read: ${missing}` : ""].filter(Boolean).join("; "),
+  };
+}
+
+/** The newest merge of such a card, for a card with none of its own project known. */
+function spreadMerge(reading: CardPrReading | undefined): MergeFact | undefined {
+  const pr = [...(reading?.prs ?? [])].filter((p) => p.state === "merged").sort((a, b) => b.mergedAt.localeCompare(a.mergedAt))[0];
+  return pr && { label: pr.name, url: pr.url, state: "merged", sha: pr.mergeSha };
+}
+
 /**
  * The delivery view of a task; pure but for `holds`, which the caller reads from git first.
- * `checks`: the run's PR/MR checks when this Mac read them (server/wait.ts).
+ * `checks`: the run's PR/MR checks when this Mac read them (server/wait.ts). `cards`: its PR/MRs of
+ * every repository (tracker/card-prs.ts), when they say more than the one.
  */
 export function deliveryView(input: {
   task: Task;
@@ -116,14 +138,17 @@ export function deliveryView(input: {
   checks: string | undefined;
   holds: StageHolds;
   app?: AppFacts;
+  cards?: CardPrReading;
 }): DeliveryView {
   const { task, loaded, merge, checks, holds, app } = input;
+  const cards = spreads(input.cards) ? input.cards : undefined;
+  const others = split(cards?.prs ?? []);
   const d: Partial<Delivery> = task.delivery ?? {};
   const open = loaded.acceptance.filter((a) => !a.done);
   const steps: DeliveryView["steps"] = [];
   const { runs, pending, unclear, linked, linkedRun } = qaState(task);
 
-  steps.push({ step: "MR", state: merge?.state ?? "none", fact: merge ? `${merge.label} ${merge.state}${merge.sha ? ` (${short(merge.sha)})` : ""}` : "no PR/MR known" });
+  steps.push(cards ? codeStep(cards, "MR") : { step: "MR", state: merge?.state ?? "none", fact: merge ? `${merge.label} ${merge.state}${merge.sha ? ` (${short(merge.sha)})` : ""}` : "no PR/MR known" });
   steps.push({ step: "CI", state: checks ?? "unknown", fact: checks ? `checks ${checks}` : "not read here (task_result reads it)" });
   const stageFact = d.stage_sha || d.stage_version || d.stage_url;
   if (app) {
@@ -174,12 +199,18 @@ export function deliveryView(input: {
   if (task.auto_closed) steps.push({ step: "Closed", state: "by rule", fact: `${task.auto_closed.at.slice(0, 10)} on ${task.auto_closed.by}: ${task.auto_closed.note}` });
 
   const decide = (): Pick<DeliveryView, "stage" | "next_by" | "next"> => {
+    // A card is not merged while any PR/MR of it is open: no stage past the code is said before that.
+    const unmergedText = others.open.length ? `${partialText(cards) || `still open: ${names(others.open, true)}`}` : "";
     if (task.status === "done") {
+      if (!pending.length && unmergedText) return { stage: "waiting_for_merge", next_by: "owner", next: `the task is done, but ${unmergedText}: merge them or close them` };
       if (!pending.length) return { stage: "accepted", next_by: "", next: "nothing: the task is done" };
       const left = runStep(pending);
       // A failed QA stays said: an unsettled card does not take its place.
       if (d.qa === "failed") return { stage: "qa_failed", next_by: "owner", next: `the task is done and QA failed${d.qa_note ? `: ${d.qa_note}` : ""}; ${left.next}` };
       return { stage: unclear ? "qa_unclear" : "ready_for_qa", next_by: left.next_by, next: `the task is done, its QA is not settled: ${left.next}` };
+    }
+    if (unmergedText && (others.merged.length || others.open.length > 1)) {
+      return { stage: "waiting_for_merge", next_by: "owner", next: `${unmergedText}: review and merge them, or close what is not this card's work` };
     }
     // What could not be read may be an open PR/MR: no stage past the code is said before it is.
     if (app?.unread) return { stage: merge?.state === "merged" ? "waiting_for_stage" : "in_work", next_by: "owner", next: `not every PR/MR of the card could be read (${app.unread}): fix that, then the builds are compared` };
@@ -197,6 +228,7 @@ export function deliveryView(input: {
   const handoff = [
     `${task.id} «${task.title}»`,
     merge ? `Code: ${merge.url}${merge.sha ? ` (merge ${short(merge.sha)})` : ""}, ${merge.state}.` : "",
+    ...(cards?.prs ?? []).filter((pr) => pr.state !== "closed" && pr.url !== merge?.url).map((pr) => `Code: ${pr.url}${pr.mergeSha ? ` (merge ${short(pr.mergeSha)})` : ""}, ${pr.state}.`),
     app ? `Builds: ${apkText(app.apks)}.` : stageFact ? `Stage: ${[d.stage_url, d.stage_version && `version ${d.stage_version}`, d.stage_sha && `build ${short(d.stage_sha)}`].filter(Boolean).join(", ")}.` : "Stage: not deployed yet.",
     d.flags?.length ? `Flags: ${d.flags.join(", ")}${d.flags_ready ? " (on)" : " (to turn on)"}.` : "",
     d.device ? `Device: ${d.device}${d.device_ready ? "" : " (missing)"}.` : "",
@@ -219,6 +251,8 @@ export function deliveryView(input: {
 /** Whether a task has delivery to show: recorded facts, a Trello card, or merged work. */
 export function hasDelivery(dashboard: Dashboard, plan: Plan, task: Task, host?: string): boolean {
   if (stoppedReading(dashboard, task, host)?.landed.length) return true;
+  const spread = dashboard.cardPrsOf(task);
+  if (spreads(spread) && spread!.prs.some((pr) => pr.state !== "closed")) return true;
   return Boolean(task.delivery) || Boolean(task.qa_cards) || Boolean(task.auto_closed) || Boolean(trelloCard(task)) || dashboard.merged.shown(plan, task).length > 0 || (Boolean(task.run_pr) && (task.status === "review" || task.status === "done"));
 }
 
@@ -232,7 +266,8 @@ async function appFacts(dashboard: Dashboard, space: SpaceEntry, task: Task): Pr
   }
   // For a hold whose agent is gone, the card's work as its other checks cover it (reconcile/stopped.ts).
   const code = facts.gone ? goneCode(facts) : named;
-  const own = facts.prs.filter((pr) => code(pr) && pr.state !== "closed");
+  const all = space ? dashboard.reconciler.spread(space, task, facts) : facts;
+  const own = all.prs.filter((pr) => code(pr) && pr.state !== "closed");
   const noChecksOk = Boolean(dashboard.reconciler.rule(space, task)?.no_checks_ok);
   const prs = own.map((pr) => ({
     label: pr.label,
@@ -241,9 +276,9 @@ async function appFacts(dashboard: Dashboard, space: SpaceEntry, task: Task): Pr
     mergedAt: pr.mergedAt,
     sha: pr.mergeSha,
     ...(facts.gone && followUp(pr) ? { followUp: true } : {}),
-    blockers: pr.state === "open" || pr.state === "draft" ? mergeBlockers(space.sync.plan, task, facts, pr, new Map(), noChecksOk, (id) => dashboard.reconciler.codeMerged(space, id)) : [],
+    blockers: pr.state === "open" || pr.state === "draft" ? mergeBlockers(space.sync.plan, task, all, pr, new Map(), noChecksOk, (id) => dashboard.reconciler.codeMerged(space, id)) : [],
   }));
-  return { prs, apks: facts.gone?.apks ?? facts.apks, trunk: facts.trunk, unread: facts.unknown[0] ?? facts.gone?.unknown[0] ?? facts.limits[0]?.why ?? "" };
+  return { prs, apks: facts.gone?.apks ?? facts.apks, trunk: facts.trunk, unread: all.unknown[0] ?? facts.gone?.unknown[0] ?? all.limits[0]?.why ?? "" };
 }
 
 /** The view of one task, reading git for the stage comparison. */
@@ -251,8 +286,12 @@ export async function readDelivery(dashboard: Dashboard, plan: Plan, mapping: Re
   // A card whose agent is gone is delivered by what is merged of it, from any branch, and says the
   // same next step as its other reads (reconcile/stopped.ts). The forge is waited for once: an app
   // card's own read, else this one, short enough for the run history a task read adds after it.
+  // The card's other repositories are read beside the rest, within the same wait.
+  const spreading = space ? dashboard.cards.within(space, task, 12_000) : undefined;
   const app = space && isApp(task) ? await appFacts(dashboard, space, task) : undefined;
   if (space && !app && dashboard.reconciler.stoppedHold(space, task, host)) await dashboard.reconciler.factsFor(space, task, 15_000);
+  await spreading;
+  const cards = space ? dashboard.cards.latest(space, task) : undefined;
   const gone = stoppedReading(dashboard, task, host);
   // A follow-up is never the card's merge, however new it is.
   const code = app?.prs.filter((pr) => !pr.followUp);
@@ -264,17 +303,19 @@ export async function readDelivery(dashboard: Dashboard, plan: Plan, mapping: Re
     ? { label: found.label, url: found.url, state: found.state, sha: found.mergeSha }
     : ours
       ? { label: ours.label, url: ours.url, state: ours.state === "draft" ? "draft" : ours.state, sha: ours.sha }
-      : mergeOf(dashboard, plan, task);
+      : (mergeOf(dashboard, plan, task) ?? spreadMerge(cards));
   const run = hasLiveRun(task) ? localRun(dashboard.runs, task) : undefined;
   const checks = found ? found.checks?.state : run ? dashboard.waits.facts.get(run.run_id)?.checks : undefined;
   const projectId = task.project ? mapping[task.project] : undefined;
   const root = projectId ? dashboard.projectRoots.get(projectId) : undefined;
   // A gone hold's reading compared the stage with every merge of the card, not only the latest.
   const holds = gone?.holds ?? (merge?.sha && task.delivery?.stage_sha ? await stageHolds(dashboard.git, root, merge.sha, task.delivery.stage_sha) : "unknown");
-  let view = deliveryView({ task, loaded, merge, checks, holds, ...(app ? { app } : {}) });
+  let view = deliveryView({ task, loaded, merge, checks, holds, ...(app ? { app } : {}), ...(cards ? { cards } : {}) });
   if (gone && (gone.landed.length || gone.pending.length)) {
     const more = gone.landed.slice(1).map((pr) => `${pr.label} merged`);
-    const steps = view.steps.map((step) => (step.step === "MR" && (more.length || gone.pending.length) ? { ...step, fact: [step.fact, ...more, ...gone.pending.map((p) => p.text)].join("; ") } : step));
+    // The step of a card over several repositories lists each PR/MR already; what else stands is added.
+    const said = spreads(cards) ? [] : more;
+    const steps = view.steps.map((step) => (step.step === "MR" && (said.length || gone.pending.length) ? { ...step, fact: [step.fact, ...said, ...gone.pending.map((p) => p.text)].join("; ") } : step));
     view = { ...view, steps, stage: gone.stage, next_by: gone.next_by, next: gone.next };
   }
   // A PR/MR that only mentions the card is said with the code's step, and changes no stage.

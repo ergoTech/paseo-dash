@@ -6,6 +6,7 @@ import type { Task } from "../../shared/model.ts";
 import { Dashboard, type DashboardOptions } from "../dashboard.ts";
 import { FakePaseo, type FakePaseoOptions } from "../runner/testing.ts";
 import { fixture, sh } from "../sync/testing.ts";
+import { ForgeCli } from "../tracker/forge.ts";
 import type { WriteContext } from "./writes.ts";
 
 /**
@@ -64,7 +65,10 @@ export async function setup(
 ) {
   const f = fixture();
   f.external("ergo", seed);
-  const dashboard = new Dashboard({ dataDir: mkdtempSync(join(tmpdir(), "dashboard-api-")), fetchIntervalMs: 3_600_000, starts: { branchCheckDelayMs: 1 }, ...options });
+  // The card's PR/MRs across repositories ask the test's own forge, else one that has nothing: never the real CLIs.
+  const quiet = new ForgeCli(async () => ({ code: 0, stdout: "[]" }));
+  const cards = { forge: options.forge ?? options.prs?.forge ?? quiet, ...options.cards };
+  const dashboard = new Dashboard({ dataDir: mkdtempSync(join(tmpdir(), "dashboard-api-")), fetchIntervalMs: 3_600_000, starts: { branchCheckDelayMs: 1 }, ...options, cards });
   const fake = new FakePaseo(paseo);
   dashboard.attach(fake.api());
   await dashboard.addSpace({ remote: f.remote });

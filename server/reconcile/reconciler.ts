@@ -13,11 +13,13 @@ import { type ForgeCli, type ForgePr, prKey, prUrlOfProject } from "../tracker/f
 import { idMatches, type MergedPr, mentionOnly, namedIds } from "../tracker/merged.ts";
 import type { PrView } from "../tracker/prs.ts";
 import { apkStates, buildPool, isApp } from "./android.ts";
-import { type CardFacts, type GoneFacts, type Mention, merged, mergedSince, named, type PrFact, type Scope } from "./facts.ts";
+import { type CardFacts, type GoneFacts, inTarget, type Mention, merged, mergedSince, named, type PrFact, type Scope } from "./facts.ts";
 import { type StageHolds, stageHolds } from "./steps.ts";
 import { agentGone, cardsOwn, goneCode, ofCard } from "./stopped.ts";
 import { scopeSince } from "./history.ts";
 import { type Rule, ruleOf } from "./rules.ts";
+import { spread as withCardPrs } from "./spread.ts";
+import type { CardPrTracker } from "../tracker/card-prs.ts";
 import { judgeTie, type TieIndex, tieIndex, type Way } from "./ties.ts";
 import { type JudgeInput, judge, type Verdict } from "./verdict.ts";
 import type { Item } from "./needs.ts";
@@ -52,6 +54,8 @@ export interface ReconcilerOptions {
   /** The PR/MRs the forge says closed the card's issue, as last read here. */
   closers: (plan: Plan, task: Task) => string[];
   merged: (plan: Plan, task: Task) => MergedPr[];
+  /** The card's PR/MRs in every repository its work reaches (tracker/card-prs.ts). */
+  cards?: Pick<CardPrTracker, "wants" | "latest" | "peek" | "within" | "readAnew">;
   /** Whether this machine's project checkouts are known yet. */
   ready?: () => boolean;
   host?: string;
@@ -76,6 +80,8 @@ const LINKS_READ = 5;
 const PRS_READ = 10;
 /** The most one branch listing or search of the id answers: that many means there may be more. */
 const HITS = 20;
+/** How long a card's read waits for its PR/MRs in other repositories; their read goes on past it. */
+const SPREAD_WAIT_MS = 12_000;
 /** Cards read from the forge at once, however many a screen asks about. */
 const MAX_READS = 2;
 /** How long a project's list of open PR/MRs serves the reads of its cards; a closing asks again. */
@@ -155,6 +161,12 @@ export class Reconciler {
     if (task.links.some((link) => PR_LIKE.test(link))) return true;
     if (this.options.merged(space.sync.plan, task).some((pr) => counts(pr.by)) || this.options.seen(task.id)) return true;
     return Boolean(this.facts.get(key(space, task))?.prs.some((pr) => counts(pr.ways)));
+  }
+
+  /** A card's facts with its PR/MRs of every repository, as last read (spread.ts). */
+  spread(space: SpaceEntry, task: Task, facts: CardFacts): CardFacts {
+    const cards = this.options.cards;
+    return cards?.wants(space, task) ? withCardPrs(facts, cards.latest(space, task)) : facts;
   }
 
   /** Whether the card is held by a run whose agent is gone on this Mac (stopped.ts); `host` names this Mac. */
@@ -264,7 +276,8 @@ export class Reconciler {
     if (!loaded || task?.type !== "task") return undefined;
     const rule = this.rule(space, task);
     if (!rule) return undefined;
-    return judge({ plan, task, loaded, rule, facts: this[read](space, task), asRun, agent: this.agentOf(task), chat: this.options.chat?.(task), host: this.host });
+    const facts = this[read](space, task);
+    return judge({ plan, task, loaded, rule, facts: facts && this.spread(space, task, facts), asRun, agent: this.agentOf(task), chat: this.options.chat?.(task), host: this.host });
   }
 
   /**
@@ -274,6 +287,7 @@ export class Reconciler {
    */
   verdict(space: SpaceEntry, task: Task): Verdict | undefined {
     if (!this.rule(space, task) || !this.evidence(space, task)) return undefined;
+    this.options.cards?.peek(space, task);
     const current = this.current(space, task);
     if (this.facts.has(key(space, task)) && !current) void this.read(space, task);
     else if (current) this.coverLater(space, task, current);
@@ -288,14 +302,15 @@ export class Reconciler {
    */
   codeMerged(space: SpaceEntry, taskId: string): boolean {
     const task = space.sync.plan.entities.get(taskId)?.entity;
-    const facts = task?.type === "task" ? this.latest(space, task) : undefined;
+    const own = task?.type === "task" ? this.latest(space, task) : undefined;
+    const facts = own && this.spread(space, task as Task, own);
     if (!facts || facts.unknown.length || facts.limits.length) return false;
     const created = (task as Task).created;
     // A merge from before the card existed is a reference, not its work.
     const work = facts.prs.filter((pr) => named(pr) && (pr.state !== "merged" || mergedSince(pr, created)));
     return (
       work.some((pr) => pr.own && pr.state === "merged") &&
-      !work.some((pr) => pr.state === "open" || pr.state === "draft" || (pr.state === "merged" && pr.base !== facts.trunk))
+      !work.some((pr) => pr.state === "open" || pr.state === "draft" || (pr.state === "merged" && !inTarget(pr, facts.trunk)))
     );
   }
 
@@ -325,6 +340,9 @@ export class Reconciler {
   private async readAnew(space: SpaceEntry, task: Task): Promise<CardFacts | undefined> {
     await this.reading.get(key(space, task));
     this.openLists.clear();
+    const cards = this.options.cards;
+    // A closing stands on nothing older of the card's other repositories either.
+    if (cards?.wants(space, task) && !(await cards.readAnew(space, task))) return undefined;
     return this.read(space, task);
   }
 
@@ -533,6 +551,8 @@ export class Reconciler {
     // One that throws reads as not answered, also while an earlier one is still waited for.
     const none = () => undefined;
     const early = gone === undefined ? undefined : { branch: askBranch().catch(none), merged: askMerged().catch(none), open: askOpen().catch(() => [undefined, undefined] as const) };
+    // The card's other repositories are read beside its own; what is known of them joins at each judgement.
+    const others = this.options.cards?.within(space, task, SPREAD_WAIT_MS, true).catch(none);
     const listed = await (early?.branch ?? askBranch());
     // A branch's tip is asked of origin once a reading, whoever needs it.
     const tips = new Map<string, Promise<string | undefined>>();
@@ -630,6 +650,7 @@ export class Reconciler {
       if (tip === undefined) unknown.push(`whether commits were pushed to ${head} after ${latest.label} could not be read`);
       else if (tip && !merges.some((pr) => pr.headSha === tip)) latest.pushedAfter = tip;
     }
+    await others;
     const read = facts(trunk, prs);
     // A PR/MR tied some other way is among the facts already.
     read.mentions = mentions.filter((m) => !prs.some((pr) => pr.url === m.url));

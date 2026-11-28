@@ -18,8 +18,9 @@ import { type ForgeCli, type ForgePr, prUrlOfProject } from "./forge.ts";
  *   the run started by more than a margin for clock differences; otherwise nothing moves and a
  *   person is told;
  * - `run_pr` closed without a merge → a warning; a newer open PR/MR of the branch replaces it.
- * Any machine with the CLI checks any live run of a mapped project, so a merge is recorded even
- * when the run's own machine is off; the operations make several machines agree (I2).
+ * Any machine with the CLI checks any live run of a mapped project, so its move to review is recorded
+ * even when the run's own machine is off; the operations make several machines agree (I2). A merge ends
+ * a run only on that machine (`unmerged`): another does not know every repository the run worked in.
  */
 
 export interface PrView {
@@ -47,6 +48,11 @@ export interface PrTrackerOptions {
    * ends nothing; undefined leaves the run's own rule.
    */
   gate?: (sync: SpaceSync, task: string, runId: string, url: string) => Promise<{ op?: Operation; hold?: string } | undefined>;
+  /**
+   * Asked before any merge ends a run, ruled or not: why the card's PR/MRs of every repository do not
+   * read as merged (one still open: a partial merge, or one that could not be read); undefined when all are.
+   */
+  unmerged?: (sync: SpaceSync, task: string, url: string) => Promise<string | undefined>;
   /** Whether an owner's rule covers the task, so a merge note never promises what the rule does not do. */
   ruled?: (sync: SpaceSync, task: string) => boolean;
   /** Whether this machine's run has its workspace archived; asked only for a merge with lines left. */
@@ -171,6 +177,18 @@ export class PrTracker {
     const decision = this.decide(task, found, unticked, archived, tip, Boolean(run?.adopted), this.options.ruled?.(space.sync, task.id) ?? false);
     if (decision.view) this.seen.set(task.id, decision.view);
     let op = decision.op;
+    // A card is not merged while any PR/MR of it is open, in whatever repository.
+    if (decision.view?.state === "merged" && op?.kind === "transition" && op.to === "done" && this.options.unmerged) {
+      const held = await this.options.unmerged(space.sync, task.id, decision.view.url).catch((error: unknown) => {
+        this.options.log?.(`PR/MRs of ${task.id}: ${String((error as Error)?.message ?? error)}`);
+        return "its PR/MRs could not be read";
+      });
+      if (this.stopped) return;
+      if (held) {
+        op = undefined;
+        this.seen.set(task.id, { ...decision.view, note: `merged; not closed: ${held}` });
+      }
+    }
     // Under the owner's rule a merged PR/MR ends a run only with everything verified, an archived
     // workspace included: the run stays, and says what holds it.
     if (decision.view?.state === "merged" && op?.kind === "transition" && op.to === "done" && this.options.gate) {

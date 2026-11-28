@@ -8,6 +8,8 @@ import { writeRule } from "./rules.ts";
 /** A GitHub as `gh` shows it, for the project `acme/core` of the TST space: what the reconciliation reads. */
 export interface FakePr {
   n: number;
+  /** The repository it is in; `acme/core` without it. */
+  repo?: string;
   state?: "OPEN" | "MERGED" | "CLOSED";
   draft?: boolean;
   title?: string;
@@ -26,7 +28,7 @@ export interface FakePr {
   fork?: boolean;
 }
 
-export const PR_URL = (n: number) => `https://github.com/acme/core/pull/${n}`;
+export const PR_URL = (n: number, repo = "acme/core") => `https://github.com/${repo}/pull/${n}`;
 /** A merge after the cards of the TST fixtures were committed and before any later edit of a test. */
 export const MERGED_AT = new Date(Date.now() + 60 * 60_000).toISOString();
 
@@ -40,6 +42,10 @@ export class FakeGitHub {
   tips: Record<string, string> = {};
   /** PR numbers `gh pr view` cannot read. */
   unreadable: number[] = [];
+  /** The repository of each checkout a command runs in; one not listed is `acme/core`'s. */
+  roots: Record<string, string> = {};
+  /** Repositories whose lists do not answer. */
+  silent: string[] = [];
   /** Runs before a call is answered, for a change that lands in the middle of a read. */
   before: ((command: string, args: string[]) => Promise<void>) | undefined;
   /** Calls under way now, and the most there ever were at once. */
@@ -50,7 +56,7 @@ export class FakeGitHub {
     const state = pr.state ?? "OPEN";
     return {
       number: pr.n,
-      url: PR_URL(pr.n),
+      url: PR_URL(pr.n, pr.repo),
       title: pr.title ?? `change ${pr.n}`,
       body: pr.body ?? "",
       state,
@@ -81,38 +87,40 @@ export class FakeGitHub {
   }
 
   runner(): CommandRunner {
-    return async (command, args) => {
+    return async (command, args, cwd) => {
       this.running += 1;
       this.peak = Math.max(this.peak, this.running);
       try {
         await this.before?.(command, args);
         await new Promise((resolve) => setImmediate(resolve));
-        return this.answer(command, args);
+        return this.answer(command, args, this.roots[cwd] ?? "acme/core");
       } finally {
         this.running -= 1;
       }
     };
   }
 
-  private answer(command: string, args: string[]): Awaited<ReturnType<CommandRunner>> {
+  private answer(command: string, args: string[], repo: string): Awaited<ReturnType<CommandRunner>> {
       if (this.down) return { code: 1, stdout: "", stderr: "gh: HTTP 401: Bad credentials" };
+      const here = this.prs.filter((p) => (p.repo ?? "acme/core") === repo);
       if (command === "git" && args[0] === "ls-remote") {
         const branch = args[2]!.replace("refs/heads/", "");
-        const tip = this.tips[branch] ?? this.prs.find((p) => (p.head ?? `feat/pr-${p.n}`) === branch)?.headSha;
+        const tip = this.tips[branch] ?? here.find((p) => (p.head ?? `feat/pr-${p.n}`) === branch)?.headSha;
         return { code: 0, stdout: tip ? `${tip}\trefs/heads/${branch}\n` : "" };
       }
       if (command !== "gh") return { code: 1, stdout: "", stderr: `unexpected ${command}` };
       if (args[0] === "pr" && args[1] === "view") {
         this.calls.push(`gh pr view ${args[2]}`);
-        const pr = this.prs.find((p) => PR_URL(p.n) === args[2]);
+        const pr = this.prs.find((p) => PR_URL(p.n, p.repo) === args[2]);
         return pr && !this.unreadable.includes(pr.n) ? { code: 0, stdout: JSON.stringify(this.json(pr)) } : { code: 1, stdout: "", stderr: "not found" };
       }
       if (args[0] === "pr" && args[1] === "list") {
+        if (this.silent.includes(repo)) return { code: 1, stdout: "", stderr: "gh: HTTP 502" };
         const head = args[args.indexOf("--head") + 1];
-        if (args.includes("--head")) return { code: 0, stdout: JSON.stringify(this.prs.filter((p) => (p.head ?? `feat/pr-${p.n}`) === head).map((p) => this.json(p))) };
+        if (args.includes("--head")) return { code: 0, stdout: JSON.stringify(here.filter((p) => (p.head ?? `feat/pr-${p.n}`) === head).map((p) => this.json(p))) };
         const search = args.find((a) => a.startsWith("--search="))?.slice("--search=".length).split(" ")[0];
         const wanted = args[args.indexOf("--state") + 1] === "open" ? "OPEN" : "MERGED";
-        const listed = this.prs.filter((p) => (p.state ?? "OPEN") === wanted && (!search || `${p.title ?? ""} ${p.body ?? ""}`.toLowerCase().includes(search.toLowerCase())));
+        const listed = here.filter((p) => (p.state ?? "OPEN") === wanted && (!search || `${p.title ?? ""} ${p.body ?? ""}`.toLowerCase().includes(search.toLowerCase())));
         return { code: 0, stdout: JSON.stringify(listed.map((p) => this.json(p))) };
       }
       return { code: 0, stdout: "[]" };
