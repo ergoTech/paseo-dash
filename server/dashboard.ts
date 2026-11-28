@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
 import type { PaseoApi } from "./paseo.ts";
-import { hasLiveRun, SPACE_KEY_PATTERN } from "../shared/model.ts";
+import { closed, hasLiveRun, SPACE_KEY_PATTERN, type Task } from "../shared/model.ts";
 import { readJsonFile, writeJsonFile } from "./json-file.ts";
 import { OwnerLock } from "./lock.ts";
 import { opaqueId } from "./plan/ids.ts";
@@ -24,12 +24,13 @@ import { Tracker, type TrackerOptions } from "./tracker/tracker.ts";
 import { RunFollower, type FollowerOptions } from "./tracker/follow.ts";
 import { AgentToolsBridge, sameToken } from "./agent-tools/bridge.ts";
 import { handleTool } from "./agent-tools/tools.ts";
-import { ForgeCli, ForgeIssues } from "./tracker/forge.ts";
+import { ForgeCli, ForgeIssues, prKey } from "./tracker/forge.ts";
 import { IssueTracker, type IssueTrackerOptions } from "./tracker/issues.ts";
 import { IssueWriter } from "./issues/forge-write.ts";
 import { IssueMirror, type IssueMirrorOptions, MirrorStore } from "./issues/mirror.ts";
 import { PrTracker, type PrTrackerOptions } from "./tracker/prs.ts";
 import { MergedTracker, type MergedTrackerOptions } from "./tracker/merged.ts";
+import { type CardPrOptions, type CardPrReading, CardPrTracker, notAllMerged } from "./tracker/card-prs.ts";
 import { WebHosts } from "./tracker/web-host.ts";
 import { BatchStore } from "./api/batch.ts";
 import { WaitProbe } from "./wait.ts";
@@ -96,6 +97,7 @@ export interface DashboardOptions {
   prs?: Partial<PrTrackerOptions>;
   issues?: Partial<IssueTrackerOptions>;
   merged?: Partial<MergedTrackerOptions>;
+  cards?: Partial<CardPrOptions>;
   mirror?: Partial<IssueMirrorOptions>;
   reconcile?: Partial<ReconcilerOptions>;
   releases?: Partial<ReleasePusherOptions>;
@@ -115,6 +117,8 @@ const IGNORE_LINE = ".obsidian/workspace*.json";
 const LANDED_FRESH_MS = 10_000;
 /** While someone looks at the dashboard, live runs' PRs/MRs are checked at most this often. */
 const PRS_FRESH_MS = 60_000;
+/** After a turn, a card's repositories are listed again when their lists are older than this. */
+const TURN_LIST_MS = 60_000;
 
 /** A pending operation in a few words, for a refused disconnect. */
 function describeOp(op: Operation): string {
@@ -174,6 +178,8 @@ export class Dashboard {
   readonly issues: IssueTracker;
   /** Work merged outside the dashboard for tasks that never ran (server/tracker/merged.ts). */
   readonly merged: MergedTracker;
+  /** A card's PR/MRs in every repository its run's work reaches (server/tracker/card-prs.ts). */
+  readonly cards: CardPrTracker;
   /** Closes finished cards under the owner's rule and keeps what holds the others (server/reconcile). */
   readonly reconciler: Reconciler;
   /** GitLab projects' web hosts as their forges name them (server/tracker/web-host.ts). */
@@ -267,6 +273,7 @@ export class Dashboard {
       forge: this.forge,
       archived: (run) => this.workspaceArchived(run),
       gate: (sync, task, runId, url) => this.reconciler.gate(sync, task, runId, url),
+      unmerged: (sync, task, url) => this.unmerged(sync, task, url),
       ruled: (sync, task) => this.reconciler.ruled(sync, task),
       ready: () => this.local !== undefined,
       log: (message) => console.error(`dashboard: ${message}`),
@@ -290,7 +297,23 @@ export class Dashboard {
       log: (message) => console.error(`dashboard: ${message}`),
       ...options.merged,
     });
+    this.cards = new CardPrTracker({
+      spaces: () => (this.owner ? [...this.spaces.values()] : []),
+      projectRoot: (projectId) => this.projectRoots.get(projectId),
+      localProjects: () => this.local ?? [],
+      runs: () => (this.owner ? this.runs : undefined),
+      paseo: () => this.paseo,
+      forge: this.forge,
+      git: this.runner,
+      seen: (taskId) => this.prs.seen.get(taskId),
+      also: (space, task) => !closed(task) && Boolean(this.reconciler.rule(space, task)) && this.reconciler.evidence(space, task),
+      answeredIn: join(this.dataDir, "card-repos.json"),
+      ready: () => this.local !== undefined,
+      log: (message) => console.error(`dashboard: ${message}`),
+      ...options.cards,
+    });
     this.reconciler = new Reconciler({
+      cards: this.cards,
       dataDir: this.dataDir,
       spaces: () => (this.owner ? [...this.spaces.values()] : []),
       projectRoot: (projectId) => this.projectRoots.get(projectId),
@@ -360,6 +383,30 @@ export class Dashboard {
   peekLanded(run: RunRecord, freshMs = LANDED_FRESH_MS): void {
     const at = Date.parse(run.adopted?.landed?.at ?? "");
     if (!Number.isFinite(at) || Date.now() - at >= freshMs) void this.refreshLanded(run);
+  }
+
+  /** The last reading of a task's PR/MRs across repositories; an old one starts a new one, not waited for. */
+  cardPrsOf(task: Task): CardPrReading | undefined {
+    for (const space of this.spaces.values()) {
+      if (space.sync.plan.entities.get(task.id)?.entity.type === "task") return this.cards.peek(space, task);
+    }
+    return undefined;
+  }
+
+  /**
+   * Why a task's PR/MRs do not all read as merged, asked before the merge `url` ends its run; undefined
+   * when nothing of them is open or unread. A recent reading that saw that merge and holds the card is
+   * not asked for again; a closing stands on one made now.
+   */
+  private async unmerged(sync: SpaceSync, taskId: string, url: string): Promise<string | undefined> {
+    const space = [...this.spaces.values()].find((entry) => entry.sync === sync);
+    const task = sync.plan.entities.get(taskId)?.entity;
+    if (!space || task?.type !== "task") return "the card or its space is not on this machine any more";
+    // Only the machine that ran it knows where its sub-agents worked.
+    if (this.runs?.runs.get(task.run_id ?? "")?.task !== task.id) return `this Mac has no record of its run (on ${task.run_host ?? "another machine"}), so not every repository of its work is known here`;
+    const known = this.cards.fresh(space, task);
+    const held = known?.prs.some((pr) => prKey(pr.url) === prKey(url) && pr.state === "merged") ? notAllMerged(known) : undefined;
+    return held ?? notAllMerged(await this.cards.readAnew(space, task));
   }
 
   /** A pass over every live run's PR/MR when the last one is older than PRS_FRESH_MS; reads never wait. */
@@ -479,6 +526,7 @@ export class Dashboard {
         this.prs.start();
         this.issues.start();
         this.merged.start();
+        this.cards.start();
         this.mirror.start();
         this.releases.start();
       })
@@ -917,9 +965,17 @@ export class Dashboard {
    */
   async turnEnded(run: RunRecord): Promise<void> {
     this.checkPrs(run);
+    this.checkCardPrs(run);
     void this.follower.turnEnded(run.run_id);
     await this.waits.probe(run, true);
     if (run.activity === "waiting" && subAgentsAtWork(this, run)) this.events?.quiet(run.run_id, run.activityAt);
+  }
+
+  /** A turn may have opened or merged a PR/MR in any repository: the card's are read again. */
+  private checkCardPrs(run: RunRecord): void {
+    const space = this.spaces.get(run.space);
+    const task = space?.sync.plan.entities.get(run.task)?.entity;
+    if (this.owner && space && task?.type === "task") void this.cards.readAnew(space, task, TURN_LIST_MS);
   }
 
   /** The checks of a run's own open PR/MR as the forge has them now; undefined without one or an answer. */
@@ -940,6 +996,7 @@ export class Dashboard {
     this.prs.stop();
     this.issues.stop();
     this.merged.stop();
+    this.cards.stop();
     this.webHosts.stop();
     this.mirror.stop();
     this.reconciler.stop();

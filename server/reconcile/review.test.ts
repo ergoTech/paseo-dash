@@ -129,7 +129,7 @@ test("an open follow-up nobody linked, naming the card in its title or branch, i
     await s.settle();
     for (const id of ["TST-AC001", "TST-AC002"]) {
       assert.equal(s.taskOf(id).status, "todo");
-      assert.equal(hold(s, id)?.code, "open_pr", id);
+      assert.equal(hold(s, id)?.code, "partial", id);
     }
   } finally {
     s.stop();
@@ -213,7 +213,8 @@ test("both variants' builds stay linked on a card that waits for QA", async () =
 });
 
 test("a screen over many cards asks the forge about two of them at a time", async () => {
-  const s = await reconcileSetup();
+  // The reconciliation's own calls: the reads of other repositories keep their own limit (tracker/card-prs.ts).
+  const s = await reconcileSetup("close", { dashboard: { cards: { ready: () => false } } });
   try {
     s.github.prs = Array.from({ length: 8 }, (_, i) => merged(i + 1));
     for (let i = 1; i <= 8; i += 1) await s.card(`TST-AC00${i}`, `status: todo\n${links(i)}labels: [manual]\n`, TICKED);
@@ -275,7 +276,7 @@ test("another card's merged PR/MR on a shared branch is that card's to verify; a
     await s.card("TST-AC003", `status: todo\nbranch: feat/shared\n${links(45)}`, TICKED);
     await s.pass();
     await s.settle();
-    assert.deepEqual([s.taskOf("TST-AC003").status, hold(s, "TST-AC003")?.code], ["todo", "open_pr"]);
+    assert.deepEqual([s.taskOf("TST-AC003").status, hold(s, "TST-AC003")?.code], ["todo", "partial"]);
   } finally {
     s.stop();
   }

@@ -62,7 +62,7 @@ export function changesToken(dashboard: Dashboard): string {
   const issues = [...dashboard.issues.seen].map(([key, { at: _at, ...view }]) => [key, view]).sort(byKey);
   const merged = [...dashboard.merged.seen].map(([key, { at: _at, ...view }]) => [key, view]).sort(byKey);
   return hash(
-    JSON.stringify([spaces, runs, events, dashboard.events?.latest ?? 0, prs, issues, merged, dashboard.runHistory.settled, dashboard.warnings.length, dashboard.follower.revision, dashboard.chats.revision]),
+    JSON.stringify([spaces, runs, events, dashboard.events?.latest ?? 0, prs, issues, merged, dashboard.runHistory.settled, dashboard.warnings.length, dashboard.follower.revision, dashboard.chats.revision, dashboard.cards.revision]),
   );
 }
 

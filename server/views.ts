@@ -8,6 +8,7 @@ import { activityText, blockers, featuresOf, localHost, localRun, milestoneOf, m
 import { agentHold, requirementText } from "./api/start-verdict.ts";
 import { hasDelivery } from "./delivery.ts";
 import { mergedMentions } from "./reconcile/mentions.ts";
+import { cardPrsView } from "./tracker/card-prs.ts";
 import { elsewhereText, historyWithin, localRecord, runProgress, runResult } from "./api/runs.ts";
 import { hashText, taskInstructions } from "./runner/seen.ts";
 import type { Dashboard } from "./dashboard.ts";
@@ -134,6 +135,8 @@ export function taskView(dashboard: Dashboard, input: RpcInput<typeof taskViewRp
   const issueRef = parseIssueUrl(task.issue);
   const issue = task.issue ? issueFacts(task, dashboard.issues.peek(task, plan), readableIssue(plan, task.issue)) : undefined;
   const mentioned = dashboard.owner ? mergedMentions(dashboard, entry, task) : [];
+  // A screen on view keeps the card's PR/MRs of every repository fresh, without waiting for them.
+  const spreadView = dashboard.owner ? cardPrsView(dashboard.cards.peek(entry, task)) : undefined;
   return {
     found: true,
     space: entry.record.key,
@@ -193,6 +196,7 @@ export function taskView(dashboard: Dashboard, input: RpcInput<typeof taskViewRp
     clarifications: loaded.clarifications ?? "",
     instructions_hash: hashText(taskInstructions(loaded.brief, loaded.acceptance.map((a) => a.text), loaded.handoff?.text, loaded.clarifications)),
     merged: dashboard.owner ? dashboard.merged.peekTask({ sync: entry.sync, mapping: entry.record.mapping }, task) : [],
+    ...(spreadView ? { prs: spreadView } : {}),
     ...(mentioned.length ? { mentioned } : {}),
     wait: live ? { ...waitState(dashboard, task), ...(gone && (goneMerged.length || gone.pending.length) ? { next: gone.next } : {}) } : null,
     sub_agents: dashboard.chats.of(run)?.sub_agents ?? [],

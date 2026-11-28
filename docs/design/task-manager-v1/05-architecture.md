@@ -915,7 +915,8 @@ The owner of a machine turns on the autopilot for one project's ready cards, wit
   (and always when its workspace is gone), the tracker asks `gh pr view <url> --json state,mergedAt`
   or `glab mr view <iid> -R <project>` with JSON output, on a slow timer, if the CLI is installed and
   logged in; the same call supplies the merge time the rules below need. Otherwise the task waits for
-  a person, and any machine of the team that has the CLI records the merge.
+  a person. A merge ends a run only on the run's own machine, which alone knows every repository the
+  run worked in ([03-model.md](03-model.md), PR/MRs across repositories).
 - **Transitions** are run-scoped `transition` operations (I3) and idempotent (I2), so several machines
   noticing the same merge record it once and raise no conflict. They follow the four rules in
   [03-model.md](03-model.md#statuses):

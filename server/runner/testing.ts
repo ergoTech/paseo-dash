@@ -27,6 +27,8 @@ export interface FakeAgent {
   currentModeId?: string;
   /** Gone from the daemon: `refresh()` answers null. */
   gone?: boolean;
+  /** Its project placement as `agents.list` shows it. */
+  project?: unknown;
 }
 
 export interface FakeWorkspace {
@@ -320,7 +322,7 @@ export class FakePaseo {
           const entries = [...fake.agents.values()]
             // As the daemon lists them: closed agents too, archived ones only when asked.
             .filter((a) => !a.gone && (options.filter?.includeArchived || !a.archivedAt) && Object.entries(wanted).every(([k, v]) => a.labels[k] === v))
-            .map((a) => ({ agent: { id: a.id, workspaceId: a.workspaceId, labels: a.labels, archivedAt: a.archivedAt, status: a.status, pendingPermissions: a.pendingPermissions, cwd: a.cwd, provider: a.provider, title: a.title, currentModeId: a.currentModeId } }));
+            .map((a) => ({ agent: { id: a.id, workspaceId: a.workspaceId, labels: a.labels, archivedAt: a.archivedAt, status: a.status, pendingPermissions: a.pendingPermissions, cwd: a.cwd, provider: a.provider, title: a.title, currentModeId: a.currentModeId }, ...(a.project ? { project: a.project } : {}) }));
           return { requestId: "r", entries, pageInfo: {} };
         },
         ref: agentHandle,

@@ -3,7 +3,7 @@ import { hasLiveRun, type Task } from "../../shared/model.ts";
 import type { LoadedEntity, Plan } from "../plan/load.ts";
 import type { Closure } from "../sync/ops.ts";
 import { mentionOnly } from "../tracker/merged.ts";
-import { type CardFacts, merged, mergedSince, named, type PrFact } from "./facts.ts";
+import { type CardFacts, inTarget, merged, mergedSince, named, type PrFact } from "./facts.ts";
 import { scopeText } from "./history.ts";
 import { planHolds } from "./plan-gate.ts";
 import type { Rule } from "./rules.ts";
@@ -44,6 +44,7 @@ export interface JudgeInput {
 }
 
 const short = (sha: string) => sha.slice(0, 7);
+const listed = (prs: PrFact[]) => `${prs.slice(0, 4).map((pr) => pr.label).join(", ")}${prs.length > 4 ? ` and ${prs.length - 4} more` : ""}`;
 const cut = (text: string, max = 160) => (text.length <= max ? text : `${text.slice(0, max - 1)}…`);
 export const sourceOf = (pr: Pick<PrFact, "label" | "url" | "state">): Source => ({ label: `${pr.label} ${pr.state}`, url: pr.url });
 
@@ -85,6 +86,17 @@ function forgeHolds(task: Task, rule: Rule, facts: CardFacts | undefined, scope:
   const after = (pr: PrFact) => mergedSince(pr, task.created);
   const done = merged(facts).filter((pr) => pr.own && after(pr));
   const open = facts.prs.filter((pr) => (pr.state === "open" || pr.state === "draft") && named(pr));
+  const landed = merged(facts).filter((pr) => named(pr) && after(pr) && !mentionOnly(pr.ways));
+  if (open.length && landed.length) {
+    holds.push({
+      code: "partial",
+      text: cut(`partial merge: ${landed.length} of ${landed.length + open.length} PR/MRs merged (${listed(landed)}); still open: ${listed(open)}`, 220),
+      next: `finish and merge ${listed(open)}, or close what is not this card's work: the card counts as merged only then`,
+      by: "owner",
+      source: sourceOf(open[0]!),
+      extra: open.slice(1).map(sourceOf),
+    });
+  }
   for (const pr of open) {
     holds.push({
       code: "open_pr",
@@ -105,8 +117,17 @@ function forgeHolds(task: Task, rule: Rule, facts: CardFacts | undefined, scope:
   }
   if (!done.length) {
     // A merged PR/MR that only mentions the card is not merged work in doubt (tracker/merged.ts).
-    const doubted = merged(facts).find((pr) => !mentionOnly(pr.ways));
-    if (doubted) {
+    const doubted = merged(facts).find((pr) => !pr.repo && !mentionOnly(pr.ways));
+    const elsewhere = landed.filter((pr) => pr.repo);
+    if (!doubted && elsewhere.length) {
+      holds.push({
+        code: "tie",
+        text: cut(`${listed(elsewhere)} merged in another repository; no merged PR/MR of ${task.project ?? "its project"} is proven to be this card's work`),
+        next: `if that is all of its work, ${markDone}`,
+        by: "owner",
+        source: sourceOf(elsewhere[0]!),
+      });
+    } else if (doubted) {
       const why = !after(doubted) ? "it merged before the card was created" : doubted.doubts[0] ?? "only its title names the card";
       holds.push({
         code: "tie",
@@ -123,11 +144,12 @@ function forgeHolds(task: Task, rule: Rule, facts: CardFacts | undefined, scope:
   // Every merged PR/MR the card names is verified, not only its own: a shared one may carry part of its work.
   for (const pr of merged(facts).filter((pr) => named(pr) && after(pr))) {
     const source = sourceOf(pr);
-    if (!facts.trunk || pr.base !== facts.trunk) {
+    const target = pr.repo ? pr.repo.target : facts.trunk;
+    if (!inTarget(pr, facts.trunk)) {
       holds.push({
         code: "base",
-        text: facts.trunk ? `${pr.label} was merged into ${pr.base || "an unknown branch"}, not ${facts.trunk}` : "the project names no target branch, so where the work landed cannot be judged",
-        next: facts.trunk ? `merge the work on into ${facts.trunk}, or ${markDone}` : "set the project's trunk in Paseo Dash",
+        text: target ? `${pr.label} was merged into ${pr.base || "an unknown branch"}, not ${target}` : "the project names no target branch, so where the work landed cannot be judged",
+        next: target ? `merge the work on into ${target}, or ${markDone}` : "set the project's trunk in Paseo Dash",
         by: "owner",
         source,
       });
@@ -148,7 +170,7 @@ function forgeHolds(task: Task, rule: Rule, facts: CardFacts | undefined, scope:
         by: checks.state === "waiting" ? "owner" : "wait",
         source,
       });
-    } else if (checks.state === "none" && !rule.no_checks_ok) {
+    } else if (checks.state === "none" && !rule.no_checks_ok && !pr.repo) {
       holds.push({
         code: "checks",
         text: `no check ran on ${pr.label}: nothing verified it`,

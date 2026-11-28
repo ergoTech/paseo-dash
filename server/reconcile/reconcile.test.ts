@@ -222,8 +222,10 @@ test("partial coverage: another PR/MR of the card still open or dropped, and com
     await s.card("TST-AC002", `status: todo\n${links(43, 44)}`, ALL_TICKED);
     await s.card("TST-AC003", `status: todo\nbranch: feat/shared-branch\n${links(45)}`, ALL_TICKED);
     s.github.tips["feat/shared-branch"] = "b".repeat(40);
-    await stays(s, "TST-AC001", "open_pr");
-    assert.match(hold(s, "TST-AC001")!.text, /#42 is still open: only part of the work is merged \(#41\)/);
+    await stays(s, "TST-AC001", "partial");
+    assert.match(hold(s, "TST-AC001")!.text, /^partial merge: 1 of 2 PR\/MRs merged \(#41\); still open: #42$/);
+    const open = s.dashboard.reconciler.verdict(s.space(), s.taskOf("TST-AC001"))!.holds.find((h) => h.code === "open_pr");
+    assert.match(open?.text ?? "", /#42 is still open: only part of the work is merged \(#41\)/);
     await stays(s, "TST-AC002", "closed_pr");
     await stays(s, "TST-AC003", "pushed_after");
   } finally {

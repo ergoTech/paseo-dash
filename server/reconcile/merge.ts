@@ -1,6 +1,6 @@
 import { refId, type Task } from "../../shared/model.ts";
 import type { Plan } from "../plan/load.ts";
-import type { CardFacts, PrFact } from "./facts.ts";
+import { type CardFacts, inTarget, type PrFact } from "./facts.ts";
 
 /**
  * What stands between an open PR/MR and its merge, each blocker apart: its checks, its review, its
@@ -13,7 +13,8 @@ export function mergeBlockers(plan: Plan, task: Task, facts: CardFacts, pr: PrFa
   const out: string[] = [];
   const checks = pr.checks;
   if (pr.state === "draft") out.push("it is a draft");
-  if (facts.trunk && pr.base !== facts.trunk) out.push(`it targets ${pr.base || "an unknown branch"}, not ${facts.trunk}`);
+  const target = pr.repo ? pr.repo.target : facts.trunk;
+  if (target && !inTarget(pr, facts.trunk)) out.push(`it targets ${pr.base || "an unknown branch"}, not ${target}`);
   if (!checks) out.push("checks: not known");
   else if (checks.state === "failing") out.push(`checks fail: ${checks.failing.join(", ") || "failed"}`);
   else if (checks.state === "pending") out.push("checks are still running");

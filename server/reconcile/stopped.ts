@@ -8,7 +8,7 @@ import type { RunRecord } from "../runner/runs.ts";
 import { prKey } from "../tracker/forge.ts";
 import { pendingRuns, type QaRun } from "../qa-cards.ts";
 import { isApp } from "./android.ts";
-import { type CardFacts, mergedSince, named, type PrFact } from "./facts.ts";
+import { type CardFacts, inTarget, mergedSince, named, type PrFact } from "./facts.ts";
 import { planHolds, qaExpected } from "./plan-gate.ts";
 import { type AppFacts, afterMerge, type DeliveryStage, short, type StageHolds } from "./steps.ts";
 
@@ -42,6 +42,8 @@ export interface StoppedReading {
   landed: PrFact[];
   /** The PR/MRs it names that are still open or drafts. */
   open: PrFact[];
+  /** Part of its PR/MRs is merged and part still open, in whatever repositories. */
+  partial: boolean;
   /** Merged PR/MRs that only mention the card (a follow-up): shown, never proof. */
   related: PrFact[];
   /** Whether the stage build recorded on the card holds all of these merges; undefined when not compared. */
@@ -55,7 +57,7 @@ export interface StoppedReading {
   stage: DeliveryStage;
   next_by: string;
   next: string;
-  /** The PR/MR a read of the work should show: a pending open one, else the latest landed. */
+  /** The PR/MR of the card's own project a read of the work should show: a pending open one, else the latest landed; "" when only other repositories have one. */
   url: string;
   sources: { label: string; url: string }[];
   /** The facts' time, ISO. */
@@ -103,10 +105,10 @@ export interface JudgeInput {
  * id in its title with nothing giving it to another card. A closing asks for more than a title: no
  * person looks at it. Here a person does, and the alternative is to offer the same work again.
  */
-export const cardsOwn = (pr: Pick<PrFact, "own" | "ways" | "doubts">): boolean => pr.own || (pr.ways.includes("id_in_title") && !pr.doubts.length);
+export const cardsOwn = (pr: Pick<PrFact, "own" | "ways" | "doubts" | "repo">): boolean => pr.own || Boolean(pr.repo) || (pr.ways.includes("id_in_title") && !pr.doubts.length);
 
 /** A PR/MR that only mentions the card, with nothing giving it to another card: a possible follow-up. */
-export const followUp = (pr: Pick<PrFact, "own" | "ways" | "doubts" | "theirs">): boolean => !cardsOwn(pr) && !pr.theirs && !pr.doubts.length && pr.ways.includes("id_in_description");
+export const followUp = (pr: Pick<PrFact, "own" | "ways" | "doubts" | "theirs" | "repo">): boolean => !cardsOwn(pr) && !pr.theirs && !pr.doubts.length && pr.ways.includes("id_in_description");
 
 /**
  * The card's work as every check of a gone hold covers it: what it names, what is its own and its
@@ -122,6 +124,9 @@ export function goneCode(facts: Pick<CardFacts, "prs" | "trunk">): (pr: PrFact) 
   const own = facts.prs.some((pr) => pr.state !== "closed" && ofCard(pr, facts.trunk) && !followUp(pr));
   return (pr) => ofCard(pr, facts.trunk) && (own || !followUp(pr));
 }
+
+/** Two PR/MRs of one repository, as their URLs name it. */
+const sameRepo = (a: PrFact, b: PrFact) => prKey(a.url).split("#")[0] === prKey(b.url).split("#")[0];
 
 /** What an open PR/MR still needs before it can merge, as the forge said. */
 function unready(pr: PrFact): string[] {
@@ -188,10 +193,10 @@ export function judgeStopped(input: JudgeInput): StoppedReading {
   const work = all.filter((pr) => ofCard(pr, trunk) && !undo(pr));
   const ownWork = (pr: PrFact) => pr.ways.some((way) => way === "run" || way === "branch") && !work.some((other) => other.mergedAt <= pr.mergedAt);
   const undone = all.filter((pr) => undo(pr) && !ownWork(pr));
-  const reverts = undone.filter((pr) => !work.some((other) => cardsOwn(other) && other.base === trunk && other.mergedAt > pr.mergedAt));
+  const reverts = undone.filter((pr) => !work.some((other) => cardsOwn(other) && sameRepo(other, pr) && inTarget(other, trunk) && other.mergedAt > pr.mergedAt));
   const merged = all.filter((pr) => !undone.includes(pr));
   const newestFirst = (a: PrFact, b: PrFact) => b.mergedAt.localeCompare(a.mergedAt);
-  const landed = merged.filter((pr) => cardsOwn(pr) && Boolean(trunk) && pr.base === trunk).sort(newestFirst);
+  const landed = merged.filter((pr) => cardsOwn(pr) && inTarget(pr, trunk)).sort(newestFirst);
   const related = merged.filter((pr) => followUp(pr) && Boolean(trunk) && pr.base === trunk && pr.head !== trunk).sort(newestFirst);
 
   const pending: StoppedReading["pending"] = [];
@@ -213,11 +218,12 @@ export function judgeStopped(input: JudgeInput): StoppedReading {
   // Closed without a merge, and tied as the run's, a link's or a branch's: part of the work may be
   // missing. Not one a later merge of the same branch replaced, unless the card links it (commits pushed
   // since are said apart); nor another card's, nor one older than the card that only its branch ties.
-  const number = (pr: PrFact) => Number(pr.label.slice(1));
-  for (const pr of facts.prs.filter((pr) => pr.state === "closed" && !pr.theirs && pr.ways.some((way) => way === "run" || way === "link" || way === "branch"))) {
+  const number = (pr: PrFact) => Number(/(\d+)\/?$/.exec(pr.url)?.[1]);
+  // Of another repository, only a run's or a link's: a branch's closed one there says nothing is missing.
+  for (const pr of facts.prs.filter((pr) => pr.state === "closed" && !pr.theirs && pr.ways.some((way) => way === "run" || way === "link" || (way === "branch" && !pr.repo)))) {
     const linked = pr.ways.includes("link");
     if (!linked && !pr.ways.includes("run") && !(Date.parse(pr.createdAt) > Date.parse(created ?? ""))) continue;
-    if (!linked && landed.some((other) => other.head === pr.head && number(other) > number(pr))) continue;
+    if (!linked && landed.some((other) => other.head === pr.head && sameRepo(other, pr) && number(other) > number(pr))) continue;
     pending.push({
       text: `${pr.label} was closed without a merge`,
       next: `check whether the work of ${pr.label} is still needed: ${linked ? "reopen it, or take its link off the card if it was replaced" : "reopen it or open a PR/MR for what is left"}`,
@@ -229,8 +235,9 @@ export function judgeStopped(input: JudgeInput): StoppedReading {
       next: `check whether ${mention.label} is newer work of this card: merge or close it`,
     });
   }
-  for (const pr of merged.filter((pr) => ofCard(pr, trunk) && Boolean(trunk) && pr.base !== trunk)) {
-    pending.push({ text: `${pr.label} was merged into ${pr.base || "an unknown branch"}, not ${trunk}`, next: `merge the work on into ${trunk}, or check it is not part of this card` });
+  for (const pr of merged.filter((pr) => ofCard(pr, trunk) && Boolean(pr.repo || trunk) && !inTarget(pr, trunk))) {
+    const target = pr.repo?.target ?? trunk;
+    pending.push({ text: `${pr.label} was merged into ${pr.base || "an unknown branch"}, not ${target}`, next: `merge the work on into ${target}, or check it is not part of this card` });
   }
   if (merged.some((pr) => named(pr)) && !trunk) pending.push({ text: "the project names no target branch, so where the work landed cannot be judged", next: "set the project's trunk in Paseo Dash" });
   for (const pr of reverts) {
@@ -261,6 +268,11 @@ export function judgeStopped(input: JudgeInput): StoppedReading {
     landed.every((pr) => !pr.ways.includes("run") && !reported.includes(prKey(pr.url)) && Date.parse(pr.mergedAt) < started - MARGIN_MS);
 
   const names = landed.map(label).join(", ");
+  // A follow-up only mentions the card: no part of what is merged of it.
+  const done = merged.filter((pr) => ofCard(pr, trunk) && !followUp(pr));
+  const partial = done.length > 0 && open.length > 0;
+  const share = partial ? `partial merge: ${done.length} of ${done.length + open.length} PR/MRs merged` : "";
+  const stillOpen = `${open.slice(0, 4).map((pr) => pr.label).join(", ")}${open.length > 4 ? ` and ${open.length - 4} more` : ""}`;
   const held = planHolds(plan, task, loaded, { asRun: true }).find((hold) => hold.code === "decision" || hold.code === "manual");
   const d = task.delivery;
   const left = lineOpen ? `${lineOpen} of ${loaded.acceptance.length} acceptance lines open` : "";
@@ -268,7 +280,8 @@ export function judgeStopped(input: JudgeInput): StoppedReading {
   if (pending.length) {
     const more = pending.length > 1 ? ` (+${pending.length - 1} more)` : "";
     const first = resume && !landed.length ? `${resume} to go on with it, or: ` : "";
-    step = { stage: landed.length || open.length ? "waiting_for_merge" : "in_work", next_by: "owner", next: `${first}${pending[0]!.next}${more}; ${landed.length ? again : notTwice}` };
+    const all = partial ? `${share}, still open: ${stillOpen}; ` : "";
+    step = { stage: landed.length || open.length ? "waiting_for_merge" : "in_work", next_by: "owner", next: `${all}${first}${pending[0]!.next}${more}; ${landed.length ? again : notTwice}` };
   } else if (earlier) {
     step = {
       stage: "in_work",
@@ -284,12 +297,12 @@ export function judgeStopped(input: JudgeInput): StoppedReading {
     if (held) step = { ...step, next: `settle first: ${cut(held.text, 120)}; then ${step.next}` };
   }
 
-  const first = open[0];
-  const url = first?.url ?? landed[0]?.url ?? "";
+  const url = open.find((pr) => !pr.repo)?.url ?? landed.find((pr) => !pr.repo)?.url ?? "";
   // An open sub-agent may still be at this work: it is looked at before anything else.
   if (openSubAgents(chat).length) step = { ...step, next: `check its open sub-agent's chat first; ${step.next}` };
   const said = chat?.state === "closed" ? `${chatSaid("closed")} and can be continued` : chatSaid(chat?.state);
   const why = [
+    share,
     said,
     landed.length ? `${names} merged into ${trunk}${earlier ? " before this run started" : ""}` : "no merge of its own into the target branch is confirmed",
     pending.length ? pending[0]!.text : "",
@@ -306,7 +319,7 @@ export function judgeStopped(input: JudgeInput): StoppedReading {
   const holds = landed.length && extra?.stage?.sha === d?.stage_sha ? extra?.stage?.holds : undefined;
   // QA is the wait only once the step itself is QA's: an open PR/MR, a stage build, a setup or a decision comes first.
   const qa = !held && step.stage === "ready_for_qa" && step.next_by === "QA" ? pendingRuns(task.qa_cards).filter((card) => card.status === "open") : [];
-  return { trunk, landed, open, related, ...(holds ? { holds } : {}), pending, earlier, why, ...step, url, sources, at: facts.at, ...(qa.length ? { qa } : {}) };
+  return { trunk, landed, open, partial, related, ...(holds ? { holds } : {}), pending, earlier, why, ...step, url, sources, at: facts.at, ...(qa.length ? { qa } : {}) };
 }
 
 /** The space whose plan holds the task. */
@@ -322,9 +335,10 @@ function spaceOf(dashboard: Dashboard, task: Task): SpaceEntry | undefined {
 export function stoppedReading(dashboard: Dashboard, task: Task, host: string = localHost()): StoppedReading | undefined {
   const space = spaceOf(dashboard, task);
   if (!space || !dashboard.reconciler.stoppedHold(space, task, host)) return undefined;
-  const facts = dashboard.reconciler.stoppedFacts(space, task, host);
+  const own = dashboard.reconciler.stoppedFacts(space, task, host);
   const loaded = space.sync.plan.entities.get(task.id);
-  if (!facts || !loaded) return undefined;
+  if (!own || !loaded) return undefined;
+  const facts = dashboard.reconciler.spread(space, task, own);
   const run = dashboard.runs?.runs.get(task.run_id ?? "");
   // An app card's QA waits for a build of each variant (android.ts), not for a stage.
   const app: AppFacts | undefined = isApp(task)

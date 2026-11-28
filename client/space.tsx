@@ -476,6 +476,7 @@ const NEEDS_LABEL: Record<NeedsKind, string> = {
   stopped: "agent stopped",
   checkout: "mark done once landed",
   closed: "PR/MR closed",
+  partial: "partly merged",
   merged: "merged, not done",
   accept: "accept or send back",
   qa: "QA card not settled",
@@ -495,6 +496,7 @@ const NEEDS_GLYPH: Record<NeedsKind, Glyph> = {
   // A tracked trunk checkout's end is no failure: the map's mark for it too.
   checkout: "elsewhere",
   closed: "review",
+  partial: "review",
   merged: "review",
   accept: "review",
   qa: "needs_you",

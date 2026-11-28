@@ -7,6 +7,8 @@ import { type StoppedReading, stoppedReading } from "../reconcile/stopped.ts";
 import type { LoadedEntity, Plan } from "../plan/load.ts";
 import { type MergedPr, mergedCandidates } from "../tracker/merged.ts";
 import { webHostProblem } from "../tracker/web-host.ts";
+import { type CardPr, type CardPrReading, inOrder, isOpenPr, isPartial, partialText } from "../tracker/card-prs.ts";
+import { partialNext, prLinks } from "../needs.ts";
 import type { Dashboard } from "../dashboard.ts";
 import type { Verdict } from "../reconcile/verdict.ts";
 import { cut, localHost, localRun } from "./view.ts";
@@ -25,6 +27,7 @@ type Row = Reconcile["tasks"][number];
 
 /** How long a read of one task waits for its forge (Paseo stops waiting at 30 s). */
 const TASK_WAIT_MS = 20_000;
+const SPREAD_WAIT_MS = 8_000;
 /** Rows a read of a whole space lists. */
 const ROWS = 20;
 
@@ -71,6 +74,7 @@ function goneRow(task: Task, loaded: LoadedEntity, gone: StoppedReading, rule: s
     merged: gone.landed.map((pr) => ({ pr: pr.label, url: pr.url, sha: pr.mergeSha, branch: pr.head, merged_at: pr.mergedAt, by: pr.ways.join(", ") })),
     left: open.slice(0, RECONCILE_LEFT),
     left_count: open.length,
+    ...openOf(gone.open),
     next: gone.next,
     verdict: "held",
     diagnosis: cut(gone.why, 300),
@@ -79,16 +83,47 @@ function goneRow(task: Task, loaded: LoadedEntity, gone: StoppedReading, rule: s
   };
 }
 
+/** The open PR/MRs of a card as a row lists them. */
+const openOf = (prs: { label: string; url: string; state: string }[]): Pick<Row, "open"> => {
+  const open = prs.filter((pr) => pr.state === "open" || pr.state === "draft").map(({ label, url, state }) => ({ pr: label, url, state }));
+  return open.length ? { open } : {};
+};
+
+/** A card with part of its PR/MRs merged and part still open, in whatever repositories: held, whatever the rule. */
+function partialRow(task: Task, loaded: LoadedEntity, reading: CardPrReading, rule: string): Row {
+  const merged = reading.prs.filter((pr: CardPr) => pr.state === "merged");
+  return {
+    ...row(task, loaded, merged.map((pr) => ({ label: pr.name, url: pr.url, merged_at: pr.mergedAt, sha: pr.mergeSha, branch: pr.head, by: [] }))),
+    merged: merged.map((pr) => ({ pr: pr.name, url: pr.url, sha: pr.mergeSha, branch: pr.head, merged_at: pr.mergedAt, by: pr.ways.join(", ") })),
+    ...openOf(inOrder(reading.prs).filter(isOpenPr).map((pr) => ({ label: pr.name, url: pr.url, state: pr.state }))),
+    next: partialNext(reading),
+    verdict: "held",
+    diagnosis: cut(partialText(reading), 300),
+    sources: prLinks(reading),
+    rule,
+  };
+}
+
+/** A card's merged work in its own project, asked now and waited for at most TASK_WAIT_MS. */
+function ownRead(dashboard: Dashboard, space: SpaceEntry, task: Task): Promise<"read" | "late"> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<"late">((resolve) => {
+    timer = setTimeout(() => resolve("late"), TASK_WAIT_MS);
+  });
+  return Promise.race([dashboard.merged.check({ sync: space.sync, mapping: space.record.mapping }, task, { search: true }).then(() => "read" as const), late]).finally(() => clearTimeout(timer));
+}
+
 /** What this Mac's reconciliation knows of a card, as a row; undefined for a project it does not reconcile. */
 function watchedRow(dashboard: Dashboard, space: SpaceEntry, task: Task, loaded: LoadedEntity): Row | undefined {
   const rule = dashboard.reconciler.rule(space, task);
   const verdict = rule ? dashboard.reconciler.verdict(space, task) : undefined;
   if (!rule || !verdict) return undefined;
-  const facts = dashboard.reconciler.latest(space, task);
+  const latest = dashboard.reconciler.latest(space, task);
+  const facts = latest && dashboard.reconciler.spread(space, task, latest);
   const merged: MergedPr[] = (facts?.prs ?? [])
-    .filter((pr) => pr.own && pr.state === "merged")
+    .filter((pr) => (pr.own || pr.repo) && pr.state === "merged")
     .map((pr) => ({ label: pr.label, url: pr.url, merged_at: pr.mergedAt, sha: pr.mergeSha, branch: pr.head, by: [] }));
-  return row(task, loaded, merged, verdict, rule.mode);
+  return { ...row(task, loaded, merged, verdict, rule.mode), ...openOf(facts?.prs.filter((pr) => pr.repo) ?? []) };
 }
 
 /** Each GitLab project of the spaces whose web host is not the one its forge serves, with the fix. */
@@ -131,9 +166,12 @@ export async function reconcile(ctx: ReadContext, input: RpcInput<typeof reconci
     const host = ctx.host ?? localHost();
     // PR/MRs that only mention the card come first in the note: shown with their links, apart from its work.
     const noted = (...rest: string[]) => [mentionText(task.id, mergedMentions(dashboard, space, task)), ...rest].filter(Boolean).join(" ");
+    // The card's other repositories are asked beside its own; shorter, since the reads below may follow it.
+    const spreading = dashboard.cards.within(space, task, SPREAD_WAIT_MS);
     // An agent gone while its run holds the card: the forge is asked now, from any branch.
     if (dashboard.reconciler.stoppedHold(space, task, host)) {
       const read = await dashboard.reconciler.readNow(space, task, TASK_WAIT_MS);
+      await spreading;
       const gone = stoppedReading(dashboard, task, host);
       const late = read ? "" : "No new reading of the forge was made in time; this is the last one: read again in a few minutes.";
       const said = chatSaid(dashboard.chats.of(localRun(dashboard.runs, task))?.state);
@@ -141,19 +179,23 @@ export async function reconcile(ctx: ReadContext, input: RpcInput<typeof reconci
       if (gone.landed.length) return { tasks: [goneRow(task, loaded, gone, dashboard.reconciler.rule(space, task)?.mode ?? "")], projects, note: noted(late), error: "" };
       return { tasks: [], projects, note: noted(late, `${task.id}: ${gone.why}. Next: ${gone.next}.`), error: "" };
     }
-    if (dashboard.reconciler.rule(space, task)) {
-      await dashboard.reconciler.factsFor(space, task, TASK_WAIT_MS);
+    // The card's own reads start at once and are waited for beside its other repositories, not after.
+    const ruled = dashboard.reconciler.rule(space, task) ? dashboard.reconciler.factsFor(space, task, TASK_WAIT_MS) : undefined;
+    const own = mergedCandidates(plan, task) && task.project && space.record.mapping[task.project] ? ownRead(dashboard, space, task) : undefined;
+    await spreading;
+    const reading = dashboard.cards.latest(space, task);
+    if (reading && isPartial(reading) && task.status !== "done" && task.status !== "canceled") {
+      return { tasks: [partialRow(task, loaded, reading, dashboard.reconciler.rule(space, task)?.mode ?? "")], projects, note: noted(), error: "" };
+    }
+    if (ruled) {
+      await ruled;
       const watched = watchedRow(dashboard, space, task, loaded);
       if (watched) return { tasks: [watched], projects, note: noted(), error: "" };
     }
     if (!mergedCandidates(plan, task)) return { tasks: [], projects, note: noted(notFollowed(plan, task, host)), error: "" };
     const mapped = task.project ? space.record.mapping[task.project] : undefined;
     if (!mapped) return { tasks: [], projects, note: noted(`Project ${task.project} is not mapped on this Mac: its forge cannot be asked from here.`), error: "" };
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const late = new Promise<"late">((resolve) => {
-      timer = setTimeout(() => resolve("late"), TASK_WAIT_MS);
-    });
-    const answered = await Promise.race([dashboard.merged.check({ sync: space.sync, mapping: space.record.mapping }, task, { search: true }).then(() => "read" as const), late]).finally(() => clearTimeout(timer));
+    const answered = await (own ?? ownRead(dashboard, space, task));
     const merged = dashboard.merged.shown(plan, task);
     const note =
       answered === "late"
@@ -175,7 +217,12 @@ export async function reconcile(ctx: ReadContext, input: RpcInput<typeof reconci
       const task = loaded.entity;
       if (task.type !== "task") continue;
       const gone = stoppedReading(dashboard, task, ctx.host ?? localHost());
-      const watched = gone?.landed.length ? goneRow(task, loaded, gone, dashboard.reconciler.rule(space, task)?.mode ?? "") : watchedRow(dashboard, space, task, loaded);
+      const reading = task.status === "done" || task.status === "canceled" ? undefined : dashboard.cards.latest(space, task);
+      const watched = gone?.landed.length
+        ? goneRow(task, loaded, gone, dashboard.reconciler.rule(space, task)?.mode ?? "")
+        : reading && isPartial(reading)
+          ? partialRow(task, loaded, reading, dashboard.reconciler.rule(space, task)?.mode ?? "")
+          : watchedRow(dashboard, space, task, loaded);
       const merged = dashboard.merged.shown(space.sync.plan, task);
       if (watched?.merged.length || merged.length) {
         total += 1;

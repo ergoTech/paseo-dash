@@ -35,6 +35,7 @@ import { historyWithin, localRecord, runProgress, runResult } from "./runs.ts";
 import { claiming, needOf, waitState } from "../needs.ts";
 import { hasDelivery, readDelivery } from "../delivery.ts";
 import { stoppedReading } from "../reconcile/stopped.ts";
+import { cardPrsView } from "../tracker/card-prs.ts";
 import { decideSet, ownerGate, UNHELD_REASON, waitsText } from "./start-verdict.ts";
 import { startWithoutAsking } from "../godmode-settings.ts";
 import { findPerson, personByEmail, sameLabel } from "../../shared/labels.ts";
@@ -413,6 +414,7 @@ export function getTask(ctx: ReadContext, input: RpcInput<typeof tasksGetRpc>): 
     progress: progressText(task, loaded.acceptance),
     blocked_by: blockers(plan, task).join("; "),
     pr: live ? prText(ctx.dashboard.prs.seen.get(task.id), task) || mergedPrText(ctx, task, host) : (task.run_pr ?? ""),
+    ...spreadOf(ctx, space, task),
     chat_id: ctx.dashboard.chats.of(run)?.state === "gone" ? "" : (run?.agentId ?? ""),
     ...chatOf(ctx, run),
     ...otherChats(ctx, task),
@@ -442,6 +444,18 @@ export function getTask(ctx: ReadContext, input: RpcInput<typeof tasksGetRpc>): 
   };
 }
 
+/** The card's PR/MRs of every repository, when they say more than `pr`; an old reading starts a new one. */
+function spreadOf(ctx: ReadContext, space: SpaceEntry, task: Task): { prs?: TaskRead["prs"] } {
+  const prs = cardPrsView(ctx.dashboard.cards.peek(space, task));
+  return prs ? { prs } : {};
+}
+
+/**
+ * How long `tasks.get` waits first for a card's PR/MRs across repositories not read yet; its delivery
+ * waits after it, at most 20 s, so together they stay within the 30 s Paseo waits.
+ */
+const SPREAD_WAIT_MS = 4_000;
+
 /** "#12 merged": the merged work of a card whose agent is gone and whose run recorded no PR/MR. */
 function mergedPrText(ctx: ReadContext, task: Task, host: string): string {
   const landed = stoppedReading(ctx.dashboard, task, host)?.landed ?? [];
@@ -465,6 +479,11 @@ export const RUNS_IN_TASK = 5;
  * git, cached per clone HEAD). A history that cannot be read leaves the task read standing and says why.
  */
 export async function getTaskWithRuns(ctx: ReadContext, input: RpcInput<typeof tasksGetRpc>): Promise<TaskRead> {
+  // The card's PR/MRs are waited for first, so what it needs, its next step and its delivery stand on
+  // the same reading; its run history is read beside that wait, not after it.
+  const asked = notOwner(ctx) ? undefined : resolveTaskForRead([...ctx.dashboard.spaces.values()], input.task).found;
+  const early = asked?.ok ? historyWithin(ctx.dashboard, asked.value.space.sync, asked.value.loaded) : undefined;
+  if (asked?.ok) await ctx.dashboard.cards.within(asked.value.space, asked.value.entity, SPREAD_WAIT_MS);
   const read = getTask(ctx, input);
   if (read.error) return read;
   const found = resolveEntity([...ctx.dashboard.spaces.values()], "task", read.id);
@@ -475,7 +494,7 @@ export async function getTaskWithRuns(ctx: ReadContext, input: RpcInput<typeof t
     const view = await readDelivery(ctx.dashboard, space.sync.plan, space.record.mapping, task, loaded, space, ctx.host);
     read.delivery = cut(`${view.stage}; next ${view.next_by || "nobody"}: ${view.next}`, 300);
   }
-  const history = await historyWithin(ctx.dashboard, found.value.space.sync, found.value.loaded);
+  const history = await (early ?? historyWithin(ctx.dashboard, found.value.space.sync, found.value.loaded));
   if (history.error) return { ...read, runs_error: history.error };
   const runs = history.runs.slice(0, RUNS_IN_TASK).map((run) => {
     const record = localRecord(ctx.dashboard, run, read.id);

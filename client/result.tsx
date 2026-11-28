@@ -27,6 +27,8 @@ const STALE_MS = 60_000;
 /** As `tasks.send-back` takes it. */
 const COMMENT_MAX = 4000;
 
+const CHECKS: Record<string, string> = { passing: "✓ checks pass", failing: "✗ checks fail", pending: "… checks running", waiting: "… checks wait", none: "no checks" };
+
 function checksText(checks: NonNullable<Result["checks"]>): string {
   switch (checks.state) {
     case "passing":
@@ -51,6 +53,23 @@ function Link({ url, text, styles, theme }: { url: string; text: string; styles:
   );
 }
 
+/** The card's PR/MRs in every repository: how many are merged, and each with its state and checks. */
+function CardPrs({ prs, styles, theme }: { prs: NonNullable<TaskView["prs"]>; styles: Styles; theme: Theme }) {
+  return (
+    <View style={[styles.card, { gap: 2 }]}>
+      <Text style={styles.text}>{`PR/MRs: ${prs.summary}`}</Text>
+      {prs.list.map((pr) => (
+        <View key={pr.url} style={[styles.row, { flexWrap: "wrap", gap: 6 }]}>
+          <Link url={pr.url} text={pr.pr} styles={styles} theme={theme} />
+          <Text style={pr.checks === "failing" ? styles.error : styles.muted}>{[pr.state, pr.checks ? CHECKS[pr.checks] ?? pr.checks : ""].filter(Boolean).join(" · ")}</Text>
+        </View>
+      ))}
+      {prs.more ? <Text style={styles.muted}>{`and ${prs.more} more`}</Text> : null}
+      {prs.unread ? <Text style={styles.error}>{`Not all could be read: ${prs.unread}`}</Text> : null}
+    </View>
+  );
+}
+
 export function ResultSection({ view: t, onCover, styles, theme }: { view: TaskView; onCover: (covered: boolean) => void; styles: Styles; theme: Theme }) {
   const read = useRpc(uiTaskResultRpc);
   const url = t.pr?.url ?? "";
@@ -60,7 +79,7 @@ export function ResultSection({ view: t, onCover, styles, theme }: { view: TaskV
   useEffect(() => onCover(accepting), [accepting, onCover]);
   const dialog = accepting ? <ReleaseDialog task={t.id} to="done" open onClose={() => setAccepting(false)} styles={styles} /> : null;
   // The dialog outlives the block: a task released elsewhere meanwhile still closes it.
-  if (!t.pr && t.status !== "review") return dialog;
+  if (!t.pr && !t.prs && t.status !== "review") return dialog;
   const r = query.data;
   const pr = r?.pr && r.pr.label ? r.pr : undefined;
   // The tracker's bare "a draft" only repeats the state shown beside it.
@@ -71,7 +90,8 @@ export function ResultSection({ view: t, onCover, styles, theme }: { view: TaskV
       styles={styles}
       trailing={t.pr ? <Button label={query.isFetching ? "Reading…" : "Refresh"} ghost disabled={query.isFetching} onPress={() => void query.refetch()} styles={styles} /> : undefined}
     >
-      {!t.pr ? <Text style={styles.muted}>No PR/MR is known for this run. Read the agent's last message above, then accept the work or send it back.</Text> : null}
+      {!t.pr && !t.prs ? <Text style={styles.muted}>No PR/MR is known for this run. Read the agent's last message above, then accept the work or send it back.</Text> : null}
+      {t.prs ? <CardPrs prs={t.prs} styles={styles} theme={theme} /> : null}
       {t.pr && !pr ? <Link url={t.pr.url} text={t.pr.text} styles={styles} theme={theme} /> : null}
       {pr ? (
         <View style={{ gap: 2 }}>

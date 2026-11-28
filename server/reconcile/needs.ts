@@ -8,6 +8,7 @@ import { type CardFacts, named, type PrFact } from "./facts.ts";
 import { mergeBlockers } from "./merge.ts";
 import { qaNeed } from "../qa-cards.ts";
 import { mentionOnly } from "../tracker/merged.ts";
+import { isPartial } from "../tracker/card-prs.ts";
 import { sourceOf } from "./verdict.ts";
 import type { Hold } from "./types.ts";
 
@@ -39,6 +40,7 @@ const GROUP_WORDS: Record<Hold["code"], string> = {
   released: "released back to todo",
   forge: "forge facts not read",
   no_pr: "no merged PR/MR known",
+  partial: "partly merged",
   tie: "merged, not proven to be theirs",
   open_pr: "PR/MR open",
   closed_pr: "PR/MR closed without a merge",
@@ -89,8 +91,9 @@ export function reconcileNeeds(dashboard: Dashboard, space: SpaceEntry): Shown[]
     const verdict = reconciler.verdict(space, task);
     const hold = verdict ? ownersHold(verdict.holds) : undefined;
     if (!verdict || !hold || (hold.code === "open_pr" && listed.has(task.id))) continue;
-    // A card nothing replaces is its own Needs you item (server/overview.ts): said once.
+    // A card nothing replaces is its own Needs you item (server/overview.ts): said once. So is a partial merge.
     if (hold.code === "qa_card" && qaNeed(task)) continue;
+    if (isPartial(dashboard.cards.latest(space, task))) continue;
     const id = `${hold.code}|${hold.group ?? hold.next}`;
     const group = groups.get(id) ?? { hold, cards: [] };
     const evidence = [...labels(reconciler.latest(space, task)), hold.source, ...(hold.extra ?? [])];
