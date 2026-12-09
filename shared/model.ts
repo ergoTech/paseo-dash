@@ -213,6 +213,19 @@ export const deliverySchema = z
 export type Delivery = NonNullable<z.output<typeof deliverySchema>>;
 
 export const QA_CARD_STATES = ["open", "archived"] as const;
+/** What a session's report says of one scenario of its card (a block, a step) that the task needs. */
+export const QA_RESULTS_OF_SCENARIO = ["passed", "failed", "skipped", "blocked"] as const;
+/** Scenarios one QA card of a task keeps. */
+export const QA_SCENARIOS_MAX = 8;
+
+export interface QaScenario {
+  name: string;
+  result: (typeof QA_RESULTS_OF_SCENARIO)[number];
+  /** What was seen, why it was skipped or what blocks it. */
+  note?: string;
+  /** The Trello card that runs it again. */
+  retest?: string;
+}
 /** QA cards one task keeps, the replaced ones with their history. */
 export const QA_CARDS_MAX = 12;
 
@@ -244,9 +257,33 @@ export interface QaCard {
   /** Replacements stated before the card was seen open again: history that settles nothing now. */
   was_replaced_by?: string[];
   proof?: string;
+  /** The session's report was accepted: that settles no scenario by itself. */
+  report?: "accepted";
+  /** The task's scenarios on this card, each with its own result. */
+  scenarios?: QaScenario[];
   /** The newest read that could not be made, and why; the state above stays the last one read. */
   failed_at?: string;
   failure?: string;
+}
+
+/** The scenarios of a card as written: one without a name or a known result is skipped, the first of a name wins. */
+function scenarioList(value: unknown): QaScenario[] {
+  const out: QaScenario[] = [];
+  for (const item of Array.isArray(value) ? value : []) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+    const record = item as Record<string, unknown>;
+    const str = (key: string) => {
+      const v = record[key];
+      if (typeof v === "number") return String(v);
+      return typeof v === "string" && v.trim() ? v.trim() : undefined;
+    };
+    const name = str("name");
+    const result = QA_RESULTS_OF_SCENARIO.find((r) => r === str("result"));
+    if (!name || !result || out.some((own) => own.name.toLowerCase() === name.toLowerCase())) continue;
+    const retest = str("retest");
+    out.push({ name, result, ...(str("note") ? { note: str("note")! } : {}), ...(retest && trelloShortLink(retest) ? { retest } : {}) });
+  }
+  return out;
 }
 
 /**
@@ -288,6 +325,9 @@ export const qaCardsSchema = z
         const v = str(key);
         if (v) card[key] = v;
       }
+      if (str("report") === "accepted") card.report = "accepted";
+      const scenarios = scenarioList(record.scenarios);
+      if (scenarios.length) card.scenarios = scenarios;
       out.push(card);
     }
     return out.length ? out : undefined;

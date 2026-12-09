@@ -294,7 +294,7 @@ export function judgeStopped(input: JudgeInput): StoppedReading {
     step = { stage: "in_work", next_by: "owner", next: resume ? `${unconfirmed}: ${resume}; otherwise check its branch and PR/MR, then ${release}` : `${unconfirmed}: check its branch and PR/MR, then ${release}` };
   } else {
     step = mergedStep(input, landed, related, lineOpen);
-    if (held) step = { ...step, next: `settle first: ${cut(held.text, 120)}; then ${step.next}` };
+    if (held) step = { ...step, next_by: "owner", next: `settle first: ${cut(held.text, 120)}; then ${step.next}` };
   }
 
   const url = open.find((pr) => !pr.repo)?.url ?? landed.find((pr) => !pr.repo)?.url ?? "";

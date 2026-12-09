@@ -146,10 +146,10 @@ export const OPERATIONS: OperationSpec[] = [
     contract: overviewRpc,
     title: "What is going on",
     description:
-      "Start here: what waits for the user, what runs, how releases go. needs_you: most urgent first; say each next and follow it. checkout: a trunk checkout ended, not a failure. partial: part of its PR/MRs merged. merge: open PR/MRs in merge order, blockers each; reconcile: cards left open, grouped; cards has links and source.",
+      "Start here: what waits for the user, what runs, how releases go. needs_you: only the user's, most urgent first; say each next and follow it. queue: next of QA, CI, deploy, agent. checkout: a trunk checkout ended, not a failure. partial: part of its PR/MRs merged. merge: open PR/MRs in merge order, blockers each; reconcile: cards left open, grouped; cards has links and source.",
     input: overviewInput,
     default: true,
-    fields: ["counts", "needs_you", "running", "review", "milestones", "spaces"],
+    fields: ["counts", "needs_you", "queue", "running", "review", "milestones", "spaces"],
     outcome: READ_OUTCOME,
     untrusted: true,
   },

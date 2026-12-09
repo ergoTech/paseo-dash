@@ -1,5 +1,6 @@
 import type { ChatState } from "../../shared/chats.ts";
 import { closed, hasLiveRun, type Task } from "../../shared/model.ts";
+import type { Actor } from "../../shared/overview.ts";
 import { localHost, localRun, plannedBranch } from "../api/view.ts";
 import type { SpaceEntry } from "../api/resolve.ts";
 import type { SpaceSync } from "../sync/space-sync.ts";
@@ -22,7 +23,7 @@ import { spread as withCardPrs } from "./spread.ts";
 import type { CardPrTracker } from "../tracker/card-prs.ts";
 import { judgeTie, type TieIndex, tieIndex, type Way } from "./ties.ts";
 import { type JudgeInput, judge, type Verdict } from "./verdict.ts";
-import type { Item } from "./needs.ts";
+import { holdActor, type Item } from "./needs.ts";
 
 /**
  * Automatic reconciliation (03-model.md, Automatic reconciliation): for the projects this machine's
@@ -416,14 +417,14 @@ export class Reconciler {
    * What a live run's need adds in a reconciled project: the card's links and where the decision
    * comes from, and for a run whose merge closed nothing the one step that is left (`merged`).
    */
-  heldRun(space: SpaceEntry, task: Task, need: { kind: string }): { next?: string; cards: NonNullable<Item["cards"]> } | undefined {
+  heldRun(space: SpaceEntry, task: Task, need: { kind: string }): { next?: string; by?: Actor; cards: NonNullable<Item["cards"]> } | undefined {
     if (!this.rule(space, task)) return undefined;
     const verdict = this.judgeCard(space, task.id, true, "latest");
     const hold = verdict?.holds[0];
     if (!verdict || !hold) return undefined;
     const links = verdict.sources.filter((source) => source.url);
     return {
-      ...(need.kind === "merged" ? { next: hold.next } : {}),
+      ...(need.kind === "merged" ? { next: hold.next, by: holdActor(hold, task) } : {}),
       cards: [{ task: task.id, title: task.title, note: hold.text.slice(0, 200), source: hold.source.label, links }],
     };
   }

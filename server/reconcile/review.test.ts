@@ -1,3 +1,4 @@
+import { said } from "../api/testing.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { writeFileSync, readFileSync } from "node:fs";
@@ -70,7 +71,7 @@ test("a held live run is told to release the task, never to set it done, which t
     await mergedRun(s);
     await s.dashboard.prs.checkAll();
     await s.settle();
-    const need = readOverview(s.dashboard, {}, "ergo-mbp").needs_you.find((n) => n.task === "TST-FX001");
+    const need = said(readOverview(s.dashboard, {}, "ergo-mbp")).find((n) => n.task === "TST-FX001");
     const next = `${need?.next} ${s.dashboard.reconciler.heldRun(s.space(), s.taskOf("TST-FX001"), { kind: "merged" })?.next}`;
     assert.match(next, /release it to done \(release_task\)/);
     assert.doesNotMatch(next, /update_task status done/);
@@ -151,7 +152,7 @@ test("one PR/MR two cards name is one row of the merge list, with both cards; no
     assert.deepEqual([shared.task, shared.also, list.cards!.length], ["TST-AC001", ["TST-AC002"], 2]);
     assert.deepEqual(list.cards!.find((c) => c.task === "TST-AC004")!.blockers, ["it targets release/1, not main"]);
     // The draft is in no list to merge: its card is still said, as a group.
-    assert.ok(needs.some((n) => n.kind === "reconcile" && n.cards?.some((c) => c.task === "TST-AC003")));
+    assert.ok(readOverview(s.dashboard, {}).queue.some((n) => n.by === "agent" && n.cards?.some((c) => c.task === "TST-AC003")), "a draft is an agent's");
     // A short excerpt keeps the one list.
     assert.equal(readOverview(s.dashboard, { limit: 1 }).needs_you[0]?.kind, "merge");
   } finally {
@@ -185,7 +186,7 @@ test("no build covers a card with a PR/MR that could not be read, or a shared on
     assert.match(shared.step("APK phone").fact, /#3 is not merged yet/);
     // Not known is never answered with "build it".
     await s.pass();
-    const group = readOverview(s.dashboard, {}).needs_you.find((n) => n.cards?.some((c) => c.task === "TST-AP001"))!;
+    const group = said(readOverview(s.dashboard, {})).find((n) => n.cards?.some((c) => c.task === "TST-AP001"))!;
     assert.doesNotMatch(group.next, /build the phone APK/);
   } finally {
     s.stop();
@@ -203,7 +204,7 @@ test("both variants' builds stay linked on a card that waits for QA", async () =
     s.github.prs = [merged(1, { mergeSha: a })];
     await s.card("TST-AP001", `status: todo\n${links(1)}delivery: {variants: [phone, wear], qa: pending, builds: [${apk("phone")}, ${apk("wear")}]}\n`, TICKED);
     await s.pass();
-    const card = readOverview(s.dashboard, {}).needs_you.flatMap((n) => n.cards ?? []).find((c) => c.task === "TST-AP001")!;
+    const card = said(readOverview(s.dashboard, {})).flatMap((n) => n.cards ?? []).find((c) => c.task === "TST-AP001")!;
     assert.deepEqual(card.links.map((l) => l.url).sort(), ["https://apk.example.com/phone.apk", "https://apk.example.com/wear.apk", PR_URL(1)]);
     const space = await reconcile(s.ctx, {});
     assert.match(space.note, /1 more open card without merged work|1 open task with merged work/);
@@ -415,6 +416,25 @@ test("a dependency merged outside the target branch is not merged code: the PR/M
     await s.pass();
     const row = readOverview(s.dashboard, {}).needs_you.find((n) => n.kind === "merge")!.cards![0]!;
     assert.deepEqual([row.ready, row.blockers], [false, ["waits for TST-AC001 (todo, its code is not merged)"]]);
+  } finally {
+    s.stop();
+  }
+});
+
+test("a failed QA scenario of a partly merged card stays in Needs you beside the merge list", async () => {
+  const s = await reconcileSetup();
+  try {
+    s.github.prs = [merged(41), { n: 42, state: "OPEN", head: "feat/tst-ac001-part2", checks: ["SUCCESS"] }];
+    const card = "https://trello.com/c/Card101";
+    const failed = `qa_cards: [{url: "${card}", checked: "2026-01-02T14:03:00Z", state: open, name: "#101", scenarios: [{name: step 8, result: failed}]}]\n`;
+    await s.card("TST-AC001", `status: todo\nlinks: ["${PR_URL(41)}", "${PR_URL(42)}"]\n${failed}`, TICKED);
+    await s.pass();
+    const overview = readOverview(s.dashboard, {});
+    const own = said(overview).filter((n) => n.task === "TST-AC001" && n.kind !== "merge");
+    assert.equal(own.length, 1);
+    assert.ok(overview.needs_you.some((n) => n.task === "TST-AC001" && n.kind !== "merge"));
+    assert.match(`${own[0]!.why} ${own[0]!.next}`, /#101 step 8 failed/);
+    assert.match(`${own[0]!.why} ${own[0]!.next}`, /partial merge|#42/);
   } finally {
     s.stop();
   }

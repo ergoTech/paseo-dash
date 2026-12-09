@@ -540,13 +540,19 @@ output: {
   running:    { task: string; title: string; activity: "launching" | "working" | "waiting" | "failed" | "stopped"; host: string; chat_id: string; since: string }[];  // waiting, failed first, then the longest running, stopped last; since: run_started
   // stopped: no agent of this Mac at work on it (closed, archived, gone, or none known here); another machine's run: working
   review:     { task: string; title: string; pr: string; since: string }[];        // the longest in review first; since: run_review_at (when not older than run_started), else run_started
-  counts:     { needs_you: number; running: number; review: number; inbox: number; events: number };   // events: unread task events
+  queue:      { ...as needs_you; by: "QA" | "CI" | "deploy" | "agent"; who: string }[];
+  counts:     { needs_you: number; qa: number; ci: number; agent: number; running: number; review: number; inbox: number; events: number };   // ci: deploys too; events: unread task events
   milestones: { id: string; title: string; due: string; done: number; total: number; blocked: number }[];
   spaces:     { key: string; name: string; synced: string; conflicts: number; problems: number; needs_you: number }[];
   error:      string;
 }
-fields: counts, needs_you, running, review, milestones, spaces
+fields: counts, needs_you, queue, running, review, milestones, spaces
 ```
+
+Since JOBBY-CQ93H `needs_you` holds only what the user does. What QA, CI, a deploy or an agent does
+next is in `queue`, with `by` and `who` is responsible (a tester a QA card names, else "QA, nobody
+named"); `counts.qa`, `counts.ci` and `counts.agent` are its totals. A card is in one of the two
+lists, once. The screen and God Mode read this one answer, so their totals agree.
 
 `needs_you` is everything that waits for the user, one item per task, each `why` one line of at
 most 160 characters: an agent's permission request (`permission`), its questions to the user

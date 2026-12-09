@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { qaCardsSchema } from "../shared/model.ts";
 import { deliveryInput } from "../shared/api.ts";
 import { getTaskWithRuns } from "./api/reads.ts";
-import { setup } from "./api/testing.ts";
+import { said, setup } from "./api/testing.ts";
 import { updateTask } from "./api/writes.ts";
 import { taskDelivery } from "./delivery.ts";
 import { readOverview } from "./overview.ts";
@@ -30,7 +30,7 @@ const read = (n: number, checked: string, extra: Partial<QaReading> = {}): QaRea
 type Setup = Awaited<ReturnType<typeof setup>>;
 const record = (s: Setup, task: string, cards: QaReading[]) => updateTask(s.ctx, { task, delivery: { trello_cards: cards } });
 const cardsOf = (s: Setup, task: string) => s.task(task)!.qa_cards ?? [];
-const needs = (s: Setup) => readOverview(s.dashboard, { limit: 50 }).needs_you.filter((n) => n.kind === "qa");
+const needs = (s: Setup) => said(readOverview(s.dashboard, { limit: 50 })).filter((n) => n.kind === "qa");
 
 test("a duplicate archived with no known replacement asks for one; it closes, passes and starts nothing", async () => {
   const s = await setup();
@@ -52,7 +52,7 @@ test("a duplicate archived with no known replacement asks for one; it closes, pa
     const [need] = needs(s);
     assert.deepEqual([need!.task, need!.cards![0]!.links[0]!.url], ["TST-FX001", card(101)]);
     assert.match(need!.why, /#101 archived, no known replacement/);
-    assert.match(need!.next, /replaced it, with evidence, or where its run is proven/);
+    assert.match(need!.next, /record where its QA went \(replaced_by with evidence\) or the proof it ran/);
   } finally {
     s.stop();
   }
@@ -105,7 +105,7 @@ test("a done task keeps its open acceptance run in view: the delivery read, the 
     // The replacement is named in the old card's comment and not read yet.
     await record(s, "TST-FX001", [read(104, T1, { state: "archived", replaced_by: [card(105)], evidence: "comment on #104: merged into #105" })]);
     let view = await taskDelivery(s.ctx, { task: "TST-FX001" });
-    assert.deepEqual([view.stage, view.next_by], ["ready_for_qa", "owner"]);
+    assert.deepEqual([view.stage, view.next_by], ["ready_for_qa", "agent"], "reading a card is no decision of the owner's");
     assert.match(view.next, /the task is done, its QA is not settled: Trello Card0105 not read yet/);
     assert.deepEqual(view.qa_cards?.map((c) => c.status), ["replaced", "unread"]);
 

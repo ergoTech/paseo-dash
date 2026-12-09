@@ -3,7 +3,7 @@ import { z } from "zod";
 import { otherChat, runChat } from "./chats.ts";
 import { GLYPHS } from "./map.ts";
 import { ISSUE_URL_MAX } from "./issues.ts";
-import { PRIORITIES, QA_CARD_STATES, REQUIREMENT_KINDS } from "./model.ts";
+import { PRIORITIES, QA_CARD_STATES, QA_RESULTS_OF_SCENARIO, QA_SCENARIOS_MAX, REQUIREMENT_KINDS } from "./model.ts";
 import { cardPrs } from "./card-prs.ts";
 
 /**
@@ -594,12 +594,24 @@ export const deliveryInput = z.object({
         replaced_by: z.array(trelloCardUrl).max(5).optional(),
         evidence: z.string().trim().max(300).optional(),
         proof: z.string().trim().max(300).optional(),
+        report: z.enum(["accepted", ""]).optional(),
+        scenarios: z
+          .array(
+            z.object({
+              name: z.string().trim().min(1).max(80),
+              result: z.enum(QA_RESULTS_OF_SCENARIO),
+              note: z.string().trim().max(200).optional(),
+              retest: trelloCardUrl.optional(),
+            }),
+          )
+          .max(QA_SCENARIOS_MAX)
+          .optional(),
       }),
     )
     .min(1)
     .max(10)
     .optional()
-    .describe("QA cards as just read in Trello; checked: ISO time. replaced_by: only stated"),
+    .describe("As read in Trello; checked: ISO time. scenarios: each step the task needs; accepted passes none"),
 });
 
 export const tasksUpdateInput = z.object({

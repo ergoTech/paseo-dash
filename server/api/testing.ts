@@ -1,3 +1,4 @@
+import type { Overview } from "../../shared/overview.ts";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -93,3 +94,6 @@ export async function setup(
   const settle = () => sync().sync();
   return { f, dashboard, ctx, sync, task, remoteFile, settle, fake, stop: () => dashboard.stop() };
 }
+
+/** Every card the overview says, the user's and the queued: tests of what is said, not of who it waits for. */
+export const said = (overview: Overview) => [...overview.needs_you, ...overview.queue];

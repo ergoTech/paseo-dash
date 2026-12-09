@@ -3,7 +3,7 @@ import { hasLiveRun, type Task } from "../../shared/model.ts";
 import { blockingTasks } from "../api/view.ts";
 import type { LoadedEntity, Plan } from "../plan/load.ts";
 import { openQuestion } from "../plan/questions.ts";
-import { cardLabel, pendingRuns } from "../qa-cards.ts";
+import { cardLabel, OWNERS_STATUSES, pendingRuns, scenarioText } from "../qa-cards.ts";
 import { finishWith, type Hold, type Source } from "./types.ts";
 
 /**
@@ -107,9 +107,10 @@ export function planHolds(plan: Plan, task: Task, loaded: Pick<LoadedEntity, "ac
   // not settled. Otherwise QA's ordinary hold stands (an app card's says where its builds are), and a
   // failed QA is always said as such.
   const runs = pendingRuns(task.qa_cards);
-  const cardsHold = runs.length > 0 && task.delivery?.qa !== "failed" && (task.delivery?.qa === "passed" || runs.some((run) => run.status === "unclear"));
+  const cardsHold = runs.length > 0 && task.delivery?.qa !== "failed" && (task.delivery?.qa === "passed" || runs.some((run) => OWNERS_STATUSES.includes(run.status)));
   if (cardsHold) {
-    const named = runs.map((run) => `${cardLabel(run.card)} (${run.status === "unclear" ? "archived, no known replacement" : run.status === "unread" ? "not read" : "open"})`);
+    const words = { unclear: "archived, no known replacement", unread: "not read", reported: "report accepted, results not recorded" } as Record<string, string>;
+    const named = runs.map((run) => `${cardLabel(run.card)} (${words[run.status] ?? (OWNERS_STATUSES.includes(run.status) ? scenarioText(run.card) : "open")})`);
     hold({
       // Its own code: QA's hold of an app card is rewritten to say where the builds are, this one is not.
       code: "qa_card",
