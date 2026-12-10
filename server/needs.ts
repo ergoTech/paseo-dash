@@ -1,6 +1,6 @@
 import { CHATS_LISTED, type ChatState, chatSaid, openSubAgents, type RunChat } from "../shared/chats.ts";
 import { hasLiveRun, type Task } from "../shared/model.ts";
-import type { NeedsKind, Overview, WaitState } from "../shared/overview.ts";
+import { type Actor, type NeedsKind, type Overview, QUEUE_ACTORS, type WaitState } from "../shared/overview.ts";
 import type { Dashboard } from "./dashboard.ts";
 import type { RunRecord } from "./runner/runs.ts";
 import { cut, localHost, localRun } from "./api/view.ts";
@@ -21,6 +21,8 @@ export type RunActivity = Overview["running"][number]["activity"];
 
 export interface Need {
   kind: NeedsKind;
+  /** Who acts on it; left out: the user. */
+  by?: Actor;
   /** The chat the user answers in when it is not the run's own agent's: a sub-agent's. */
   chatId?: string;
   /** The fact, one line of at most WHY_CHARS: the agent's request or error, the PR/MR, the landed reading. */
@@ -32,6 +34,9 @@ export interface Need {
   /** A `qa` wait's cards and the merged work behind it, or a partly merged card's PR/MRs, as links. */
   links?: { label: string; url: string }[];
 }
+
+/** A delivery step's actor (server/reconcile/steps.ts `next_by`) as the queues name it. */
+const actorOf = (nextBy: string): Actor => (QUEUE_ACTORS as readonly string[]).includes(nextBy) ? (nextBy as Actor) : "owner";
 
 /** A reason as one short line: an agent's message or a provider's error can be long and multi-line. */
 export const WHY_CHARS = 160;
@@ -266,12 +271,13 @@ export function needOf(dashboard: Dashboard, task: Task, host = localHost(), now
   // Part of its work merged and part still open: that is said, whatever else the merged part waits for.
   const reading = dashboard.cardPrsOf(task);
   const partial = isPartial(reading) ? reading : undefined;
-  if (gone?.partial) return { ...need("partial", flat(gone.why), gone.next, run?.activityAt ?? ""), links: gone.sources };
+  const by = gone ? actorOf(gone.next_by) : "owner";
+  if (gone?.partial) return { ...need("partial", flat(gone.why), gone.next, run?.activityAt ?? ""), by, links: gone.sources };
   if (gone?.qa) {
     const links = gone.qa.map(({ card }) => ({ label: cardLabel(card), url: card.url }));
-    return { ...need("qa", flat(`Trello ${gone.qa.map(openCard).join("; ")}; ${gone.why}`), gone.next, run?.activityAt ?? ""), links: [...links, ...gone.sources] };
+    return { ...need("qa", flat(`Trello ${gone.qa.map(openCard).join("; ")}; ${gone.why}`), gone.next, run?.activityAt ?? ""), by, links: [...links, ...gone.sources] };
   }
-  if (gone?.landed.length) return need("merged", flat(gone.why), gone.next, run?.activityAt ?? "");
+  if (gone?.landed.length) return { ...need("merged", flat(gone.why), gone.next, run?.activityAt ?? ""), by };
   // Nothing merged, but work of it standing: the agent is gone all the same, and the step is that work.
   // A review whose run's own PR/MR is known waits for its merge as before.
   if (gone?.pending.length && (open || (!own && !task.run_pr))) return need("stopped", flat(gone.why), gone.next, run?.activityAt ?? "");

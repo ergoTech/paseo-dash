@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Needs you holds only your actions; QA results by scenario
+
+- Needs you lists only what the user does. What waits for QA, CI, a deploy or an agent is in three
+  queues with who is responsible (`overview.queue`, `counts.qa`, `counts.ci`, `counts.agent`). A card
+  is listed once.
+- `update_task delivery trello_cards` takes `report: accepted` and `scenarios`. A failed, skipped or
+  blocked scenario holds the card whatever its proof says, until it passes or a retest card takes it.
+- An accepted report with no recorded result, a retest and a card never read have their own states.
+
 ### A card's PR/MRs in other repositories
 
 - A card's PR/MRs are read in every project of its space mapped on this Mac and in every repository a

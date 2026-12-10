@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { getTask } from "./api/reads.ts";
 import { setup } from "./api/testing.ts";
-import { startTask } from "./api/writes.ts";
+import { startTask, updateTask } from "./api/writes.ts";
 import { needOf, waitState } from "./needs.ts";
 import { readOverview } from "./overview.ts";
 import { settled } from "./runner/testing.ts";
@@ -157,6 +157,32 @@ test("a stopped run says its PR/MR, handoff and open acceptance; a lost record i
     const lost = needOf(s.dashboard, task(), HOST)!;
     assert.match(lost.why, /no record of its agent \(not an ended run\)/);
     assert.equal(waitState(s.dashboard, task(), HOST).state, "record_lost");
+  } finally {
+    s.stop();
+  }
+});
+
+test("a run waiting on checks is queued under CI; a manual job, or a failed QA scenario, keeps it the user's", async () => {
+  const s = await setup();
+  try {
+    const { run, task } = await running(s);
+    const read = () => readOverview(s.dashboard, {}, HOST);
+    const wait = (checks: "pending" | "waiting") => s.dashboard.waits.facts.set(run.run_id, { at: Date.now(), working: 0, checks });
+    wait("pending");
+    assert.deepEqual([read().counts.needs_you, read().counts.ci, read().queue[0]?.kind], [0, 1, "ci"]);
+
+    wait("waiting");
+    assert.deepEqual([read().counts.needs_you, read().counts.ci], [1, 0], "nobody runs a manual job by waiting");
+    assert.match(read().needs_you[0]!.next, /run the manual job/);
+
+    wait("pending");
+    const url = "https://trello.com/c/Card101";
+    await updateTask(s.ctx, { task: task().id, delivery: { trello: url } });
+    const written = await updateTask(s.ctx, { task: task().id, delivery: { trello_cards: [{ url, checked: "2026-10-20T09:00:00.000Z", state: "open", name: "#101", scenarios: [{ name: "step 8", result: "failed" }] }] } });
+    assert.equal(written.ok, true, written.error);
+    const overview = read();
+    assert.deepEqual([overview.counts.needs_you, overview.counts.ci, overview.queue.length], [1, 0, 0], "one item, the user's");
+    assert.match(overview.needs_you[0]!.why, /#101 step 8 failed/);
   } finally {
     s.stop();
   }

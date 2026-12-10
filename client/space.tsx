@@ -482,6 +482,7 @@ const NEEDS_LABEL: Record<NeedsKind, string> = {
   qa: "QA card not settled",
   merge: "merge in this order",
   reconcile: "left to you",
+  ci: "waiting for CI",
 };
 
 const NEEDS_GLYPH: Record<NeedsKind, Glyph> = {
@@ -502,6 +503,7 @@ const NEEDS_GLYPH: Record<NeedsKind, Glyph> = {
   qa: "needs_you",
   merge: "review",
   reconcile: "needs_you",
+  ci: "working",
 };
 
 function LiveTab({ space, spaces, theme, styles, navigation }: { space: string; spaces: Choices; theme: Theme; styles: Styles; navigation: PluginScreenProps["navigation"] }) {
@@ -517,6 +519,7 @@ function LiveTab({ space, spaces, theme, styles, navigation }: { space: string; 
   // Previous and next in the inspector walk the board: needs you, then working, then review.
   const board = [
     ...(data?.needs_you ?? []).filter((n) => n.task).map((n) => ({ id: n.task, title: n.title })),
+    ...(data?.queue ?? []).map((n) => ({ id: n.task, title: n.title })),
     ...(data?.running ?? []).map((r) => ({ id: r.task, title: r.title })),
     ...(data?.review ?? []).map((r) => ({ id: r.task, title: r.title })),
   ];
@@ -547,6 +550,30 @@ function LiveTab({ space, spaces, theme, styles, navigation }: { space: string; 
         ))}
         {more(data?.needs_you.length ?? 0, data?.counts.needs_you)}
       </Section>
+      {QUEUES.map(({ title, count, of }) => {
+        const total = data?.counts[count] ?? 0;
+        if (!total) return null;
+        const items = data!.queue.filter((n) => (of as readonly string[]).includes(n.by));
+        return (
+          <Section key={count} title={`${title} · ${total}`} styles={styles}>
+            {items.map((n) => (
+              <NeedsRow
+                key={`${n.kind}:${n.task}`}
+                item={n}
+                who={n.who}
+                spaces={Boolean(spaces)}
+                active={shows(n.task)}
+                onOpen={() => openTask(n.task, n.title)}
+                onOpenCard={openTask}
+                navigation={navigation}
+                theme={theme}
+                styles={styles}
+              />
+            ))}
+            {more(items.length, total)}
+          </Section>
+        );
+      })}
       <Section title={`Working · ${data?.counts.running ?? "–"}`} styles={styles}>
         {data?.running.map((r) => (
           <View key={r.task} style={styles.row}>
@@ -599,6 +626,13 @@ function LiveTab({ space, spaces, theme, styles, navigation }: { space: string; 
   );
 }
 
+/** What others do next, apart from what waits for the person (04-ux.md, Live). */
+const QUEUES = [
+  { title: "Waiting on QA", count: "qa", of: ["QA"] },
+  { title: "CI and deploy", count: "ci", of: ["CI", "deploy"] },
+  { title: "Agent work", count: "agent", of: ["agent"] },
+] as const satisfies readonly { title: string; count: "qa" | "ci" | "agent"; of: readonly string[] }[];
+
 /** How the Working list names a run's state (shared/overview.ts WAIT_STATES). */
 const STATE_WORDS: Record<string, string> = {
   launching: "launching",
@@ -647,8 +681,10 @@ const needLabel = (item: NeedsItem) => (item.kind === "stopped" && item.chat ? C
  * One thing waiting for the person, with what can be done about it in place: open the agent's chat,
  * and for an agent that finished its turn while the task is in progress, answer it right here.
  */
-function NeedsRow({ item, spaces, active, onOpen, onOpenCard, navigation, theme, styles }: {
+function NeedsRow({ item, who, spaces, active, onOpen, onOpenCard, navigation, theme, styles }: {
   item: NeedsItem;
+  /** A queued card's responsible; left out for the person's own. */
+  who?: string;
   spaces: boolean;
   active: boolean;
   onOpen?: () => void;
@@ -689,7 +725,7 @@ function NeedsRow({ item, spaces, active, onOpen, onOpenCard, navigation, theme,
             glyph={NEEDS_GLYPH[item.kind]}
             space={spaces ? item.space : undefined}
             title={item.title}
-            note={[needLabel(item), ago(item.since), item.why].filter(Boolean).join(" · ")}
+            note={[who, needLabel(item), ago(item.since), item.why].filter(Boolean).join(" · ")}
             active={active}
             onPress={onOpen}
             theme={theme}

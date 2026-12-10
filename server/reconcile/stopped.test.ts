@@ -1,3 +1,4 @@
+import { said } from "../api/testing.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -58,7 +59,7 @@ async function startTaskOf(s: Setup) {
 /** Reads the card from the forge, then what every screen and God Mode read says of it. */
 async function reads(s: Setup) {
   const rec = await reconcile(s.ctx, { task: ID });
-  const need = readOverview(s.dashboard, {}, HOST).needs_you.find((n) => n.task === ID);
+  const need = said(readOverview(s.dashboard, {}, HOST)).find((n) => n.task === ID);
   const board = (await readBoard(s.ctx, {})).columns.flatMap((c) => c.tasks).find((t) => t.id === ID)!;
   const task = getTask(s.ctx, { task: ID });
   const delivery = await taskDelivery(s.ctx, { task: ID });
@@ -113,7 +114,7 @@ test("the background pass reads a held card whose agent is gone, with no closing
     s.github.prs = [merged(46)];
     await s.pass();
     await s.settle();
-    assert.equal(readOverview(s.dashboard, {}, HOST).needs_you.find((n) => n.task === ID)?.kind, "merged");
+    assert.equal(said(readOverview(s.dashboard, {}, HOST)).find((n) => n.task === ID)?.kind, "merged");
     assert.deepEqual((await reconcile(s.ctx, {})).tasks.map((row) => row.id), [ID]);
     untouched(s, s.run.run_id);
   } finally {
@@ -280,14 +281,14 @@ test("a reading of the earlier hold says nothing after a sync brings a new run f
   try {
     s.github.prs = [merged(46)];
     await reads(s);
-    assert.equal(readOverview(s.dashboard, {}, HOST).needs_you.find((n) => n.task === ID)?.kind, "merged");
+    assert.equal(said(readOverview(s.dashboard, {}, HOST)).find((n) => n.task === ID)?.kind, "merged");
     const at = new Date().toISOString();
     await s.sync().record([{ op_id: "op-release", kind: "release", id: ID, run_id: s.run.run_id, to: "todo", at }]).outcomes;
-    assert.equal(readOverview(s.dashboard, {}, HOST).needs_you.find((n) => n.task === ID), undefined, "released: no hold, no need");
+    assert.equal(said(readOverview(s.dashboard, {}, HOST)).find((n) => n.task === ID), undefined, "released: no hold, no need");
     // The forge is not asked in between: the new run, of another Mac, must not inherit the reading.
     const claim = await s.sync().claim(ID, { run_id: "r-second", run_by: "ergo", run_host: HOST, run_branch: "task/second", run_started: at });
     assert.equal(claim.result, "won");
-    const need = readOverview(s.dashboard, {}, HOST).needs_you.find((n) => n.task === ID);
+    const need = said(readOverview(s.dashboard, {}, HOST)).find((n) => n.task === ID);
     assert.notEqual(need?.kind, "merged");
   } finally {
     s.stop();
@@ -324,7 +325,7 @@ test("every acceptance line ticked and no QA expected: the step is the release, 
 
 const qa = (result: string, at: string, sha = STAGE) => `delivery: {stage_sha: ${sha}, qa: ${result}, qa_note: still broken, qa_at: "${at}"}\n`;
 const BEFORE = "2026-11-20T12:00:00Z";
-const needOf = (s: Setup) => readOverview(s.dashboard, {}, HOST).needs_you.find((n) => n.task === ID);
+const needOf = (s: Setup) => said(readOverview(s.dashboard, {}, HOST)).find((n) => n.task === ID);
 
 test("a QA failure recorded before the fix merged does not send the card back to be started again", async () => {
   const s = await held(qa("failed", BEFORE));
@@ -345,6 +346,7 @@ test("a QA failure of the merged code is the one step: the fix, and nothing that
     s.github.prs = [merged(46)];
     const { need, delivery } = await reads(s);
     assert.equal(need!.next, "QA failed: still broken; the fix is new work: release it to todo and start it for the fix only");
+    assert.ok(readOverview(s.dashboard, {}, HOST).needs_you.some((n) => n.task === ID), "a held card with no agent: only the user starts the fix");
     assert.equal(delivery.stage, "qa_failed");
   } finally {
     s.stop();
@@ -769,7 +771,7 @@ test("merged work that waits only for an open QA card is a qa wait with that car
     ]);
     assert.deepEqual([need!.next, task.next], [delivery.next, delivery.next]);
     assert.equal(task.state?.startsWith("stopped"), true, task.state);
-    assert.equal(readOverview(s.dashboard, {}, HOST).needs_you.filter((n) => n.task === ID).length, 1, "said once");
+    assert.equal(said(readOverview(s.dashboard, {}, HOST)).filter((n) => n.task === ID).length, 1, "said once");
     untouched(s, s.run.run_id);
   } finally {
     s.stop();
@@ -897,6 +899,25 @@ test("an open sub-agent of the stopped run comes before a qa wait, which stays i
     assert.match(later.need!.why, /its chat is closed and can be continued/);
     assert.match(later.task.state!, /^subagent_open: /);
     untouched(s, s.run.run_id, "review");
+  } finally {
+    s.stop();
+  }
+});
+
+test("a held card with merged work and a QA card archived into nothing is one item, with every link", async () => {
+  const card = "https://trello.com/c/AbCd1234";
+  const archived = `qa_cards: [{url: "${card}", checked: "2026-01-02T14:03:00Z", state: archived, name: "#12 · Sign-in"}]\n`;
+  const s = await held(`${QA}${archived}`);
+  try {
+    s.github.prs = [merged(46)];
+    await reads(s);
+    const overview = readOverview(s.dashboard, {}, HOST);
+    const items = said(overview).filter((n) => n.task === ID);
+    assert.deepEqual(items.map((n) => n.kind), ["merged"], "once, not as merged and again as qa");
+    assert.equal(overview.needs_you.length, overview.counts.needs_you);
+    assert.ok(overview.needs_you.some((n) => n.task === ID), "the owner says what replaced it");
+    assert.ok(items[0]!.cards![0]!.links.some((link) => link.url === card));
+    untouched(s, s.run.run_id, "in_progress");
   } finally {
     s.stop();
   }

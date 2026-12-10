@@ -1,3 +1,4 @@
+import { said } from "../api/testing.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { updateTask } from "../api/writes.ts";
@@ -81,7 +82,7 @@ test("three PRs merged and one staging build: it covers the cards whose merge it
 
     // Needs you: the two cards one build covers wait for QA together, with the build and their PRs linked;
     // the uncovered ones wait for a build, each for its own.
-    const groups = readOverview(s.dashboard, {}).needs_you.filter((n) => n.kind === "reconcile");
+    const groups = said(readOverview(s.dashboard, {})).filter((n) => n.kind === "reconcile");
     const covered = groups.find((g) => g.cards?.some((c) => c.task === "TST-AP001"))!;
     assert.deepEqual(covered.cards?.map((c) => c.task), ["TST-AP001", "TST-AP002"]);
     assert.ok(covered.cards?.every((c) => c.links.some((l) => l.url === APK) && c.links.some((l) => l.url.includes("/pull/"))), "the build and each PR stay linked");
@@ -206,7 +207,7 @@ test("Needs you lists every open PR/MR once, in the order to merge them, each wi
     assert.match(list.next, /^merge #13, #15 first, in this order/);
     // The draft is its author's, not the owner's; the merged card with QA open is a reconcile item, not in the list.
     assert.equal(list.cards?.some((c) => c.task === "TST-MQ004"), false);
-    assert.equal(needs.some((n) => n.kind === "reconcile" && n.cards?.some((c) => c.task === "TST-MQ006")), true);
+    assert.equal(readOverview(s.dashboard, {}).queue.some((n) => n.by === "QA" && n.cards?.some((c) => c.task === "TST-MQ006")), true, "QA's, in QA's queue");
   } finally {
     s.stop();
   }

@@ -727,9 +727,33 @@ itself would need a read-only Trello API key and token for the plugin; neither i
 `update_task` takes them as `delivery.trello_cards`, each with `url`, `checked` (when Trello was
 read) and either `state` (`open`, `archived`) or `unreadable` (why it could not be read). Optional:
 `name`, `list`, `tester` (who tests next, as the card says), `replaced_by` with `evidence`, and
-`proof` (where the result of the card's run is recorded). A field left out keeps what is recorded; `""`
+`proof` (where the result of the card's run is recorded), `report` (`accepted`) and `scenarios`. A field left out keeps what is recorded; `""`
 or `[]` takes it off. The plan keeps at most 12 cards per task, and a reading removes no card; it
 writes the cards as Paseo Dash reads them, so a key added by hand that it does not know is dropped.
+
+**Scenarios** (JOBBY-CQ93H). An accepted report is not a passed run: a report can be accepted with a
+failed step, or without the block a task needs. `scenarios` records, per task and per card, each step
+or block the task needs as `{name, result, note, retest}`, `result` being `passed`, `failed`,
+`skipped` or `blocked`. At most 8 per card, joined by name, so reading a card again adds nothing
+twice. `retest` is the card that runs it again; it counts as tied to the task. A card then says one
+of:
+
+| State | When | Who is next |
+|---|---|---|
+| a scenario failed / blocked / skipped | it has that result and no retest, whatever the proof says | owner |
+| retest carries it | every scenario that did not pass has a retest card that leads somewhere | whoever the retest waits for |
+| run proven | otherwise, a `proof` is recorded | nobody |
+| report accepted, results not recorded | `report: accepted` with no proof | an agent records them |
+| open / not read / archived | as above | QA / an agent / see below |
+
+A card moved to another list or reopened drops its passes and its accepted report, never a failure,
+a skip or a blocker.
+
+**Reading Trello** (checked 2026-12-09). Paseo Dash has no way to read a private board by itself: the
+card's JSON answers `401` without a key. The path that works is an agent or assistant with its own
+read-only use of a Trello connector: it takes the card links from the overview's `queue` and
+`needs_you`, reads each card with its comments, and records the reading with `checked` and the
+scenarios. A card that could not be read is recorded as `unreadable`, which the task shows.
 
 A statement settles the run it was made in, so a retest on the same card shows:
 

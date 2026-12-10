@@ -1,4 +1,4 @@
-import { type QaCard, QA_CARDS_MAX, type Task, trelloShortLink } from "../shared/model.ts";
+import { type QaCard, QA_CARDS_MAX, QA_SCENARIOS_MAX, type QaScenario, type Task, trelloShortLink } from "../shared/model.ts";
 
 /**
  * A task's QA cards (03-model.md, QA cards): how a reading of a Trello card joins what is recorded,
@@ -11,7 +11,10 @@ import { type QaCard, QA_CARDS_MAX, type Task, trelloShortLink } from "../shared
  * - a statement settles the run it was made in: a card seen open again after its archive keeps its
  *   earlier replacement as history only, and a proof is dropped when the open card was reopened or
  *   moved to another list, unless the same reading gives it again;
- * - an archived card is finished only by a stated replacement or a recorded proof of its run.
+ * - an archived card is finished only by a stated replacement or a recorded proof of its run;
+ * - scenarios are joined by name, so reading a card again adds nothing twice; one that failed, was
+ *   skipped or is blocked holds the card whatever its proof or an accepted report says, until it is
+ *   read as passed or a retest card takes it. A move or a reopening drops passes, never the rest.
  */
 
 /** One reading of a card: its state as read, or why it could not be read. */
@@ -27,6 +30,9 @@ export interface QaReading {
   replaced_by?: string[];
   evidence?: string;
   proof?: string;
+  report?: "accepted" | "";
+  /** Joined to the recorded ones by name; [] takes them all off. */
+  scenarios?: QaScenario[];
 }
 
 const key = (url: string) => trelloShortLink(url) ?? url;
@@ -57,6 +63,9 @@ export function mergeReading(card: QaCard | undefined, reading: QaReading): QaCa
   const evidence = reading.evidence || (!reopened && sameCards(replaced, before) ? base.evidence : undefined);
   const history = union(base.was_replaced_by, reopened ? base.replaced_by : undefined);
   const failedLater = at(base.failed_at) > at(reading.checked);
+  const again = reopened || moved;
+  const scenarios = reading.scenarios && !reading.scenarios.length ? [] : joined(again ? base.scenarios?.filter((s) => s.result !== "passed") : base.scenarios, reading.scenarios);
+  const report = reading.report === undefined ? (again ? undefined : base.report) : reading.report || undefined;
   return ordered({
     url: base.url,
     state: reading.state,
@@ -67,10 +76,28 @@ export function mergeReading(card: QaCard | undefined, reading: QaReading): QaCa
     replaced_by: replaced?.length ? replaced : undefined,
     evidence: replaced?.length ? evidence : undefined,
     was_replaced_by: history.length ? history : undefined,
-    proof: (reopened || moved) && reading.proof === undefined ? undefined : kept("proof"),
+    proof: again && reading.proof === undefined ? undefined : kept("proof"),
+    report,
+    scenarios: scenarios.length ? scenarios : undefined,
     failed_at: failedLater ? base.failed_at : undefined,
     failure: failedLater ? base.failure : undefined,
   });
+}
+
+const sameName = (a: QaScenario, b: QaScenario) => a.name.toLowerCase() === b.name.toLowerCase();
+
+/** The recorded scenarios with the read ones in them. A retest once named stays while the result is the same. */
+function joined(recorded: QaScenario[] | undefined, read: QaScenario[] | undefined): QaScenario[] {
+  const out = [...(recorded ?? [])];
+  for (const next of read ?? []) {
+    const index = out.findIndex((own) => sameName(own, next));
+    const before = out[index];
+    const kept = before && before.result === next.result ? { note: next.note ?? before.note, retest: next.retest ?? before.retest } : next;
+    const scenario: QaScenario = { name: before?.name ?? next.name, result: next.result, ...(kept.note ? { note: kept.note } : {}), ...(kept.retest && next.result !== "passed" ? { retest: kept.retest } : {}) };
+    if (index === -1) out.push(scenario);
+    else out[index] = scenario;
+  }
+  return out;
 }
 
 /** The cards of both lists, each once. */
@@ -88,6 +115,8 @@ export function lostStatement(card: QaCard | undefined, reading: QaReading): str
   if (!isOlder(card, reading)) return "";
   const known = union(card!.replaced_by, card!.was_replaced_by).map(key);
   if (reading.replaced_by?.some((to) => !known.includes(key(to)))) return "replacement";
+  const has = (s: QaScenario) => card!.scenarios?.some((own) => sameName(own, s) && own.result === s.result && (!s.retest || (own.retest && key(own.retest) === key(s.retest))));
+  if (reading.scenarios?.some((s) => !has(s))) return "scenario result";
   return reading.proof && reading.proof !== card!.proof ? "proof" : "";
 }
 
@@ -103,7 +132,7 @@ export function withKnownEvidence(cards: QaCard[], readings: QaReading[]): QaRea
 const sameCards = (a: string[] | undefined, b: string[] | undefined) =>
   JSON.stringify((a ?? []).map(key).sort()) === JSON.stringify((b ?? []).map(key).sort());
 
-const FIELDS = ["url", "state", "checked", "name", "list", "tester", "replaced_by", "evidence", "was_replaced_by", "proof", "failed_at", "failure"] as const;
+const FIELDS = ["url", "state", "checked", "name", "list", "tester", "replaced_by", "evidence", "was_replaced_by", "proof", "report", "scenarios", "failed_at", "failure"] as const;
 
 /** The card's fields in one order, nothing empty: the plan file reads the same whatever wrote it. */
 function ordered(card: QaCard): QaCard {
@@ -141,7 +170,16 @@ export function readingsRefusal(task: Pick<Task, "qa_cards" | "links" | "deliver
     if (Number.isNaN(time)) return `card ${short}: checked is not a time`;
     if (time > now.getTime() + CLOCK_SKEW_MS) return `card ${short}: checked ${reading.checked} is in the future; give the time the card was read`;
     if (Boolean(reading.state) === Boolean(reading.unreadable)) return `card ${short}: give either its state (open, archived) or unreadable with why`;
-    if (!reading.state && (reading.replaced_by !== undefined || reading.proof !== undefined)) return `card ${short}: replaced_by and proof go with a state that was read`;
+    if (!reading.state && [reading.replaced_by, reading.proof, reading.report, reading.scenarios].some((v) => v !== undefined)) return `card ${short}: replaced_by, proof, report and scenarios go with a state that was read`;
+    const names = (reading.scenarios ?? []).map((s) => s.name.toLowerCase());
+    if (new Set(names).size !== names.length) return `card ${short}: a scenario is given twice`;
+    for (const s of reading.scenarios ?? []) {
+      if (!s.retest) continue;
+      if (s.result === "passed") return `card ${short}: a passed scenario has no retest`;
+      if (trelloShortLink(s.retest) === short) {
+        return `card ${short}: a retest on the same card is not another card; leave retest out and read the result there`;
+      }
+    }
     for (const to of reading.replaced_by ?? []) {
       const target = trelloShortLink(to);
       if (!target) return `card ${short}: replaced_by ${to} is not a Trello card URL`;
@@ -158,7 +196,7 @@ export function readingsRefusal(task: Pick<Task, "qa_cards" | "links" | "deliver
     }
   }
   const bound = new Set(
-    [...linked, task.delivery?.trello ?? "", ...(task.links ?? []), ...cards.flatMap((card) => [card.url, ...(card.replaced_by ?? []), ...(card.was_replaced_by ?? [])])]
+    [...linked, task.delivery?.trello ?? "", ...(task.links ?? []), ...cards.flatMap((card) => [card.url, ...(card.replaced_by ?? []), ...(card.was_replaced_by ?? []), ...retests(card.scenarios)])]
       .map((url) => trelloShortLink(url))
       .filter((short): short is string => Boolean(short)),
   );
@@ -166,7 +204,7 @@ export function readingsRefusal(task: Pick<Task, "qa_cards" | "links" | "deliver
     grew = false;
     for (const reading of readings) {
       if (!bound.has(key(reading.url))) continue;
-      for (const to of reading.replaced_by ?? []) {
+      for (const to of [...(reading.replaced_by ?? []), ...retests(reading.scenarios)]) {
         if (!bound.has(key(to))) {
           bound.add(key(to));
           grew = true;
@@ -175,64 +213,105 @@ export function readingsRefusal(task: Pick<Task, "qa_cards" | "links" | "deliver
     }
   }
   const stray = readings.find((reading) => !bound.has(key(reading.url)));
-  if (stray) return `card ${key(stray.url)} is not tied to this task: name it in delivery trello, link it on the task, or give it as replaced_by of a card that is`;
-  if (mergeReadings(cards, readings).length > QA_CARDS_MAX) return `a task keeps at most ${QA_CARDS_MAX} QA cards`;
+  if (stray) return `card ${key(stray.url)} is not tied to this task: name it in delivery trello, link it on the task, or give it as replaced_by or a retest of a card that is`;
+  const merged = mergeReadings(cards, readings);
+  if (merged.length > QA_CARDS_MAX) return `a task keeps at most ${QA_CARDS_MAX} QA cards`;
+  if (merged.some((card) => (card.scenarios?.length ?? 0) > QA_SCENARIOS_MAX)) return `a QA card keeps at most ${QA_SCENARIOS_MAX} scenarios`;
   return "";
 }
 
 /**
- * What one card says is left:
+ * What one card says is left, the first of these that holds:
+ * - `failed`, `blocked`, `skipped`: a scenario of the task has that result and no retest card;
+ * - `retest`: every scenario that did not pass is run again on another card, which carries the QA;
  * - `proven`: the proof of its run is recorded;
  * - `replaced`: archived, and the cards that replace it carry the QA;
  * - `unclear`: archived, with no replacement that leads anywhere and no proof;
+ * - `reported`: its report is accepted, but what it shows for this task is not recorded;
  * - `open`: on the board, its run not proven;
  * - `unread`: named or tried, its state never read.
  */
-export type QaRunStatus = "proven" | "replaced" | "unclear" | "open" | "unread";
+export type QaRunStatus = "failed" | "blocked" | "skipped" | "retest" | "proven" | "replaced" | "unclear" | "reported" | "open" | "unread";
 
 export interface QaRun {
   card: QaCard;
   status: QaRunStatus;
 }
 
+const retests = (scenarios: QaScenario[] | undefined): string[] => (scenarios ?? []).flatMap((s) => (s.retest ? [s.retest] : []));
+const notPassed = (card: QaCard) => (card.scenarios ?? []).filter((s) => s.result !== "passed");
+
 /**
- * The task's QA cards with what each says is left, the replacements named but never read among them.
- * A task with none recorded has none here: its delivery stays what was recorded by hand.
+ * The task's QA cards with what each says is left, the replacements and retests named but never read
+ * among them. A task with none recorded has none here: its delivery stays what was recorded by hand.
  */
 export function qaRuns(cards: QaCard[]): QaRun[] {
   const all = new Map(cards.map((card) => [key(card.url), card]));
   for (const card of cards) {
-    for (const to of [...(card.replaced_by ?? []), ...(card.was_replaced_by ?? [])]) if (!all.has(key(to))) all.set(key(to), { url: to });
+    for (const to of [...(card.replaced_by ?? []), ...(card.was_replaced_by ?? []), ...retests(card.scenarios)]) {
+      if (!all.has(key(to))) all.set(key(to), { url: to });
+    }
   }
-  // A chain of replacements has to end at a card that is not itself archived and replaced: a loop leads
-  // nowhere. Found by growing the set of cards that lead there, which stays quick however they name each other.
-  const waiting = [...all.values()].filter((card) => !card.proof && card.state === "archived" && card.replaced_by?.length);
+  // Where a card hands its QA on: every retest of what did not pass, or its replacement once archived.
+  const handed = (card: QaCard): string[] => {
+    const left = notPassed(card);
+    if (left.length) return left.every((s) => s.retest) ? retests(left) : [];
+    return !card.proof && card.state === "archived" ? (card.replaced_by ?? []) : [];
+  };
+  // A chain has to end at a card that hands on to none: a loop leads nowhere. Found by growing the set
+  // of cards that lead there, which stays quick however they name each other.
+  const waiting = [...all.values()].filter((card) => handed(card).length);
   const leads = new Set([...all.keys()].filter((short) => !waiting.some((card) => key(card.url) === short)));
   for (let grew = true; grew; ) {
     grew = false;
     for (const card of waiting) {
-      if (!leads.has(key(card.url)) && card.replaced_by!.some((to) => leads.has(key(to)))) {
+      const to = handed(card);
+      // A replacement takes the whole run, so one that leads somewhere is enough; each retest takes its own scenario.
+      const there = notPassed(card).length ? to.every((url) => leads.has(key(url))) : to.some((url) => leads.has(key(url)));
+      if (!leads.has(key(card.url)) && there) {
         leads.add(key(card.url));
         grew = true;
       }
     }
   }
-  return [...all.values()].map((card) => {
-    const status: QaRunStatus = card.proof
-      ? "proven"
-      : card.state === "archived"
-        ? card.replaced_by?.length && leads.has(key(card.url))
-          ? "replaced"
-          : "unclear"
-        : card.state === "open" && card.checked
-          ? "open"
-          : "unread";
-    return { card, status };
-  });
+  const statusOf = (card: QaCard): QaRunStatus => {
+    const left = notPassed(card);
+    if (left.length) {
+      const open = left.every((s) => s.retest) && leads.has(key(card.url)) ? undefined : left.filter((s) => !s.retest);
+      if (!open) return "retest";
+      // Retests that only name each other take nothing: the results stand.
+      const results = new Set((open.length ? open : left).map((s) => s.result));
+      return results.has("failed") ? "failed" : results.has("blocked") ? "blocked" : "skipped";
+    }
+    if (card.proof) return "proven";
+    if (card.state === "archived") return card.replaced_by?.length && leads.has(key(card.url)) ? "replaced" : "unclear";
+    if (card.state !== "open" || !card.checked) return "unread";
+    return card.report === "accepted" ? "reported" : "open";
+  };
+  return [...all.values()].map((card) => ({ card, status: statusOf(card) }));
 }
 
-/** The runs someone still has to look at: open, never read, or archived with nothing saying where its QA went. */
-export const pendingRuns = (cards: QaCard[] | undefined): QaRun[] => qaRuns(cards ?? []).filter((run) => run.status === "open" || run.status === "unread" || run.status === "unclear");
+/** The statuses only the owner settles: a decision, not a run. */
+export const OWNERS_STATUSES: readonly QaRunStatus[] = ["unclear", "failed", "blocked", "skipped"];
+
+/** The runs someone still has to look at: every status but proven, replaced and retest. */
+export const pendingRuns = (cards: QaCard[] | undefined): QaRun[] => qaRuns(cards ?? []).filter((run) => !["proven", "replaced", "retest"].includes(run.status));
+
+/** The scenarios of a card with the result its status names, as one phrase: "block B skipped (not run)". */
+export const scenarioText = (card: QaCard): string =>
+  notPassed(card)
+    .map((s) => `${s.name} ${s.result}${s.note ? ` (${s.note})` : ""}${s.retest ? `, retest ${trelloShortLink(s.retest)}` : ""}`)
+    .join("; ");
+
+/** What one pending run is, as Needs you and the queues say it. */
+export function pendingText({ card, status }: QaRun): string {
+  const label = cardLabel(card);
+  if (status === "open") return openCard({ card, status });
+  if (status === "unclear") return `${label} archived, no known replacement`;
+  if (status === "reported") return `${label} report accepted, ${card.scenarios?.length ? "no proof recorded" : "results for this task not recorded"}`;
+  if (status === "unread") return `${label} not read${card.failed_at ? `, read failed ${readAt(card.failed_at)}: ${card.failure}` : ""}`;
+  return `${label} ${scenarioText(card)}`;
+}
 
 /** A card as people name it: the `#024` its title starts with, else its short link. */
 export function cardLabel(card: Pick<QaCard, "url" | "name">): string {
@@ -249,22 +328,16 @@ export function readAt(time: string): string {
 export const openCard = ({ card }: QaRun): string => `${cardLabel(card)} open when read ${readAt(card.checked!)}`;
 
 /**
- * What Needs you says of a task's QA cards: a card archived with nothing replacing it, whatever the
- * task's status, or a done task whose QA is not settled and would otherwise be out of view. A
- * canceled task asks nothing. Undefined when nothing is left to look at.
+ * What a task's QA cards ask outside a live run's own need: a decision the owner owes (a card archived
+ * into nothing, a scenario failed, skipped or blocked), whatever the task's status, or a done task
+ * whose QA is not settled and would otherwise be out of view. A canceled task asks nothing.
+ * Undefined when nothing is left to look at. Who acts on it: `runStep` of its cards.
  */
-export function qaNeed(task: Pick<Task, "status" | "qa_cards">): { why: string; next: string; cards: QaRun[] } | undefined {
+export function qaNeed(task: Pick<Task, "status" | "qa_cards">): { why: string; cards: QaRun[] } | undefined {
   if (task.status === "canceled") return undefined;
   const pending = pendingRuns(task.qa_cards);
-  const unclear = pending.filter((run) => run.status === "unclear");
-  const shown = unclear.length ? unclear : task.status === "done" ? pending : [];
+  const owners = pending.filter((run) => OWNERS_STATUSES.includes(run.status));
+  const shown = owners.length ? owners : task.status === "done" ? pending : [];
   if (!shown.length) return undefined;
-  const names = shown.map((run) => (run.status === "open" ? openCard(run) : `${cardLabel(run.card)} ${run.status === "unclear" ? "archived, no known replacement" : "not read"}`));
-  return {
-    why: `${task.status === "done" ? "done, QA not settled: " : ""}Trello ${names.join("; ")}`,
-    next: unclear.length
-      ? "say which card replaced it, with evidence, or where its run is proven (update_task delivery trello_cards)"
-      : "get the acceptance run done and record its result and proof (update_task delivery)",
-    cards: shown,
-  };
+  return { why: `${task.status === "done" ? "done, QA not settled: " : ""}Trello ${shown.map(pendingText).join("; ")}`, cards: shown };
 }

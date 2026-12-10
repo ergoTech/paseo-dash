@@ -10,7 +10,7 @@ import { named } from "./reconcile/facts.ts";
 import { apkText, environmentOf, isApp, variantsOf } from "./reconcile/android.ts";
 import { mentionText, mergedMentions } from "./reconcile/mentions.ts";
 import { mergeBlockers } from "./reconcile/merge.ts";
-import { cardLabel, type QaRun, type QaRunStatus, readAt } from "./qa-cards.ts";
+import { cardLabel, OWNERS_STATUSES, type QaRun, type QaRunStatus, readAt } from "./qa-cards.ts";
 import { type AppFacts, afterMerge, type DeliveryStage, type MergeFact, qaState, runStep, type StageHolds, short, stageHolds, trelloCard } from "./reconcile/steps.ts";
 import { followUp, goneCode, stoppedReading } from "./reconcile/stopped.ts";
 import { type CardPr, type CardPrReading, inOrder, isOpenPr, names, partialText, split, spreads } from "./tracker/card-prs.ts";
@@ -64,6 +64,11 @@ function qaStep({ card, status }: QaRun, all: QaRun[], recorded: Partial<Deliver
     unclear: "archived, needs clarification",
     open: "open, current QA",
     unread: "not read",
+    failed: "a scenario failed",
+    blocked: "a scenario is blocked",
+    skipped: "a scenario was skipped",
+    retest: "retest carries it",
+    reported: "report accepted, results not recorded",
   }[status];
   // A state noted by hand after the card was last read is newer: said beside it, never dropped.
   const byHand =
@@ -81,10 +86,14 @@ function qaStep({ card, status }: QaRun, all: QaRun[], recorded: Partial<Deliver
       byHand,
       card.replaced_by?.length ? `replaced by ${card.replaced_by.map(named).join(", ")}${card.evidence ? ` (${card.evidence})` : ""}` : "",
       card.was_replaced_by?.length ? `before it was reopened, replaced by ${card.was_replaced_by.map(named).join(", ")}` : "",
+      card.report ? "report accepted" : "",
+      card.scenarios?.length ? `scenarios: ${card.scenarios.map((s) => `${s.name} ${s.result}${s.note ? ` (${s.note})` : ""}${s.retest ? `, retest ${named(s.retest)}` : ""}`).join("; ")}` : "",
       card.proof ? `proof: ${card.proof}` : "",
       status === "open" ? `next: ${card.tester ?? "QA, nobody named on the card"}` : "",
       status === "unread" ? "next: someone with Trello access reads it" : "",
       status === "unclear" ? "next: the owner says what replaced it, or where its run is proven" : "",
+      status === "failed" || status === "blocked" || status === "skipped" ? "next: the owner decides what is done about it" : "",
+      status === "reported" ? "next: record the results the report shows for this task" : "",
     ]
       .filter(Boolean)
       .join("; "),
@@ -146,7 +155,7 @@ export function deliveryView(input: {
   const d: Partial<Delivery> = task.delivery ?? {};
   const open = loaded.acceptance.filter((a) => !a.done);
   const steps: DeliveryView["steps"] = [];
-  const { runs, pending, unclear, linked, linkedRun } = qaState(task);
+  const { runs, pending, linked, linkedRun } = qaState(task);
 
   steps.push(cards ? codeStep(cards, "MR") : { step: "MR", state: merge?.state ?? "none", fact: merge ? `${merge.label} ${merge.state}${merge.sha ? ` (${short(merge.sha)})` : ""}` : "no PR/MR known" });
   steps.push({ step: "CI", state: checks ?? "unknown", fact: checks ? `checks ${checks}` : "not read here (task_result reads it)" });
@@ -207,7 +216,9 @@ export function deliveryView(input: {
       const left = runStep(pending);
       // A failed QA stays said: an unsettled card does not take its place.
       if (d.qa === "failed") return { stage: "qa_failed", next_by: "owner", next: `the task is done and QA failed${d.qa_note ? `: ${d.qa_note}` : ""}; ${left.next}` };
-      return { stage: unclear ? "qa_unclear" : "ready_for_qa", next_by: left.next_by, next: `the task is done, its QA is not settled: ${left.next}` };
+      const failed = pending.some((run) => run.status === "failed");
+      const owed = pending.some((run) => OWNERS_STATUSES.includes(run.status));
+      return { stage: failed ? "qa_failed" : owed ? "qa_unclear" : "ready_for_qa", next_by: left.next_by, next: `the task is done, its QA is not settled: ${left.next}` };
     }
     if (unmergedText && (others.merged.length || others.open.length > 1)) {
       return { stage: "waiting_for_merge", next_by: "owner", next: `${unmergedText}: review and merge them, or close what is not this card's work` };

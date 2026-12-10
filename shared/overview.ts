@@ -28,9 +28,17 @@ export const overviewInput = z.object({
  * `merge` list, in the order to merge them, each with its own blockers, and every other card the rule
  * left open is a `reconcile` group, cards that wait for the same thing together, each with the links to
  * what the decision rests on.
+ *
+ * Only what the user does is in `needs_you`. What QA, CI, a deploy or an agent does next is in
+ * `queue`, with `who` is responsible (`ci`: a run that waits for its PR/MR's checks). A card is in one
+ * of the two, once.
  */
-export const NEEDS_KINDS = ["permission", "question", "failed", "sync", "answer", "subagent", "stopped", "checkout", "closed", "partial", "merged", "accept", "qa", "merge", "reconcile"] as const;
+export const NEEDS_KINDS = ["permission", "question", "failed", "sync", "answer", "subagent", "stopped", "checkout", "closed", "partial", "merged", "accept", "qa", "merge", "reconcile", "ci"] as const;
 export type NeedsKind = (typeof NEEDS_KINDS)[number];
+
+/** Who acts next on a queued card; the user's own are `needs_you`. */
+export const QUEUE_ACTORS = ["QA", "CI", "deploy", "agent"] as const;
+export type Actor = "owner" | (typeof QUEUE_ACTORS)[number];
 
 /**
  * What a live run waits on (server/needs.ts waitState; 06-god-mode.md, Waiting states). Only
@@ -79,25 +87,27 @@ export const needCard = z.object({
   also: z.array(z.string()).optional(),
 });
 
+export const needItem = z.object({
+  task: z.string(),
+  title: z.string(),
+  why: z.string(),
+  chat_id: z.string(),
+  kind: z.enum(NEEDS_KINDS),
+  /** What can be done about it now, one line (server/needs.ts). */
+  next: z.string(),
+  space: z.string(),
+  /** Since when it waits, ISO time, where known; else "". */
+  since: z.string(),
+  /** The cards behind a `merge` list or a `reconcile` group, or the one a live run's need rests on. */
+  cards: z.array(needCard).optional(),
+  /** For a run whose agent is stopped: what became of its chat, and its unarchived sub-agents. */
+  chat: runChat.optional(),
+});
+
 export const overviewOutput = z.object({
-  needs_you: z.array(
-    z.object({
-      task: z.string(),
-      title: z.string(),
-      why: z.string(),
-      chat_id: z.string(),
-      kind: z.enum(NEEDS_KINDS),
-      /** What the user can do about it now, one line (server/needs.ts). */
-      next: z.string(),
-      space: z.string(),
-      /** Since when it waits, ISO time, where known; else "". */
-      since: z.string(),
-      /** The cards behind a `merge` list or a `reconcile` group, or the one a live run's need rests on. */
-      cards: z.array(needCard).optional(),
-      /** For a run whose agent is stopped: what became of its chat, and its unarchived sub-agents. */
-      chat: runChat.optional(),
-    }),
-  ),
+  needs_you: z.array(needItem),
+  /** What others do next, QA's first. */
+  queue: z.array(needItem.extend({ by: z.enum(QUEUE_ACTORS), who: z.string() })),
   running: z.array(
     z.object({
       task: z.string(),
@@ -119,6 +129,10 @@ export const overviewOutput = z.object({
   review: z.array(z.object({ task: z.string(), title: z.string(), pr: z.string(), since: z.string() })),
   counts: z.object({
     needs_you: z.number().int(),
+    /** The queue's totals; `ci` holds the deploys too. */
+    qa: z.number().int(),
+    ci: z.number().int(),
+    agent: z.number().int(),
     running: z.number().int(),
     review: z.number().int(),
     inbox: z.number().int(),

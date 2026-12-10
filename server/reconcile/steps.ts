@@ -1,5 +1,5 @@
 import { type Delivery, type Task, trelloShortLink } from "../../shared/model.ts";
-import { cardLabel, pendingRuns, type QaRun, qaRuns, readAt } from "../qa-cards.ts";
+import { cardLabel, OWNERS_STATUSES, pendingRuns, type QaRun, qaRuns, readAt, scenarioText } from "../qa-cards.ts";
 import type { GitRunner } from "../sync/git.ts";
 import type { ApkFact, PrFact } from "./facts.ts";
 
@@ -89,24 +89,34 @@ export function qaState(task: Task) {
 
 /** Who a pending run waits for and what they do, in one line. */
 export function runStep(pending: QaRun[]): Pick<Step, "next_by" | "next"> {
-  const unclear = pending.filter((run) => run.status === "unclear");
+  const of = (...statuses: QaRun["status"][]) => pending.filter((run) => statuses.includes(run.status));
+  const labels = (runs: QaRun[]) => runs.map((run) => cardLabel(run.card)).join(", ");
+  const unclear = of("unclear");
   if (unclear.length) {
     return {
       next_by: "owner",
-      next: `Trello ${unclear.map((run) => cardLabel(run.card)).join(", ")} archived with no known replacement: record where its QA went (replaced_by with evidence) or the proof it ran (update_task delivery trello_cards)`,
+      next: `Trello ${labels(unclear)} archived with no known replacement: record where its QA went (replaced_by with evidence) or the proof it ran (update_task delivery trello_cards)`,
     };
   }
-  const open = pending.filter((run) => run.status === "open");
+  const missed = of("failed", "blocked", "skipped");
+  if (missed.length) {
+    return {
+      next_by: "owner",
+      next: `decide about ${missed.map((run) => `Trello ${cardLabel(run.card)}: ${scenarioText(run.card)}`).join("; ")}; then record the retest card or the new result (update_task delivery trello_cards)`,
+    };
+  }
+  const reported = of("reported");
+  if (reported.length) {
+    return { next_by: "agent", next: `read the accepted report on Trello ${labels(reported)} and record each scenario the task needs, with proof (update_task delivery trello_cards)` };
+  }
+  const open = of("open");
   if (open.length) {
     return {
       next_by: "QA",
       next: `the acceptance run is open on Trello ${open.map((run) => `${cardLabel(run.card)} (${run.card.tester ?? "nobody named"}, read ${readAt(run.card.checked!)})`).join(", ")}: record its result, and its proof on the card's reading`,
     };
   }
-  return {
-    next_by: "owner",
-    next: `Trello ${pending.map((run) => cardLabel(run.card)).join(", ")} not read yet: someone with Trello access reads it and records it (update_task delivery trello_cards)`,
-  };
+  return { next_by: "agent", next: `Trello ${labels(pending)} not read yet: someone with Trello access reads it and records it (update_task delivery trello_cards)` };
 }
 
 /** What has to be set up before QA can test: flags, access, a device. */
@@ -140,12 +150,14 @@ export function afterMerge(input: AfterMergeInput): Step {
   const { task, open, merge, holds, app, finish, failed } = input;
   const d: Partial<Delivery> = task.delivery ?? {};
   const { pending, unclear, openRun, card, tester } = qaState(task);
+  const missed = pending.some((run) => OWNERS_STATUSES.includes(run.status));
   const stageFact = d.stage_sha || d.stage_version || d.stage_url;
   const unmerged = app?.prs.find((pr) => pr.state === "open" || pr.state === "draft");
   if (unmerged) return { stage: "waiting_for_merge", next_by: "owner", next: `${unmerged.label} of the card is not merged yet${unmerged.blockers.length ? `: ${unmerged.blockers[0]}` : ""}` };
   if (d.qa === "failed") return { stage: "qa_failed", next_by: "agent", next: `QA failed${d.qa_note ? `: ${d.qa_note}` : ""}; ${failed}` };
-  // An archived card nothing replaces holds acceptance back until someone says where its QA went.
-  if (unclear) return { stage: "qa_unclear", ...runStep(pending) };
+  // An archived card nothing replaces, or a scenario failed, skipped or blocked with no retest, holds
+  // acceptance back until someone decides.
+  if (unclear || missed) return { stage: pending.some((run) => run.status === "failed") ? "qa_failed" : "qa_unclear", ...runStep(pending) };
   if (d.qa === "passed") {
     if (pending.length) return { stage: "qa_passed", next_by: "owner", next: `QA passed is recorded, but ${runStep(pending).next}` };
     return open

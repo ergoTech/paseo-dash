@@ -1,15 +1,16 @@
 import type { RpcInput, RpcOutput } from "@getpaseo/plugin";
-import type { Milestone } from "../shared/model.ts";
-import { NEEDS_KINDS, type overviewRpc } from "../shared/overview.ts";
+import type { Milestone, Task } from "../shared/model.ts";
+import { type Actor, NEEDS_KINDS, QUEUE_ACTORS, type overviewRpc } from "../shared/overview.ts";
 import type { Dashboard } from "./dashboard.ts";
 import { closed, hasLiveRun } from "../shared/model.ts";
-import { isPartial, partialText } from "./tracker/card-prs.ts";
+import { isOpenPr, isPartial, partialText } from "./tracker/card-prs.ts";
 import { blockers, localHost, localRun, milestoneOf, prText, tasksOf } from "./api/view.ts";
 import type { SpaceSync } from "./sync/space-sync.ts";
 import { planProblems } from "./plan/load.ts";
 import { unreadCount } from "./events.ts";
 import { flat, needOf, partialNext, prLinks, runActivity, SYNC_NEXT, waitState } from "./needs.ts";
-import { cardLabel, qaNeed } from "./qa-cards.ts";
+import { cardLabel, pendingRuns, qaNeed, type QaRun } from "./qa-cards.ts";
+import { runStep } from "./reconcile/steps.ts";
 import { reconcileNeeds } from "./reconcile/needs.ts";
 import { stoppedReading } from "./reconcile/stopped.ts";
 
@@ -42,6 +43,55 @@ function oldest(a: string, b: string): number {
   return a < b ? -1 : 1;
 }
 
+/** Who is responsible for a queued item, in words: for QA's, the testers its cards' QA cards name. */
+function whoOf(by: Exclude<Actor, "owner">, tasks: (Task | undefined)[]): string {
+  if (by === "CI") return "CI";
+  if (by === "deploy") return "whoever deploys";
+  if (by === "agent") return "an agent, none assigned";
+  const testers = [...new Set(tasks.flatMap((task) => pendingRuns(task?.qa_cards).flatMap((run) => (run.card.tester ? [run.card.tester] : []))))];
+  return testers.length ? testers.join(", ") : "QA, nobody named";
+}
+
+type Item = Overview["needs_you"][number];
+/** One thing a read has to say of a card, before the card's one item is chosen. */
+interface Found {
+  item: Item;
+  by: Actor;
+}
+
+/**
+ * The one item of a card several reads have something for: the first that is the user's, else the
+ * first. No decision of the user's is lost to another read: each other one of theirs is named in the
+ * item's `next`, and every link comes along. What others do next waits behind it.
+ */
+function oneItem(found: Found[]): Found {
+  const chosen = found.find((f) => f.by === "owner") ?? found[0]!;
+  const item = { ...chosen.item };
+  for (const other of found) {
+    if (other === chosen) continue;
+    const row = item.cards?.find((card) => card.task === item.task);
+    const extra = other.item.cards?.find((card) => card.task === item.task);
+    if (extra && row) {
+      const links = [...row.links, ...extra.links.filter((link) => !row.links.some((own) => own.url === link.url))];
+      item.cards = item.cards!.map((card) => (card === row ? { ...card, links } : card));
+    } else if (extra) item.cards = [...(item.cards ?? []), extra];
+    // A step the item's own already says whole (a gone run's QA step) is not said a second time.
+    const named = other.item.kind === "qa" && item.next.includes(other.item.next);
+    if (other.by === "owner" && !named && !item.why.includes(other.item.why)) item.next = `${item.next}; also: ${other.item.why}`;
+  }
+  return { item, by: chosen.by };
+}
+
+/** A short queue that still shows each actor that has work: one of each in turn, in the queue's order. */
+function excerpt(queue: Overview["queue"], cap: number): Overview["queue"] {
+  const turns = QUEUE_ACTORS.map((by) => queue.filter((item) => item.by === by));
+  const taken = new Set<Overview["queue"][number]>();
+  for (let i = 0; taken.size < Math.min(cap, queue.length); i++) {
+    for (const own of turns) if (own[i] && taken.size < cap) taken.add(own[i]!);
+  }
+  return queue.filter((item) => taken.has(item));
+}
+
 /**
  * What is going on across the plan. Agent activity (needs_you, running) is known for this machine's
  * runs; another machine's live run is listed as working on its host. `host` is this machine's name as
@@ -50,9 +100,10 @@ function oldest(a: string, b: string): number {
 export function readOverview(dashboard: Dashboard, { space, limit }: RpcInput<typeof overviewRpc>, host = localHost()): Overview {
   const empty: Overview = {
     needs_you: [],
+    queue: [],
     running: [],
     review: [],
-    counts: { needs_you: 0, running: 0, review: 0, inbox: 0, events: 0 },
+    counts: { needs_you: 0, qa: 0, ci: 0, agent: 0, running: 0, review: 0, inbox: 0, events: 0 },
     events_latest: 0,
     milestones: [],
     spaces: [],
@@ -71,22 +122,30 @@ export function readOverview(dashboard: Dashboard, { space, limit }: RpcInput<ty
   const result = empty;
   /** When each item started to wait, to order items of one kind; empty sorts first. */
   const since = new Map<Overview["needs_you"][number], string>();
-  const need = (item: Omit<Overview["needs_you"][number], "since">, at = "") => {
-    const full = { ...item, since: at };
-    result.needs_you.push(full);
-    since.set(full, at);
+  const put = (item: Item, by: Actor, tasks: (Task | undefined)[]) => {
+    if (by === "owner") result.needs_you.push(item);
+    else result.queue.push({ ...item, by, who: whoOf(by, tasks) });
+    since.set(by === "owner" ? item : result.queue.at(-1)!, item.since);
   };
   for (const entry of chosen) {
     const { record, sync } = entry;
     const plan = sync.plan;
     const tasks = tasksOf(plan);
     const key = record.key;
+    const byId = new Map(tasks.map((task) => [task.id, task]));
+    // What the reads below have to say, by card: each card gets one item.
+    const found = new Map<string, Found[]>();
+    const need = (item: Omit<Item, "since">, at = "", by: Actor = "owner") => {
+      const list = found.get(item.task) ?? [];
+      list.push({ item: { ...item, since: at }, by });
+      found.set(item.task, list);
+    };
     result.counts.inbox += tasks.filter((t) => t.status === "inbox").length;
     // Plan changes of this machine that cannot reach the plan repository. A failed fetch alone (a
     // network drop) heals on the next tick and is not listed; conflicts are counted under `spaces`.
     if (sync.state.error && sync.state.pending > 0) {
       const n = sync.state.pending;
-      need({ task: "", title: record.name, why: `${n} change${n === 1 ? "" : "s"} not pushed: ${flat(sync.state.error)}`, next: SYNC_NEXT, chat_id: "", kind: "sync", space: key });
+      put({ task: "", title: record.name, why: `${n} change${n === 1 ? "" : "s"} not pushed: ${flat(sync.state.error)}`, next: SYNC_NEXT, chat_id: "", kind: "sync", space: key, since: "" }, "owner", []);
     }
     for (const task of tasks.filter(hasLiveRun)) {
       const run = localRun(dashboard.runs, task);
@@ -101,17 +160,30 @@ export function readOverview(dashboard: Dashboard, { space, limit }: RpcInput<ty
         // A `qa` wait names its QA cards, in a reconciled project and outside one.
         const source = needed.kind === "qa" ? "Trello, as last recorded" : "the forges, as last read";
         const cards = needed.links ? [{ task: task.id, title: task.title, note: needed.why, source, links: needed.links }] : held?.cards;
-        need({ task: task.id, title: task.title, why: needed.why, next: gone && needed.next === gone.next ? needed.next : (held?.next ?? needed.next), chat_id: needed.chatId ?? own, kind: needed.kind, space: key, ...(cards ? { cards } : {}), ...(chat ? { chat } : {}) }, needed.since);
+        const mine = gone && needed.next === gone.next;
+        const by = (mine ? undefined : held?.by) ?? needed.by ?? "owner";
+        const item = { task: task.id, title: task.title, why: needed.why, next: mine ? needed.next : (held?.next ?? needed.next), chat_id: needed.chatId ?? own, kind: needed.kind, space: key, ...(cards ? { cards } : {}), ...(chat ? { chat } : {}) };
+        // No agent can take a card a run holds: what is an agent's to do there, the user starts.
+        need(item, needed.since, by === "agent" ? "owner" : by);
       }
       if (task.status !== "in_progress") continue;
-      result.running.push({ task: task.id, title: task.title, activity: runActivity(dashboard, task, host), state: waitState(dashboard, task, host).state, host: task.run_host ?? "", chat_id: own, since: task.run_started ?? "" });
+      const wait = waitState(dashboard, task, host);
+      result.running.push({ task: task.id, title: task.title, activity: runActivity(dashboard, task, host), state: wait.state, host: task.run_host ?? "", chat_id: own, since: task.run_started ?? "" });
+      if (!needed && wait.state === "waiting_for_ci") {
+        // A manual job runs when a person starts it: waiting for it changes nothing.
+        const manual = run && dashboard.waits.facts.get(run.run_id)?.checks === "waiting";
+        const next = manual ? "run the manual job of its PR/MR's checks" : "wait for the checks; its agent goes on by itself or is asked in its chat";
+        need({ task: task.id, title: task.title, why: wait.note, next, chat_id: own, kind: "ci", space: key }, task.run_started ?? "", manual ? "owner" : "CI");
+      }
     }
     for (const task of tasks) {
       const qa = qaNeed(task);
       if (!qa) continue;
-      const links = qa.cards.map((run) => ({ label: cardLabel(run.card), url: run.card.url }));
+      const links = qa.cards.map(({ card }: QaRun) => ({ label: cardLabel(card), url: card.url }));
+      const step = runStep(qa.cards);
+      const by = step.next_by === "QA" || step.next_by === "agent" ? step.next_by : "owner";
       const cards = [{ task: task.id, title: task.title, note: flat(qa.why), source: "Trello, as last recorded", links }];
-      need({ task: task.id, title: task.title, why: flat(qa.why), next: qa.next, chat_id: "", kind: "qa", space: key, cards });
+      need({ task: task.id, title: task.title, why: flat(qa.why), next: step.next, chat_id: "", kind: "qa", space: key, cards }, "", by);
     }
     // A card no run holds any more, with part of its PR/MRs merged and part still open.
     for (const task of tasks) {
@@ -122,7 +194,24 @@ export function readOverview(dashboard: Dashboard, { space, limit }: RpcInput<ty
       const cards = [{ task: task.id, title: task.title, note: why, source: "the forges, as last read", links: prLinks(reading) }];
       need({ task: task.id, title: task.title, why, next: partialNext(reading), chat_id: "", kind: "partial", space: key, cards });
     }
-    for (const item of reconcileNeeds(dashboard, entry)) need({ ...item, chat_id: "", space: key });
+    // The merge list and the groups are items of their own; a card with its own item is in no group.
+    const shared = reconcileNeeds(dashboard, entry, new Set(found.keys()));
+    const merging = shared.find((item) => item.kind === "merge");
+    const rows = new Set(merging?.cards?.flatMap((card) => card.links.map((link) => link.url)));
+    const listedForMerge = new Set(merging?.cards?.flatMap((card) => [card.task, ...(card.also ?? [])]));
+    for (const [id, list] of found) {
+      const task = byId.get(id)!;
+      const [only] = list;
+      if (list.length === 1 && listedForMerge.has(id)) {
+        // The list already says the one step: its checks running, or a runless card's open PR/MRs to merge.
+        if (only!.item.kind === "ci" && (only!.by === "CI" || merging!.by === "owner")) continue;
+        const open = hasLiveRun(task) ? [] : (dashboard.cardPrsOf(task)?.prs ?? dashboard.cards.latest(entry, task)?.prs ?? []).filter(isOpenPr);
+        if (only!.item.kind === "partial" && merging!.by === "owner" && open.length && open.every((pr) => rows.has(pr.url))) continue;
+      }
+      const one = oneItem(list);
+      put(one.item, one.by, [task]);
+    }
+    for (const { by, ...item } of shared) put({ ...item, chat_id: "", space: key, since: "" }, by, (item.cards ?? []).map((card) => byId.get(card.task)));
     const review = tasks.filter((t) => t.status === "review");
     result.counts.review += review.length;
     result.review.push(...review.map((t) => ({ task: t.id, title: t.title, pr: prText(dashboard.prs.seen.get(t.id), t), since: reviewSince(t) })));
@@ -152,7 +241,11 @@ export function readOverview(dashboard: Dashboard, { space, limit }: RpcInput<ty
   }
   // Most urgent kind first; within a kind, the one waiting longest where that is known.
   result.needs_you.sort((a, b) => NEEDS_KINDS.indexOf(a.kind) - NEEDS_KINDS.indexOf(b.kind) || (since.get(a) ?? "").localeCompare(since.get(b) ?? ""));
+  result.queue.sort((a, b) => QUEUE_ACTORS.indexOf(a.by) - QUEUE_ACTORS.indexOf(b.by) || (since.get(a) ?? "").localeCompare(since.get(b) ?? ""));
   result.counts.needs_you = result.needs_you.length;
+  result.counts.qa = result.queue.filter((item) => item.by === "QA").length;
+  result.counts.ci = result.queue.filter((item) => item.by === "CI" || item.by === "deploy").length;
+  result.counts.agent = result.queue.filter((item) => item.by === "agent").length;
   result.counts.events = unreadCount(dashboard, new Set(chosen.map(({ record }) => record.key)));
   result.events_latest = dashboard.events?.latest ?? 0;
   result.counts.running = result.running.length;
@@ -167,6 +260,7 @@ export function readOverview(dashboard: Dashboard, { space, limit }: RpcInput<ty
   const merge = result.needs_you.slice(cap).find((item) => item.kind === "merge");
   if (merge && shown.length && !shown.some((item) => item.kind === "merge")) shown[shown.length - 1] = merge;
   result.needs_you = shown;
+  result.queue = excerpt(result.queue, cap);
   result.running = result.running.slice(0, cap);
   result.review = result.review.slice(0, cap);
   result.milestones.sort((a, b) => (a.due || "9999").localeCompare(b.due || "9999"));
