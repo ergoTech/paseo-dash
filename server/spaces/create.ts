@@ -107,7 +107,7 @@ async function planCreate(ctx: WriteContext, paseo: PaseoApi, input: Input, deps
   if (real === realRoot || !real.startsWith(realRoot + sep)) return no(`${path} is outside ${root}; projects are only registered below it.`);
   if (/[\u0000-\u001f]/.test(input.name ?? "")) return no("the name has control characters");
   // The Paseo CLI would read a leading dash as an option.
-  if (input.name?.startsWith("-")) return no("the name cannot start with a dash");
+  if (input.name?.trim().startsWith("-")) return no("the name cannot start with a dash");
 
   const local = await localProjects(paseo, ctx.dashboard.git);
   const existing = local.find((project) => project.rootPath && realOf(project.rootPath) === real);
@@ -127,7 +127,9 @@ async function planCreate(ctx: WriteContext, paseo: PaseoApi, input: Input, deps
         if (readdirSync(path).length > 0) {
           // A clone of this very URL that an earlier call finished (or a plugin reload cut short) is the checkout to register.
           const top = await ctx.dashboard.git.run(path, ["rev-parse", "--show-toplevel"], GIT_MS);
-          const origin = top.code === 0 && realOf(top.stdout.trim()) === real ? await originOf(ctx, path) : undefined;
+          // With a commit: a folder an interrupted or still-running clone left holds only .git and is not registered.
+          const whole = top.code === 0 && realOf(top.stdout.trim()) === real && (await ctx.dashboard.git.run(path, ["rev-parse", "--verify", "-q", "HEAD^{commit}"], GIT_MS)).code === 0;
+          const origin = whole ? await originOf(ctx, path) : undefined;
           if (!origin || normalizeRemote(origin) !== normalizeRemote(cloneUrl)) {
             return no(`${path} is not empty; a clone goes into an empty or missing folder, nothing is overwritten.`);
           }

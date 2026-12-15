@@ -392,12 +392,10 @@ export default function contribute(server: PluginServerContext) {
     withPaseo(async (input, paseo) => {
       const failure = (error: string) => ({ ok: false, project_id: "", name: input.name ?? "", path: input.path, project: "", space: "", existing: false, cloned: false, done: true, note: "", error });
       try {
-        // A refusal that comes after the 25 s is no longer the answer; it is kept as a warning.
-        const work = createProject(ctx, paseo, input).then((result) => {
-          if (!result.ok) throw new Error(result.error);
-          return result;
-        });
+        const work = createProject(ctx, paseo, input);
         const result = await within(work, (error) => dashboard.warnings.push(`creating the project at ${input.path} failed: ${message(error)}`));
+        // A refusal that comes after the 25 s is no longer the answer; it is kept as a warning.
+        if (!result.done) void work.then((late) => late.ok || dashboard.warnings.push(`creating the project at ${input.path} failed: ${late.error}`), () => undefined);
         if (result.done) return result.value;
         return { ...failure(""), ok: true, done: false, note: "The clone is still running. Call again with the same arguments in a minute: it finishes the registration without cloning twice." };
       } catch (error) {

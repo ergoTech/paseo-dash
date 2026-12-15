@@ -291,6 +291,13 @@ test("a name that would read as a CLI option is refused, and a folder holding th
     const again = await createProject(ctx, fake.api(), { path: target, clone_url: url }, { root });
     assert.deepEqual([again.ok, again.error, again.existing], [true, "", false]);
     assert.deepEqual(fake.opened, [target]);
+    // A folder an interrupted clone left, with origin set and no commit, is not registered as cloned.
+    const stub = join(root, "stub");
+    mkdirSync(stub);
+    sh(stub, "init", "--quiet", "-b", "main");
+    sh(stub, "remote", "add", "origin", url);
+    assert.match((await createProject(ctx, fake.api(), { path: stub, clone_url: url }, { root })).error, /is not empty/);
+    assert.deepEqual(fake.opened, [target]);
     // Another repository's checkout in that folder stays a refusal.
     const other = checkout("other", "https://github.com/acme/else.git");
     assert.match((await createProject(ctx, fake.api(), { path: other, clone_url: url }, { root })).error, /is not empty/);
