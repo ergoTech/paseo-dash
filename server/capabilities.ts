@@ -53,6 +53,7 @@ import {
   updateTasksInput,
   updateTasksRpc,
 } from "../shared/api.ts";
+import { projectsCreateCheckRpc, projectsCreateInput, projectsCreateRpc } from "../shared/new-project.ts";
 import { overviewInput, overviewRpc } from "../shared/overview.ts";
 import { eventsListInput, eventsListRpc, eventsSeenInput, eventsSeenRpc } from "../shared/events.ts";
 import { RECAP_DEFAULT_DAYS, RECAP_MAX_DAYS, recapInput, recapRpc } from "../shared/recap.ts";
@@ -315,6 +316,15 @@ export const OPERATIONS: OperationSpec[] = [
     untrusted: true,
   },
   {
+    id: "create_project_check",
+    kind: "read",
+    contract: projectsCreateCheckRpc,
+    title: "What adding a Paseo project does",
+    input: projectsCreateInput,
+    outcome: READ_OUTCOME,
+    untrusted: true,
+  },
+  {
     id: "accept_check",
     kind: "read",
     contract: acceptCheckRpc,
@@ -484,6 +494,23 @@ export const OPERATIONS: OperationSpec[] = [
     confirmText:
       "Release «{target.title}», held by {target.held_by} on {target.host} since {target.since}, and set it to {to}. Their agent is stopped; its chat stays.",
     target: { read: "release_check", args: { task: "task" }, show: ["title", "held_by", "host", "since"] },
+    outcome: ACTION_OUTCOME,
+  },
+  {
+    id: "create_project",
+    kind: "action",
+    contract: projectsCreateRpc,
+    title: "Add a Paseo project",
+    description:
+      "A folder under ~/Development becomes a Paseo project listed in the space, for start_chat and create_task. clone_url: cloned first into a missing or empty path. Creates no repository, overwrites nothing; a registered folder comes back as is. Say confirm_text; the user's yes confirms it. Then say name (start_chat), project (create_task), note.",
+    input: projectsCreateInput,
+    risk: "outward",
+    confirmText: "Add {target.name} as a Paseo project at {target.path}: {target.clone}. Space: {target.space}. Add it?",
+    target: {
+      read: "create_project_check",
+      args: { path: "path", clone_url: "clone_url", name: "name", space: "space" },
+      show: ["path", "name", "space", "clone"],
+    },
     outcome: ACTION_OUTCOME,
   },
   {

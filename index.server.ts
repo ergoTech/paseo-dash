@@ -71,6 +71,8 @@ import {
   projectsRemoveRpc,
   projectsUpdateRpc,
 } from "./shared/projects.ts";
+import { projectsCreateCheckRpc, projectsCreateRpc } from "./shared/new-project.ts";
+import { createCheck, createProject } from "./server/spaces/create.ts";
 import { SPACE_KEY_PATTERN } from "./shared/model.ts";
 import { helloRpc, overviewRpc } from "./shared/overview.ts";
 import {
@@ -369,6 +371,35 @@ export default function contribute(server: PluginServerContext) {
         return { ok: true, done: result.done, directory: target.directory, error: "" };
       } catch (error) {
         return { ok: false, done: true, directory: "", error: message(error) };
+      }
+    }),
+  );
+
+  // `create_project` for God Mode: a folder becomes a Paseo project (server/spaces/create.ts). The
+  // read-back is the check; a clone may outlive the 30 s Paseo waits, and asking again finds it.
+  server.handle(
+    projectsCreateCheckRpc,
+    withPaseo(async (input, paseo) => {
+      try {
+        return await createCheck(ctx, paseo, input);
+      } catch (error) {
+        return { path: input.path, name: input.name ?? "", space: "", clone: "", error: message(error) };
+      }
+    }),
+  );
+  server.handle(
+    projectsCreateRpc,
+    withPaseo(async (input, paseo) => {
+      const failure = (error: string) => ({ ok: false, project_id: "", name: input.name ?? "", path: input.path, project: "", space: "", existing: false, cloned: false, done: true, note: "", error });
+      try {
+        const work = createProject(ctx, paseo, input);
+        const result = await within(work, (error) => dashboard.warnings.push(`creating the project at ${input.path} failed: ${message(error)}`));
+        // A refusal that comes after the 25 s is no longer the answer; it is kept as a warning.
+        if (!result.done) void work.then((late) => late.ok || dashboard.warnings.push(`creating the project at ${input.path} failed: ${late.error}`), () => undefined);
+        if (result.done) return result.value;
+        return { ...failure(""), ok: true, done: false, note: "The clone is still running. Call again with the same arguments in a minute: it finishes the registration without cloning twice." };
+      } catch (error) {
+        return failure(message(error));
       }
     }),
   );

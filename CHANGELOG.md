@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### `create_project`: add a Paseo project from God Mode
+
+- God Mode's Actions list `create_project` (asks first, with the read-back `create_project_check`): a
+  folder under `~/Development` becomes a Paseo project through Paseo's own `workspaces.open`, and is
+  listed in the plan space (the only connected one, or `space`) so `create_task` can name it. `clone_url`
+  clones into a missing or empty folder first. A folder already registered comes back as it is.
+  It creates no repository on a forge, overwrites no file and leaves nothing outside `~/Development`.
+  The answer gives `name` for `start_chat` and `project` for `create_task`.
+- `meta.describe` grows from 24,059 to 25,733 bytes; its ceiling goes from 23.5 to 25.5 KiB.
+
 ### Needs you holds only your actions; QA results by scenario
 
 - Needs you lists only what the user does. What waits for QA, CI, a deploy or an agent is in three
