@@ -32,6 +32,8 @@ const EXAMPLES: Record<string, Record<string, unknown>> = {
   start_check: { task: "TOTP endpoints", profile: "Implementation" },
   release_check: { task: "force 2FA" },
   accept_check: { task: "TOTP contract" },
+  create_project: { path: "/Users/ergo/Development/pocket-router", clone_url: "https://github.com/acme/pocket-router", name: "pocket-router", space: "Laconote" },
+  create_project_check: { path: "/Users/ergo/Development/pocket-router" },
   autopilot: {},
   add_to_inbox: {
     items: [{ title: "Android: show the TOTP enrollment QR", project: "android" }, { title: "Decide recovery-code count", note: "with security" }],
