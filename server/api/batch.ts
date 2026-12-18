@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { z } from "zod";
 import { TEXT_CHUNK, type taskTextRpc, type tasksProfilesRpc, type updateTasksCheckRpc, type updateTasksRpc } from "../../shared/api.ts";
-import { hasLiveRun, type Task } from "../../shared/model.ts";
+import { holdsTask, type Task } from "../../shared/model.ts";
 import { readJsonFile, writeJsonFile } from "../json-file.ts";
 import type { LoadedEntity } from "../plan/load.ts";
 import { opaqueId } from "../plan/ids.ts";
@@ -112,7 +112,7 @@ export function nextStart(ctx: ReadContext, space: SpaceEntry, task: Task, loade
 
 /** The agent at work on the task now, as it was started; "" without one on this Mac. */
 function runningText(ctx: ReadContext, task: Task): string {
-  if (!hasLiveRun(task)) return "";
+  if (!holdsTask(task)) return "";
   const run = localRun(ctx.dashboard.runs, task);
   if (!run) return task.run_host ? `an agent on ${task.run_host}` : "";
   const model = run.asked?.modelId ?? "its provider's default model";

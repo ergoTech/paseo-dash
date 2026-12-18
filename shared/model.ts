@@ -582,6 +582,21 @@ export function hasLiveRun(task: Pick<Task, "run_id" | "run_ended">): boolean {
 }
 
 /**
+ * A run that holds its task: live, on a task in progress or in review (03-model.md, Statuses). What
+ * the reads of the dashboard (needs, running, the screens, the PR/MR checks) take for "held". A done
+ * or canceled task whose run was never ended (a hub edited the plan file by hand) is held by nothing:
+ * `danglingRun` says it. Operations on the plan stay on `hasLiveRun`, the plan's own fact.
+ */
+export function holdsTask(task: Pick<Task, "run_id" | "run_ended" | "status">): boolean {
+  return hasLiveRun(task) && (task.status === "in_progress" || task.status === "review");
+}
+
+/** A live run left on a done or canceled task: it holds nothing, and only a release ends it. */
+export function danglingRun(task: Pick<Task, "run_id" | "run_ended" | "status">): boolean {
+  return hasLiveRun(task) && (task.status === "done" || task.status === "canceled");
+}
+
+/**
  * In progress with no live run (03-model.md, Statuses): a session outside the dashboard, a hub merging
  * the plan or a hand edit set the status, so no run will move it. Only a person does: done, back to
  * todo, canceled, or a start that claims it for a new run. (Review with no live run stays work up for

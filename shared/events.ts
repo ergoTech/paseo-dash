@@ -9,7 +9,8 @@ import { z } from "zod";
  * its run is over (the task done, released or claimed again). Read by God Mode's `events`.
  */
 
-export const EVENT_KINDS = ["finished", "failed", "needs_input", "question"] as const;
+/** `released`: this Mac ended a run a hand edit left open on a done or canceled task (server/dangling-release.ts); read from the start. */
+export const EVENT_KINDS = ["finished", "failed", "needs_input", "question", "released"] as const;
 export type EventKind = (typeof EVENT_KINDS)[number];
 
 export const taskEvent = z.object({
@@ -26,7 +27,7 @@ export const taskEvent = z.object({
   workspace_id: z.string(),
   /** When the run's activity changed (ISO 8601). */
   at: z.string(),
-  /** finished: the agent's last reply, cut short (empty until it is read); failed: the error; needs_input: the permission it asks for; question: its questions by name. */
+  /** finished: the agent's last reply, cut short (empty until it is read); failed: the error; needs_input: the permission it asks for; question: its questions by name; released: what was done. */
   summary: z.string(),
   /** The task's file in the plan repository on its forge; empty when the plan's remote has no web page. */
   link: z.string(),

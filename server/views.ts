@@ -1,6 +1,6 @@
 import type { RpcInput, RpcOutput } from "@getpaseo/plugin";
 import { runSettingsText } from "./runner/run-settings.ts";
-import { closed, hasLiveRun, isArchived, lineLocked, refId, startable, type Task, unheld } from "../shared/model.ts";
+import { closed, hasLiveRun, holdsTask, isArchived, lineLocked, refId, startable, type Task, unheld } from "../shared/model.ts";
 import type { uiOptionsRpc, uiRoadmapRpc, uiRunsRpc } from "../shared/ui.ts";
 import { renderRoadmap } from "./plan/roadmap.ts";
 import type { featureViewRpc, taskCodeMapRpc, taskRunsRpc, taskViewRpc } from "../shared/views.ts";
@@ -118,8 +118,9 @@ export function taskView(dashboard: Dashboard, input: RpcInput<typeof taskViewRp
     const entity = id ? plan.entities.get(id)?.entity : undefined;
     return entity ? { id: entity.id, title: entity.title } : null;
   };
-  const run = localRun(dashboard.runs, task);
-  const live = hasLiveRun(task);
+  // A done or canceled card whose run was never ended holds nothing: no run block, no release (plan/load.ts says it).
+  const live = holdsTask(task);
+  const run = live ? localRun(dashboard.runs, task) : undefined;
   // A screen on view keeps a tracked trunk checkout's landed reading fresh, without waiting for it.
   if (run?.adopted?.trunk) dashboard.peekLanded(run);
   const landed = run?.adopted?.trunk ? run.adopted.landed : undefined;
@@ -209,15 +210,16 @@ export function taskView(dashboard: Dashboard, input: RpcInput<typeof taskViewRp
     actions: {
       start: startReason(task, entry.record.mapping, now),
       blocked_by: startable(task) ? blockers(plan, task) : [],
-      release: live,
+      // A todo or inbox card with an open run is no hold, but its run still ends only by a release.
+      release: hasLiveRun(task) && !closed(task),
       continue: live && task.status === "review" && Boolean(run),
       landed_done: live && Boolean(landed?.landed && landed.archived && !landed.error),
-      close: !live && (task.status === "todo" || unheld(task)),
+      close: !hasLiveRun(task) && (task.status === "todo" || unheld(task)),
       unheld: unheld(task),
-      reopen: !live && closed(task),
+      reopen: !hasLiveRun(task) && closed(task),
       triage: task.status === "inbox",
       line: lineLocked(task),
-      archive: !live && closed(task) && leftWorkspaces(dashboard, task.id).length > 0,
+      archive: !hasLiveRun(task) && closed(task) && leftWorkspaces(dashboard, task.id).length > 0,
       archive_task: closed(task) && !isArchived(task),
       unarchive: isArchived(task),
     },
@@ -411,7 +413,7 @@ export function liveRuns(dashboard: Dashboard): LiveRuns {
   for (const run of dashboard.runs?.runs.values() ?? []) {
     const loaded = dashboard.spaces.get(run.space)?.sync.plan.entities.get(run.task);
     const task = loaded?.entity;
-    if (!loaded || task?.type !== "task" || task.run_id !== run.run_id || !hasLiveRun(task)) continue;
+    if (!loaded || task?.type !== "task" || task.run_id !== run.run_id || !holdsTask(task)) continue;
     const ticks = loaded.acceptance;
     const progress = task.progress_total
       ? `${task.progress_done ?? 0}/${task.progress_total}`

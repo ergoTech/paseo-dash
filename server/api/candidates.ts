@@ -1,6 +1,6 @@
 import type { RpcInput, RpcOutput } from "@getpaseo/plugin";
 import { CANDIDATE_GROUPS, type startCandidatesRpc } from "../../shared/api.ts";
-import { hasLiveRun, type RequirementKind, type Task, unheld } from "../../shared/model.ts";
+import { hasLiveRun, holdsTask, type RequirementKind, type Task, unheld } from "../../shared/model.ts";
 import { sameLabel } from "../../shared/labels.ts";
 import { openQuestion } from "../auto-start.ts";
 import type { Plan } from "../plan/load.ts";
@@ -109,7 +109,7 @@ export async function startCandidates(ctx: ReadContext, input: RpcInput<typeof s
     for (const loaded of plan.entities.values()) {
       const task = loaded.entity;
       if (task.type !== "task") continue;
-      const live = hasLiveRun(task) && task.run_branch;
+      const live = holdsTask(task) && task.run_branch;
       const branch = live ? task.run_branch! : tasks.some((t) => t.task.id === task.id) ? plannedBranch(plan, task) : "";
       if (branch) branches.set(branch, [...(branches.get(branch) ?? []), task.id]);
     }

@@ -1,7 +1,7 @@
 import type { RpcInput, RpcOutput } from "@getpaseo/plugin";
 import type { tasksDeliveryRpc } from "../shared/api.ts";
 import type { Delivery, Task } from "../shared/model.ts";
-import { hasLiveRun, trelloShortLink } from "../shared/model.ts";
+import { holdsTask, trelloShortLink } from "../shared/model.ts";
 import type { Dashboard } from "./dashboard.ts";
 import type { LoadedEntity, Plan } from "./plan/load.ts";
 import { localRun } from "./api/view.ts";
@@ -315,7 +315,7 @@ export async function readDelivery(dashboard: Dashboard, plan: Plan, mapping: Re
     : ours
       ? { label: ours.label, url: ours.url, state: ours.state === "draft" ? "draft" : ours.state, sha: ours.sha }
       : (mergeOf(dashboard, plan, task) ?? spreadMerge(cards));
-  const run = hasLiveRun(task) ? localRun(dashboard.runs, task) : undefined;
+  const run = holdsTask(task) ? localRun(dashboard.runs, task) : undefined;
   const checks = found ? found.checks?.state : run ? dashboard.waits.facts.get(run.run_id)?.checks : undefined;
   const projectId = task.project ? mapping[task.project] : undefined;
   const root = projectId ? dashboard.projectRoots.get(projectId) : undefined;

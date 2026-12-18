@@ -1,4 +1,4 @@
-import { hasLiveRun, type Task } from "../../shared/model.ts";
+import { holdsTask, type Task } from "../../shared/model.ts";
 import { opaqueId } from "../plan/ids.ts";
 import type { RunRecord, RunStore } from "../runner/runs.ts";
 import { SAFE_BRANCH } from "../sync/git.ts";
@@ -115,7 +115,7 @@ export class PrTracker {
         for (const loaded of [...space.sync.plan.entities.values()]) {
           if (this.stopped) return;
           const task = loaded.entity;
-          if (task.type !== "task" || !hasLiveRun(task)) continue;
+          if (task.type !== "task" || !holdsTask(task)) continue;
           await this.check(space, task).catch((error: unknown) => this.options.log?.(`PR check of ${task.id}: ${(error as Error).message}`));
         }
       }
@@ -136,7 +136,7 @@ export class PrTracker {
       do {
         this.again.delete(task.id);
         const current = space.sync.plan.entities.get(task.id)?.entity;
-        if (current?.type !== "task" || !hasLiveRun(current)) return;
+        if (current?.type !== "task" || !holdsTask(current)) return;
         await this.checkOnce(space, current);
       } while (this.again.has(task.id) && !this.stopped);
     } finally {
