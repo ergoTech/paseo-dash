@@ -33,7 +33,7 @@ import { SAFE_BRANCH } from "../sync/git.ts";
 import { type FoundEntity, type Resolved, resolveEntity, resolveProject, resolveSpaces, resolveTaskForRead, type SpaceEntry } from "./resolve.ts";
 import { type Found, type Match as TaskMatch, namedThings, parseQuery, search } from "../search/core.ts";
 import { historyWithin, localRecord, runProgress, runResult } from "./runs.ts";
-import { claiming, needOf, waitState } from "../needs.ts";
+import { claiming, needOf, shownActor, waitState } from "../needs.ts";
 import { hasDelivery, readDelivery } from "../delivery.ts";
 import { stoppedReading } from "../reconcile/stopped.ts";
 import { cardPrsView } from "../tracker/card-prs.ts";
@@ -411,6 +411,8 @@ export function getTask(ctx: ReadContext, input: RpcInput<typeof tasksGetRpc>): 
     activity: activityText(task, host, run, claiming(ctx.dashboard, task), ctx.dashboard.chats.of(run)),
     needs: needed?.kind ?? "",
     next: needed?.next ?? "",
+    // Who acts on it, as overview's lists and delivery say it; with a need only.
+    ...(needed ? { next_by: shownActor(needed.by) } : {}),
     ...(live ? { state: stateText(ctx, task, host) } : {}),
     progress: progressText(task, loaded.acceptance),
     blocked_by: blockers(plan, task).join("; "),

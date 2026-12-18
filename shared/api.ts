@@ -165,6 +165,8 @@ export const tasksGetRpc = defineRpc({
     needs: z.string(),
     /** With needs: what the user can do now, as needs_you says it; else "". */
     next: z.string(),
+    /** With needs: who acts on it (owner, QA, deploy, CI), as overview and delivery say it; left out without. */
+    next_by: z.string().optional(),
     /** With a live run: what it waits on (overview.running's state) and the fact; left out without one. */
     state: z.string().optional(),
     progress: z.string(),
@@ -879,6 +881,8 @@ export const reconcileRpc = defineRpc({
         left: z.array(z.string()),
         left_count: z.number().int(),
         next: z.string(),
+        /** For a hold whose agent is gone (with this Mac's switch on): who acts on `next`, as overview and delivery say it. */
+        next_by: z.string().optional(),
         /**
          * In a project this Mac reconciles (Settings → Automatic closing): "closes" when everything is
          * verified and the rule will close it, else "held"; "" elsewhere. `diagnosis` is the first thing

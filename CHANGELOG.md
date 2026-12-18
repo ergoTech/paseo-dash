@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+### Holds whose agent is gone, read by their evidence (JOBBY-4WBAW)
+
+- Behind this Mac's switch, Settings → Holds whose agent is gone (`agent-gone.json`). The default is
+  `shadow`: the lists, kinds and steps stay as they were, and the sync pass logs, when it changes, how many holds would
+  move with the switch on and where (lane and evidence per card).
+- With the switch on, Working lists only agents launching, at work or waiting. A run that stopped or
+  failed, or one this Mac started and has no record of, is in Needs you. A stopped hold whose step is
+  the owner's is the new kind `gone`, the Live tab's group «Agent gone», with its age. One where the
+  step is QA's or a deploy's stays in the queue. Nothing is released by itself.
+- The step comes from the card's evidence, in this order: the agent's `blocked:` report or its handoff's
+  open questions, unmerged work, dependencies, a deploy or QA (with the age of the QA reading), the first
+  open acceptance line, the release. A closed chat that can go on is said first. overview, `tasks.get`
+  (new `next_by`), `delivery`, `reconcile` (new `next_by`) and the task screen say the same step and
+  actor. With the agent gone, the actor is the owner, never `agent`.
+- In both modes: a stopped run whose record is on this Mac is drawn as this Mac's in Working, never as
+  another machine's, whatever host name the plan recorded; `tasks.get` says `next_by` (never `agent`). A run with a sub-agent still open stays `subagent`.
+- Once after the start, a runtime pass reads the chats of this Mac's stopped runs and logs how its held
+  runs stand (at work, gone, recorded under an older host name). It writes nothing to the plan.
+
 ### Runs left open on done and canceled tasks (JOBBY-E8BD2)
 
 - A run holds its task only while the task is in progress or in review. A done or canceled task whose

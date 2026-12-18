@@ -7,6 +7,8 @@ import { cut, localHost, localRun } from "./api/view.ts";
 import { landedText } from "./tracker/landed.ts";
 import { stoppedReading } from "./reconcile/stopped.ts";
 import { cardLabel, openCard } from "./qa-cards.ts";
+import type { GoneEvidence, GoneMode } from "../shared/gone.ts";
+import { goneMode, goneStep } from "./gone.ts";
 import { type CardPrReading, inOrder, isOpenPr, isPartial, names, partialText } from "./tracker/card-prs.ts";
 
 /**
@@ -33,7 +35,15 @@ export interface Need {
   since: string;
   /** A `qa` wait's cards and the merged work behind it, or a partly merged card's PR/MRs, as links. */
   links?: { label: string; url: string }[];
+  /** A hold whose agent is gone, read by its evidence (server/gone.ts), with this Mac's switch on. */
+  gone?: { evidence: GoneEvidence; record: boolean };
 }
+
+/**
+ * Who acts on a need as every read says it (overview's lists, tasks.get `next_by`): no agent can take a
+ * card a run holds, so what is an agent's to do there, the user starts.
+ */
+export const shownActor = (by: Actor | undefined): Actor => (!by || by === "agent" ? "owner" : by);
 
 /** A delivery step's actor (server/reconcile/steps.ts `next_by`) as the queues name it. */
 const actorOf = (nextBy: string): Actor => (QUEUE_ACTORS as readonly string[]).includes(nextBy) ? (nextBy as Actor) : "owner";
@@ -102,9 +112,11 @@ function idleWait(dashboard: Dashboard, run: RunRecord, now: number): { state: W
 }
 
 /** A task's state as the waits name it, with a short fact: what overview.running and the task screen show. */
-export function waitState(dashboard: Dashboard, task: Task, host = localHost(), now = Date.now()): { state: WaitState; note: string } {
+export function waitState(dashboard: Dashboard, task: Task, host = localHost(), now = Date.now(), mode: GoneMode = goneMode(dashboard.dataDir)): { state: WaitState; note: string } {
   const run = localRun(dashboard.runs, task);
-  const need = needOf(dashboard, task, host, now);
+  const need = needOf(dashboard, task, host, now, mode);
+  // A hold whose agent is gone is stopped here (or its record is lost), whatever its step is.
+  if (need?.gone) return { state: run ? "stopped" : "record_lost", note: need.why };
   if (need?.kind === "question") return { state: "needs_user_question", note: need.why };
   if (need?.kind === "permission") return { state: "approval", note: need.why };
   if (need?.kind === "failed") return { state: "failed", note: need.why };
@@ -238,7 +250,7 @@ export function runActivity(dashboard: Dashboard, task: Task, host = localHost()
  * only a person moves on); then a review with no PR/MR. In review an agent may well have closed once its PR/MR was open:
  * that task waits for the merge.
  */
-export function needOf(dashboard: Dashboard, task: Task, host = localHost(), now = Date.now()): Need | undefined {
+export function needOf(dashboard: Dashboard, task: Task, host = localHost(), now = Date.now(), mode: GoneMode = goneMode(dashboard.dataDir)): Need | undefined {
   if (!holdsTask(task)) return undefined;
   const run = localRun(dashboard.runs, task);
   const seen = dashboard.prs.seen.get(task.id);
@@ -267,6 +279,13 @@ export function needOf(dashboard: Dashboard, task: Task, host = localHost(), now
     const merged = gone?.landed.length ? `; ${gone.landed.map((pr) => pr.label).join(", ")} merged` : "";
     const next = gone?.next ?? (chat.state === "closed" ? NEXT.subClosed : NEXT.sub);
     return { ...need("subagent", flat(`${subAgentWhy(chat)}${merged}`), next, run.activityAt), chatId: openSubAgents(chat)[0]!.id };
+  }
+  // With this Mac's switch on, a hold whose agent is gone takes its step from its evidence (server/gone.ts):
+  // the owner's in Needs you («Agent gone»), QA's and a deploy's in the queue as before.
+  const step = mode === "on" ? goneStep(dashboard, task, host, now) : undefined;
+  if (step) {
+    const kind: NeedsKind = step.by === "QA" ? "qa" : step.by === "deploy" ? "merged" : "gone";
+    return { ...need(kind, step.why, step.next, step.since), by: step.by, gone: { evidence: step.evidence, record: step.record }, ...(step.links.length ? { links: step.links } : {}) };
   }
   // Part of its work merged and part still open: that is said, whatever else the merged part waits for.
   const reading = dashboard.cardPrsOf(task);

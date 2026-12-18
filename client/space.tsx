@@ -9,7 +9,7 @@ import { spaceOfId } from "../shared/across.ts";
 import { inboxListRpc, tasksListRpc, TASK_FILTERS } from "../shared/api.ts";
 import { type Glyph, mapRpc, type MetroMap } from "../shared/map.ts";
 import { tasksSendBackRpc, uiRoadmapRpc } from "../shared/ui.ts";
-import { type NeedsKind, overviewRpc } from "../shared/overview.ts";
+import { type NeedsKind, overviewRpc, workingMark } from "../shared/overview.ts";
 import { useChanges } from "./changes.ts";
 import { Button, Chip, ItemRow, LineBadge, LiveStrip, Mark, REFRESH_MS, Section, SpaceTag, type Styles, Tabs, Toggle, useStyles } from "./common.tsx";
 import { GLYPH_CHAR } from "./glyphs.ts";
@@ -473,6 +473,7 @@ const NEEDS_LABEL: Record<NeedsKind, string> = {
   sync: "not pushed",
   answer: "agent waits",
   subagent: "sub-agent open",
+  gone: "agent gone",
   stopped: "agent stopped",
   checkout: "mark done once landed",
   closed: "PR/MR closed",
@@ -492,6 +493,8 @@ const NEEDS_GLYPH: Record<NeedsKind, Glyph> = {
   sync: "failed",
   answer: "needs_you",
   subagent: "needs_you",
+  // An agent gone with the step the owner's: no failure, the map's `!` (server/gone.ts).
+  gone: "needs_you",
   // A stopped agent is no failure either: the map draws it `!` too (server/map/read.ts).
   stopped: "needs_you",
   // A tracked trunk checkout's end is no failure: the map's mark for it too.
@@ -535,18 +538,21 @@ function LiveTab({ space, spaces, theme, styles, navigation }: { space: string; 
       {/* What waits for the person comes first (04-ux.md, Live). */}
       <Section title={`Needs you · ${data?.counts.needs_you ?? "–"}`} styles={styles}>
         {data?.needs_you.length ? null : <Text style={styles.muted}>Nothing waits for you.</Text>}
-        {data?.needs_you.map((n) => (
-          <NeedsRow
-            key={`${n.kind}:${n.task || n.space}`}
-            item={n}
-            spaces={Boolean(spaces)}
-            active={Boolean(n.task) && shows(n.task)}
-            onOpen={n.task ? () => openTask(n.task, n.title) : undefined}
-            onOpenCard={openTask}
-            navigation={navigation}
-            theme={theme}
-            styles={styles}
-          />
+        {data?.needs_you.map((n, i, all) => (
+          <View key={`${n.kind}:${n.task || n.space}`} style={{ gap: 4 }}>
+            {/* Holds whose agent is gone are one group, in the kinds' order (server/gone.ts). */}
+            {n.kind === "gone" && all[i - 1]?.kind !== "gone" ? <Text style={styles.muted}>Agent gone</Text> : null}
+            <NeedsRow
+              item={n}
+              spaces={Boolean(spaces)}
+              active={Boolean(n.task) && shows(n.task)}
+              onOpen={n.task ? () => openTask(n.task, n.title) : undefined}
+              onOpenCard={openTask}
+              navigation={navigation}
+              theme={theme}
+              styles={styles}
+            />
+          </View>
         ))}
         {more(data?.needs_you.length ?? 0, data?.counts.needs_you)}
       </Section>
@@ -579,10 +585,10 @@ function LiveTab({ space, spaces, theme, styles, navigation }: { space: string; 
           <View key={r.task} style={styles.row}>
             <View style={{ flex: 1 }}>
               <ItemRow
-                glyph={r.activity === "failed" ? "failed" : r.activity === "waiting" && WAITS_FOR_USER.has(r.state) ? "needs_you" : r.activity === "stopped" || !r.chat_id ? "elsewhere" : "working"}
+                glyph={workingMark(r).glyph}
                 space={tag(r.task)}
                 title={r.title}
-                note={[STATE_WORDS[r.state] ?? r.activity, r.host, ago(r.since)].filter(Boolean).join(" · ")}
+                note={[STATE_WORDS[r.state] ?? r.activity, workingMark(r).here ? "this Mac" : r.host, ago(r.since)].filter(Boolean).join(" · ")}
                 active={shows(r.task)}
                 onPress={() => openTask(r.task, r.title)}
                 theme={theme}
@@ -645,15 +651,12 @@ const STATE_WORDS: Record<string, string> = {
   answer: "waits for your reply",
   blocked: "blocked: needs you",
   failed: "failed",
-  stopped: "stopped: no agent at work",
+  stopped: "stopped",
   subagent_open: "a sub-agent still open",
-  record_lost: "no record of its agent here",
+  record_lost: "no record",
   checkout: "checkout ended",
   elsewhere: "on another machine",
 };
-
-/** The states that wait for the user: the rest are at work or wait on CI, a review or a sub-agent. */
-const WAITS_FOR_USER = new Set(["needs_user_question", "approval", "answer", "blocked", "failed", "stopped", "subagent_open", "record_lost", "checkout"]);
 
 /** The longest answer tasks.send-back takes. */
 const REPLY_MAX = 4000;
@@ -675,7 +678,14 @@ type NeedsItem = NonNullable<RpcOutput<typeof overviewRpc>["needs_you"]>[number]
 
 /** A stopped run says what became of its chat, once read. */
 const CHAT_LABEL = { closed: "chat closed", archived: "chat archived", gone: "agent gone" } as const;
-const needLabel = (item: NeedsItem) => (item.kind === "stopped" && item.chat ? CHAT_LABEL[item.chat.state] : NEEDS_LABEL[item.kind]);
+/** A hold whose agent is gone says where its run stopped: this Mac, with or without its record. */
+const goneWhere = (gone: NonNullable<NeedsItem["gone"]>) => (gone.record ? "stopped · this Mac" : "no record · this Mac");
+const needLabel = (item: NeedsItem) =>
+  item.gone
+    ? `${item.kind === "gone" ? NEEDS_LABEL.gone : `agent gone · ${NEEDS_LABEL[item.kind]}`} · ${goneWhere(item.gone)}`
+    : item.kind === "stopped" && item.chat
+      ? CHAT_LABEL[item.chat.state]
+      : NEEDS_LABEL[item.kind];
 
 /**
  * One thing waiting for the person, with what can be done about it in place: open the agent's chat,

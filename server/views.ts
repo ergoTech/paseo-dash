@@ -22,6 +22,7 @@ import { findLabel, personByEmail, shownLabel } from "../shared/labels.ts";
 import { landedText } from "./tracker/landed.ts";
 import { claiming, waitState } from "./needs.ts";
 import { stoppedReading } from "./reconcile/stopped.ts";
+import { goneMode, goneStep } from "./gone.ts";
 import { issueFacts, readableIssue } from "./tracker/issues.ts";
 import { issueLabel, parseIssueUrl } from "../shared/issues.ts";
 
@@ -42,6 +43,12 @@ export function leftWorkspaces(dashboard: Dashboard, task: string): { runs: RunR
 }
 
 /** The dashboard screens' reads: one task or one feature in full, found by id in any space. */
+
+/** With this Mac's switch on, a hold whose agent is gone says the step of its evidence (server/gone.ts). */
+function goneNext(dashboard: Dashboard, task: Task): { next: string } | undefined {
+  const step = goneMode(dashboard.dataDir) === "on" ? goneStep(dashboard, task) : undefined;
+  return step ? { next: step.next } : undefined;
+}
 
 function locate(dashboard: Dashboard, id: string) {
   for (const entry of dashboard.spaces.values()) {
@@ -199,7 +206,7 @@ export function taskView(dashboard: Dashboard, input: RpcInput<typeof taskViewRp
     merged: dashboard.owner ? dashboard.merged.peekTask({ sync: entry.sync, mapping: entry.record.mapping }, task) : [],
     ...(spreadView ? { prs: spreadView } : {}),
     ...(mentioned.length ? { mentioned } : {}),
-    wait: live ? { ...waitState(dashboard, task), ...(gone && (goneMerged.length || gone.pending.length) ? { next: gone.next } : {}) } : null,
+    wait: live ? { ...waitState(dashboard, task), ...(goneNext(dashboard, task) ?? (gone && (goneMerged.length || gone.pending.length) ? { next: gone.next } : {})) } : null,
     sub_agents: dashboard.chats.of(run)?.sub_agents ?? [],
     other_chats: closed(task) ? [] : dashboard.chats.naming(task.id),
     requires: task.requires.map(requirementText),

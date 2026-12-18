@@ -1,6 +1,7 @@
 import { defineRpc } from "@getpaseo/plugin";
 import { z } from "zod";
 import { runChat } from "./chats.ts";
+import { GONE_EVIDENCE } from "./gone.ts";
 
 /**
  * What is going on across the plan: the main read, for the dashboard screen and for God Mode's
@@ -18,7 +19,8 @@ export const overviewInput = z.object({
  * failed agent (`failed`), a space's plan changes that cannot be pushed (`sync`: `task` is empty and
  * `title` is the space's name), an agent that finished its turn while the task is in progress
  * (`answer`, often a question), a run whose agent is stopped while it is and a sub-agent of it is
- * still open (`subagent`), a run whose agent is stopped otherwise (`stopped`: its chat closed,
+ * still open (`subagent`), with this Mac's switch on a hold whose agent is gone and whose step is the
+ * user's (`gone`, «Agent gone»: the step comes from its evidence, `gone.evidence`), a run whose agent is stopped otherwise (`stopped`: its chat closed,
  * archived or gone, also a run this Mac holds but has no record of), a tracked checkout on the trunk with no agent at work (`checkout`: its agent's
  * end is the normal one, not a failure, yet only a person moves the task on), and work to decide on:
  * a PR/MR `closed` without a merge, `merged` without the task done (`qa` instead when its agent is gone
@@ -33,7 +35,7 @@ export const overviewInput = z.object({
  * `queue`, with `who` is responsible (`ci`: a run that waits for its PR/MR's checks). A card is in one
  * of the two, once.
  */
-export const NEEDS_KINDS = ["permission", "question", "failed", "sync", "answer", "subagent", "stopped", "checkout", "closed", "partial", "merged", "accept", "qa", "merge", "reconcile", "ci"] as const;
+export const NEEDS_KINDS = ["permission", "question", "failed", "sync", "answer", "subagent", "gone", "stopped", "checkout", "closed", "partial", "merged", "accept", "qa", "merge", "reconcile", "ci"] as const;
 export type NeedsKind = (typeof NEEDS_KINDS)[number];
 
 /** Who acts next on a queued card; the user's own are `needs_you`. */
@@ -65,6 +67,21 @@ export const WAIT_STATES = [
   "elsewhere",
 ] as const;
 export type WaitState = (typeof WAIT_STATES)[number];
+
+/** The states that wait for the user: the rest are at work or wait on CI, a review or a sub-agent. */
+export const WAITS_FOR_USER: ReadonlySet<string> = new Set(["needs_user_question", "approval", "answer", "blocked", "failed", "stopped", "subagent_open", "record_lost", "checkout"]);
+
+/**
+ * A Working row's mark (the Live tab): `here` when it is a run of this Mac whose agent is not at work,
+ * its record here or lost here, whatever host name the plan recorded: never drawn as another machine's.
+ * Only `elsewhere`, a run this Mac has no record of under another name, is another machine's.
+ */
+export function workingMark(row: { activity: string; state: string }): { glyph: "failed" | "needs_you" | "elsewhere" | "working"; here: boolean } {
+  if (row.activity === "failed") return { glyph: "failed", here: false };
+  const here = row.activity === "stopped" && row.state !== "elsewhere";
+  if (here || (row.activity === "waiting" && WAITS_FOR_USER.has(row.state))) return { glyph: "needs_you", here };
+  return { glyph: row.state === "elsewhere" ? "elsewhere" : "working", here: false };
+}
 
 /** A live run's agent as the reads say it (overview.running, autopilot.read's runs). */
 export const RUN_ACTIVITIES = ["launching", "working", "waiting", "failed", "stopped"] as const;
@@ -102,6 +119,11 @@ export const needItem = z.object({
   cards: z.array(needCard).optional(),
   /** For a run whose agent is stopped: what became of its chat, and its unarchived sub-agents. */
   chat: runChat.optional(),
+  /**
+   * A hold whose agent is gone (server/gone.ts): the evidence its step comes from, and whether this Mac
+   * has the run's record (stopped here) or lost it.
+   */
+  gone: z.object({ evidence: z.enum(GONE_EVIDENCE), record: z.boolean() }).optional(),
 });
 
 export const overviewOutput = z.object({
@@ -115,6 +137,7 @@ export const overviewOutput = z.object({
       /**
        * `waiting` and `failed` are needs-you items, and so is `stopped`: this Mac's agent for the run
        * is not at work (closed, archived or gone, or none known here). Another machine's run reads `working`: only it knows.
+       * With this Mac's agent-gone switch on (server/gone.ts), only `launching`, `working` and `waiting` are listed.
        */
       activity: z.enum(RUN_ACTIVITIES),
       /** What it waits on: an idle agent with a sub-agent at work or checks running does not wait for the user. */

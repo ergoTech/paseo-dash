@@ -22,6 +22,7 @@ import {
 } from "../shared/laconote.ts";
 import { uiPrefsRpc, uiPrefsSetRpc } from "../shared/ui.ts";
 import { danglingReleaseSettingsRpc, danglingReleaseSettingsSetRpc } from "../shared/dangling-release.ts";
+import { goneSettingsRpc, goneSettingsSetRpc } from "../shared/gone.ts";
 import { planToolsSettingsRpc, planToolsSettingsSetRpc } from "../shared/plan-tools.ts";
 import { issuesMirrorReadRpc, issuesMirrorSetRpc } from "../shared/issues.ts";
 import { PLUGIN_NAME } from "../shared/edition.ts";
@@ -177,6 +178,7 @@ export function SpacesSettings({ theme, layout }: PluginSurfaceProps) {
       <ManagedQueueSettings />
       <ReconcileSettings styles={styles} />
       <DanglingReleaseSettings />
+      <GoneSettings />
       <View />
     </ScrollView>
   );
@@ -501,6 +503,32 @@ function DanglingReleaseSettings() {
           label="End runs left open on done or canceled tasks"
           hint="A task marked done or canceled by hand keeps its run open, and a task with an open run cannot change. With this on, this Mac ends the open runs it started: it writes run_ended and nothing else, the status stays. Off: such a task shows a plan problem until someone releases it."
           value={saving.isPending || (saving.isSuccess && settings.isFetching) ? Boolean(saving.variables) : settings.data?.enabled === true}
+          disabled={!settings.data || saving.isPending}
+          onValueChange={(value) => saving.mutate(value)}
+          error={error || null}
+        />
+      </SettingsCard>
+    </SettingsSection>
+  );
+}
+
+/**
+ * Whether this Mac reads holds whose agent is gone by their evidence (server/gone.ts). Off: shadow, the
+ * reads as before and the differences in the plugin's log.
+ */
+function GoneSettings() {
+  const read = useRpc(goneSettingsRpc);
+  const write = useRpc(goneSettingsSetRpc);
+  const settings = useQuery({ queryKey: ["dashboard", "agent-gone", "settings"], queryFn: () => read({}) });
+  const saving = useMutation({ mutationFn: (on: boolean) => write({ mode: on ? "on" : "shadow" }), onSettled: () => settings.refetch() });
+  const error = settings.data?.error || (saving.data && !saving.data.ok ? saving.data.error : "") || (saving.isError ? String(saving.error) : "");
+  return (
+    <SettingsSection title="Holds whose agent is gone">
+      <SettingsCard>
+        <SettingsSwitch
+          label="Show them in Needs you, with the step from their evidence"
+          hint="A run whose agent stopped still holds its task. With this on, it leaves Working for Needs you (Agent gone), with its age and one next step: the agent's blocker or handoff questions, unmerged work, dependencies, QA, the first open acceptance line, then the release. Nothing is released by itself. Off: the lists stay as they were, and the plugin's log says how many holds would move."
+          value={saving.isPending || (saving.isSuccess && settings.isFetching) ? Boolean(saving.variables) : settings.data?.mode === "on"}
           disabled={!settings.data || saving.isPending}
           onValueChange={(value) => saving.mutate(value)}
           error={error || null}
