@@ -16,6 +16,9 @@ import type { ForgeCli, PrState } from "../tracker/forge.ts";
  *   branch, in the previous run's workspace when it is on this machine and its agent is not working,
  *   else a checkout of the branch (or a branch-off with that name when it exists nowhere);
  * - when the previous PR/MR's state cannot be told: refused, never guessed;
+ * - a released run whose chat is still open on this Mac (not archived, not working) and whose branch
+ *   holds commits that no trunk has: the start is refused and offers continuing that chat, since a new
+ *   run would redo the work (`chat`); a person's explicit choice (`chat: "new"`) starts a new run there;
  * - a previous run on the trunk (a tracked checkout): a fresh task branch in a new worktree, as after
  *   a merge; the trunk is never a task's branch, and a person's own checkout is never reused.
  */
@@ -32,7 +35,22 @@ export type BranchPlan =
       /** The branch holds work no run of this task made (an existing branch continued): the agent reads it first. */
       continues?: true;
     }
-  | { ok: false; error: string; existing?: ExistingBranch };
+  | { ok: false; error: string; existing?: ExistingBranch; chat?: ContinuableChat };
+
+/**
+ * The chat a released run left that can be continued (JOBBY-8DE2P): its agent is not archived and not
+ * working, and its branch holds work no trunk has. A start offers it instead of a new run.
+ */
+export interface ContinuableChat {
+  chat_id: string;
+  /** The agent's status in Paseo: idle, closed or error. */
+  state: string;
+  branch: string;
+  /** Commits the branch has that its trunk does not; undefined when git could not count them but its PR/MR is open. */
+  commits: number | undefined;
+  /** The previous run's open PR/MR, if any. */
+  pr?: { label: string; url: string };
+}
 
 /**
  * A branch of the planned name that already exists for a task that never ran (03-model.md, Branch
@@ -56,6 +74,8 @@ export interface ExistingBranch {
 
 export interface PreviousWorkspace {
   workspaceId: string;
+  /** The previous run's agent while Paseo has it and it is not archived: its chat can be continued. */
+  agentId?: string;
   /** The previous run's agent status in Paseo; undefined when it is gone, "unknown" when Paseo did not answer. */
   agentStatus?: string;
   /** Paseo's `workspaceKind`; anything but `worktree` (a person's own checkout) is never reused. */
@@ -95,6 +115,11 @@ export interface BranchInput {
    * confirmation. Undefined: such a start is refused with what the branch holds, and nothing starts.
    */
   existing?: "continue" | "fresh";
+  /**
+   * For a released run whose chat can be continued with unmerged work on its branch: "new" is the
+   * person's explicit choice to start a new run anyway. Undefined: such a start is refused and offers the chat.
+   */
+  chat?: "new";
 }
 
 const LOOKUP_TTL_MS = 60_000;
@@ -226,6 +251,29 @@ export async function trunkHolding(git: GitRunner, root: string, branch: string,
   return ranOut ? null : undefined;
 }
 
+/**
+ * The most commits any known tip of the branch (its local one and origin's) has that the first
+ * resolvable trunk, as this checkout's `origin/<trunk>` has it, does not (nothing is fetched). A tip git
+ * cannot compare (origin's commit not fetched here) is left out; undefined: no tip could be counted
+ * against any trunk, or git ran out of the deadline.
+ */
+export async function commitsAhead(git: GitRunner, root: string, branch: string, known: KnownBranches, trunks: string[], left: () => number): Promise<number | undefined> {
+  const tips = [known.local(branch) ? `refs/heads/${branch}` : undefined, known.origin(branch)].filter((tip): tip is string => Boolean(tip));
+  for (const trunk of trunks) {
+    if (!SAFE_BRANCH.test(trunk) || trunk === branch) continue;
+    let most: number | undefined;
+    for (const tip of tips) {
+      if (left() <= 0) return undefined;
+      const counted = await git.run(root, ["rev-list", "--count", `refs/remotes/origin/${trunk}..${tip}`], left());
+      if (counted.timedOut) return undefined;
+      const n = counted.code === 0 ? Number.parseInt(counted.stdout.trim(), 10) : Number.NaN;
+      if (Number.isFinite(n)) most = Math.max(most ?? 0, n);
+    }
+    if (most !== undefined) return most;
+  }
+  return undefined;
+}
+
 /** The branch origin/HEAD points at in this checkout (its default branch), or undefined. */
 export async function originHead(git: GitRunner, root: string, timeoutMs = 2_000): Promise<string | undefined> {
   const result = await git.run(root, ["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"], timeoutMs);
@@ -322,6 +370,26 @@ export async function decideBranch(input: BranchInput): Promise<BranchPlan> {
     }
     if (input.previous.agentStatus && WORKING.has(input.previous.agentStatus)) {
       return { ok: false, error: `The previous run's agent still works in ${task.project}:${previous}; stop the previous run's agent first.` };
+    }
+    // A chat that can be continued with work on the branch no trunk has: continuing it beats a second run
+    // that redoes it. The person's explicit choice starts a new run anyway.
+    if (input.previous.agentId && input.chat !== "new") {
+      const ahead = await commitsAhead(input.git, root, previous, branches, [...trunks], left).catch(() => undefined);
+      if ((ahead ?? 0) > 0 || (ahead === undefined && latest?.state === "open")) {
+        const chat: ContinuableChat = {
+          chat_id: input.previous.agentId,
+          state: input.previous.agentStatus ?? "idle",
+          branch: previous,
+          commits: ahead,
+          ...(latest?.state === "open" ? { pr: { label: latest.label, url: latest.url } } : {}),
+        };
+        const work = ahead ? `${ahead} commit${ahead === 1 ? "" : "s"} no trunk has` : `${latest!.label} still open`;
+        return {
+          ok: false,
+          error: `The previous run's chat (${chat.chat_id}) can still be continued, and ${previous} has ${work}: continue that chat instead of starting a new run. To start a new run anyway, choose it in Paseo Dash's start confirmation.`,
+          chat,
+        };
+      }
     }
     return { ok: true, branch: previous, workspace: { kind: "reuse", workspaceId: input.previous.workspaceId }, note, continuesPr };
   }

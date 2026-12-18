@@ -1035,9 +1035,11 @@ export const taskTextRpc = defineRpc({
  * - qa_environment: a requirement of an environment, a device, an access or QA;
  * - merged: its work is merged already; what is left is acceptance (reconcile);
  * - check: a label of it reads like a person's work, but the space does not mark it so: a person decides;
- * - not_here: its project is not mapped on this Mac.
+ * - not_here: its project is not mapped on this Mac;
+ * - outside_chat: an open chat of this Mac's Paseo that the dashboard did not start already works on it
+ *   (its id is in the chat's title, workspace or branch): a start would repeat that work; `reason` names the chat.
  */
-export const CANDIDATE_GROUPS = ["agent", "person", "decision", "dependencies", "qa_environment", "merged", "check", "not_here"] as const;
+export const CANDIDATE_GROUPS = ["agent", "outside_chat", "person", "decision", "dependencies", "qa_environment", "merged", "check", "not_here"] as const;
 
 export const startCandidatesInput = z.object({
   space,

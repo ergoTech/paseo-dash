@@ -145,7 +145,7 @@ export function TaskDetail({
             {t.feature ? <Button label="Feature" ghost onPress={() => show.feature(t.feature!.id, t.feature!.title)} styles={styles} /> : null}
           </View>
           <Chats view={t} navigation={navigation} styles={styles} />
-          <TaskActions view={t} action={action} onCover={setCovered} onOpenTask={(task) => show.task(task)} styles={styles} theme={theme} />
+          <TaskActions view={t} action={action} onCover={setCovered} onOpenTask={(task) => show.task(task)} navigation={navigation} styles={styles} theme={theme} />
           {t.run ? (
             <Section title="Run" styles={styles}>
               <Text style={styles.text}>{t.run.activity || `held by ${t.run.by} on ${t.run.host}`}</Text>
@@ -308,10 +308,12 @@ function TaskActions({
   action,
   onCover,
   onOpenTask,
+  navigation,
   styles,
   theme,
 }: {
   view: TaskView;
+  navigation: PluginScreenProps["navigation"];
   /** `done:<request id>` or `move:<request id>`: open that dialog once per request, once the task is read. */
   action?: string;
   /** Whether a dialog covers the task screen. */
@@ -493,7 +495,7 @@ function TaskActions({
         </Text>
       ) : null}
 
-      {dialog?.kind === "start" ? <StartDialog task={t.id} title={t.title} open onClose={close} onOpenTask={onOpenTask} styles={styles} theme={theme} /> : null}
+      {dialog?.kind === "start" ? <StartDialog task={t.id} title={t.title} open onClose={close} onOpenTask={onOpenTask} navigation={navigation} styles={styles} theme={theme} /> : null}
       {dialog?.kind === "release" ? <ReleaseDialog task={t.id} to={dialog.to} open onClose={close} styles={styles} /> : null}
       {dialog?.kind === "status" ? <StatusDialog task={t.id} title={t.title} to={dialog.to} label={dialog.label} note={dialog.note} accept={dialog.accept} open onClose={close} styles={styles} /> : null}
       {dialog?.kind === "archive" ? <ArchiveWorkspaceDialog task={t.id} title={t.title} open onClose={close} styles={styles} /> : null}

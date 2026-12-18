@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -256,4 +257,71 @@ test("after a tracked run on the trunk, a start takes a fresh task branch in a n
   assert.deepEqual(checkedOut.ok && [checkedOut.branch, checkedOut.workspace], ["feat/login", { kind: "new", action: "checkout" }]);
   const worktree = await decideBranch(input(own, root, forgeWith([]), { previous: { ...previous, kind: "worktree" }, trunks: ["main"] }));
   assert.deepEqual(worktree.ok && worktree.workspace, { kind: "reuse", workspaceId: "wks_main" });
+});
+
+/** A commit on `branch` that main does not have, pushed to origin when asked. */
+function commitOn(root: string, branch: string, push: boolean): void {
+  const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd: root, stdio: "ignore" });
+  git("checkout", "--quiet", "-B", branch);
+  git("commit", "--quiet", "--allow-empty", "-m", "work");
+  if (push) git("push", "--quiet", "origin", branch);
+  git("checkout", "--quiet", "main");
+}
+
+test("a released run's chat that can be continued, with commits on its branch no trunk has: the start offers the chat and makes no new run", async () => {
+  const root = checkout();
+  commitOn(root, "feat/login", false);
+  const here = { ...ran, run_host: "ergo-mbp" } as Task;
+  const previous = { workspaceId: "wks_1", agentId: "agent-1", agentStatus: "idle" };
+  const offered = await decideBranch(input(here, root, forgeWith([]), { previous, trunks: ["main"] }));
+  assert.equal(offered.ok, false);
+  assert.deepEqual(!offered.ok && offered.chat, { chat_id: "agent-1", state: "idle", branch: "feat/login", commits: 1 });
+  assert.match(!offered.ok ? offered.error : "", /previous run's chat \(agent-1\) can still be continued, and feat\/login has 1 commit no trunk has: continue that chat instead of starting a new run/);
+
+  // A closed chat that is not archived is continued by a message just the same.
+  const closed = await decideBranch(input(here, root, forgeWith([]), { previous: { ...previous, agentStatus: "closed" }, trunks: ["main"] }));
+  assert.equal(closed.ok, false);
+
+  // The person's explicit choice: a new run in the same workspace, as a start always did.
+  const anyway = await decideBranch(input(here, root, forgeWith([]), { previous, trunks: ["main"], chat: "new" }));
+  assert.deepEqual(anyway.ok && anyway.workspace, { kind: "reuse", workspaceId: "wks_1" });
+});
+
+test("nothing is offered when the chat is gone or archived, the branch holds nothing new, merged, or its run was on another Mac", async () => {
+  const root = checkout();
+  commitOn(root, "feat/login", false);
+  const here = { ...ran, run_host: "ergo-mbp" } as Task;
+  const base = { trunks: ["main"] };
+  // Archived or gone: no agent id, so no chat to continue.
+  const archived = await decideBranch(input(here, root, forgeWith([]), { ...base, previous: { workspaceId: "wks_1", agentStatus: undefined } }));
+  assert.deepEqual(archived.ok && archived.workspace, { kind: "reuse", workspaceId: "wks_1" });
+  // The branch has nothing a trunk lacks.
+  const empty = checkout(["feat/login"]);
+  const nothing = await decideBranch(input(here, empty, forgeWith([]), { ...base, previous: { workspaceId: "wks_1", agentId: "agent-1", agentStatus: "idle" } }));
+  assert.ok(nothing.ok, "a branch at the trunk's own commit holds no work");
+  // Its PR/MR merged: the work is the trunk's, a fresh branch.
+  const merged = await decideBranch(input(here, root, forgeWith([{ number: 3, state: "MERGED", mergedAt: "2026-10-26T08:00:00Z", headRefName: "feat/login" }]), { ...base, previous: { workspaceId: "wks_1", agentId: "agent-1", agentStatus: "idle" } }));
+  assert.ok(merged.ok && merged.branch !== "feat/login");
+  // The run was another Mac's: its chat is not on this one.
+  const elsewhere = await decideBranch(input(ran, root, forgeWith([]), { ...base, previous: { workspaceId: "wks_1", agentId: "agent-1", agentStatus: "idle" } }));
+  assert.ok(elsewhere.ok);
+  // Still working: the older, plainer refusal says it.
+  const busy = await decideBranch(input(here, root, forgeWith([]), { ...base, previous: { workspaceId: "wks_1", agentId: "agent-1", agentStatus: "running" } }));
+  assert.match(!busy.ok ? busy.error : "", /stop the previous run's agent first/);
+});
+
+test("commits are counted on the local tip and origin's; an open PR/MR with nothing countable still offers the chat", async () => {
+  const root = checkout();
+  commitOn(root, "feat/login", true);
+  execFileSync("git", ["branch", "-D", "feat/login"], { cwd: root, stdio: "ignore" });
+  const here = { ...ran, run_host: "ergo-mbp" } as Task;
+  const previous = { workspaceId: "wks_1", agentId: "agent-1", agentStatus: "idle" };
+  const pushedOnly = await decideBranch(input(here, root, forgeWith([]), { previous, trunks: ["main"] }));
+  assert.equal(!pushedOnly.ok && pushedOnly.chat?.commits, 1, "only origin has the branch");
+  // No trunk resolvable here: git cannot count, but the open PR/MR is the work.
+  const open = await decideBranch(input(here, root, forgeWith([{ number: 4, state: "OPEN", headRefName: "feat/login" }]), { previous, trunks: ["nowhere"] }));
+  assert.equal(!open.ok && open.chat?.commits, undefined);
+  assert.deepEqual(!open.ok && open.chat?.pr, { label: "#4", url: "https://github.com/acme/core/pull/4" });
+  const none = await decideBranch(input(here, root, forgeWith([]), { previous, trunks: ["nowhere"] }));
+  assert.ok(none.ok, "nothing countable and no PR/MR: what the start always did");
 });

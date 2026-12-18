@@ -35,6 +35,7 @@ import { WebHosts } from "./tracker/web-host.ts";
 import { BatchStore } from "./api/batch.ts";
 import { WaitProbe } from "./wait.ts";
 import { ChatProbe } from "./chats.ts";
+import { OutsideChats, type OutsideChatsOptions } from "./outside-chats.ts";
 import { localRun } from "./api/view.ts";
 import { subAgentsAtWork } from "./needs.ts";
 import { prDetails } from "./tracker/details.ts";
@@ -101,6 +102,7 @@ export interface DashboardOptions {
   mirror?: Partial<IssueMirrorOptions>;
   reconcile?: Partial<ReconcilerOptions>;
   releases?: Partial<ReleasePusherOptions>;
+  outsideChats?: Partial<OutsideChatsOptions>;
   /** The forge CLIs (gh, glab); injectable for tests. */
   forge?: ForgeCli;
 }
@@ -188,6 +190,8 @@ export class Dashboard {
   readonly waits: WaitProbe;
   /** What became of the chats of stopped runs, and sub-agents naming other tasks (server/chats.ts). */
   readonly chats: ChatProbe;
+  /** Open chats of this Mac's Paseo that work on a card without the dashboard (server/outside-chats.ts). */
+  readonly outsideChats: OutsideChats;
   /** The one-way issue mirror (server/issues/mirror.ts); writes only where its switch is on. */
   readonly mirror: IssueMirror;
   /** This machine's mirror switches and the issues the mirror made; owner only. */
@@ -339,6 +343,12 @@ export class Dashboard {
       isLive: (run) => this.isLive(run),
       onOpen: (run) => this.tracker.revive(run),
       log: (message) => console.error(`dashboard: ${message}`),
+    });
+    this.outsideChats = new OutsideChats({
+      paseo: () => this.paseo,
+      runs: () => (this.owner ? this.runs : undefined),
+      log: (message) => console.error(`dashboard: ${message}`),
+      ...options.outsideChats,
     });
     this.webHosts = new WebHosts({ forge: this.forge, cwd: () => this.dataDir, log: (message) => console.error(`dashboard: ${message}`) });
     this.mirror = new IssueMirror({

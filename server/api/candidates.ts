@@ -1,12 +1,14 @@
 import type { RpcInput, RpcOutput } from "@getpaseo/plugin";
 import { CANDIDATE_GROUPS, type startCandidatesRpc } from "../../shared/api.ts";
 import { hasLiveRun, type RequirementKind, type Task, unheld } from "../../shared/model.ts";
+import type { OutsideChat } from "../../shared/chats.ts";
 import { sameLabel } from "../../shared/labels.ts";
 import { openQuestion } from "../auto-start.ts";
 import type { Plan } from "../plan/load.ts";
 import { loadProfiles, nextStart } from "./batch.ts";
 import type { ReadContext } from "./reads.ts";
 import { resolveSpaces } from "./resolve.ts";
+import { OUTSIDE_NEXT, outsideReason } from "./outside.ts";
 import { ownerGate, requirementText } from "./start-verdict.ts";
 import { blockers, cut, humanWork, plannedBranch, sortTasks } from "./view.ts";
 
@@ -33,8 +35,13 @@ const PERSON_LIKE = ["manual", "needs-owner", "owner", "live-check", "human", "p
 
 const DECISION: RequirementKind[] = ["owner", "decision"];
 
-/** The group, why and what to do: the first thing that holds the task, as the module comment orders them. */
-export function classify(ctx: ReadContext, plan: Plan, task: Task, mapped: boolean, brief: string): { group: Group; reason: string; next: string } {
+/**
+ * The group, why and what to do: the first thing that holds the task, as the module comment orders
+ * them. `outside` are the open chats outside the dashboard that name it (the caller reads Paseo once).
+ */
+export function classify(ctx: ReadContext, plan: Plan, task: Task, mapped: boolean, brief: string, outside: OutsideChat[] = []): { group: Group; reason: string; next: string } {
+  // First: a chat that works on it already is the answer to "why not start it", whatever else it waits for.
+  if (outside.length) return { group: "outside_chat", reason: outsideReason(outside), next: OUTSIDE_NEXT };
   const waits = blockers(plan, task);
   if (waits.length) return { group: "dependencies", reason: cut(`waits for ${waits.join("; ")}`, 200), next: "finish or start what it waits for first" };
   const human = humanWork(plan, task);
@@ -95,6 +102,8 @@ export async function startCandidates(ctx: ReadContext, input: RpcInput<typeof s
   }
 
   const profiles = await loadProfiles(ctx);
+  // One listing of Paseo's open chats for every card; where it cannot be read, the note says so.
+  const chats = await dashboard.outsideChats.read();
   const counts: Record<string, number> = Object.fromEntries(CANDIDATE_GROUPS.map((g) => [g, 0]));
   const rows: Row[] = [];
   let total = 0;
@@ -117,7 +126,8 @@ export async function startCandidates(ctx: ReadContext, input: RpcInput<typeof s
     for (const { task, loaded } of sortTasks(tasks)) {
       order += 1;
       const mapped = Boolean(task.project && space.record.mapping[task.project]);
-      const { group, reason, next } = classify(ctx, plan, task, mapped, loaded.brief);
+      const outside = chats.ok ? dashboard.outsideChats.of(task.id) : [];
+      const { group, reason, next } = classify(ctx, plan, task, mapped, loaded.brief, outside);
       counts[group] = (counts[group] ?? 0) + 1;
       if (input.group && group !== input.group) continue;
       total += 1;
@@ -136,9 +146,10 @@ export async function startCandidates(ctx: ReadContext, input: RpcInput<typeof s
     }
   }
   const agents = counts.agent ?? 0;
+  const unread = chats.ok ? "" : ` Paseo's chats could not be read (${chats.error}), so chats outside the dashboard were not checked.`;
   const note = cut(
-    `${agents} for an agent now${slots.max ? `, ${slots.free} of ${slots.max} places free` : ""}${slots.hold ? `; ${slots.hold}` : ""}. Read only: nothing started or moved. Overlap of files is known only once agents work: an empty overlap is not a check.`,
-    400,
+    `${agents} for an agent now${slots.max ? `, ${slots.free} of ${slots.max} places free` : ""}${slots.hold ? `; ${slots.hold}` : ""}.${unread} Read only: nothing started or moved. Overlap of files is known only once agents work: an empty overlap is not a check.`,
+    500,
   );
   return { slots, counts, tasks: rows, total, note, error: "" };
 }

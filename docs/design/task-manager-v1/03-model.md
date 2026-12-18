@@ -396,6 +396,37 @@ the person chooses:
 God Mode's `start_check` and `start_task` carry no such choice: they refuse with what the branch
 holds and what the person can do (mark the task done, or start it in Paseo Dash).
 
+### Work the plan does not know of (JOBBY-8DE2P, 2026-12-18)
+
+The plan's claim records only runs the dashboard started. JOBBY-GN666 was done by a session started
+outside it: the card stayed `todo`, `start_candidates` called it ready, and Start next, `start_tasks`
+or the autopilot could have started a second run of the same work. A start therefore also asks Paseo
+on this Mac (nothing is stored; a listing is reused for 2 s at most). Two checks, both before anything
+is claimed, both made by every start path (`planStart`: `start_check`, `start_task`, `start_plan`,
+`start_tasks`, the dashboard's confirmation, Start next, Start ready tasks, the autopilot and the
+managed queue):
+
+- **A chat outside the dashboard works on the card.** An agent of this Mac's Paseo that is not
+  archived, whose title, whose workspace's name or whose branch names the card's id (either case, a
+  whole word; a branch slug like `task/lac-7k3qx-fix-x` counts; `_` reads as `-`), and that the
+  dashboard did not start: no `dashboard` label, no run in `runs.json`, and no sub-agent of either.
+  The card is no candidate (`start_candidates` group `outside_chat`, the chat named in `reason`) and
+  every start refuses it, naming the chat. There is no override: continue in that chat, or archive it
+  (or rename it, if it only mentions the card), and the card starts. Only this Mac's daemon is asked,
+  so another Mac's chat is not seen; the claim stays the last barrier between Macs (D24 is unchanged).
+  When Paseo's agents cannot be listed the start is refused ("cannot tell"), never guessed; the
+  candidates then say they did not check chats.
+- **The previous run left a chat that can be continued, and unmerged work.** A task whose released run
+  was on this Mac, whose agent is not archived and not working (idle, closed or in error), and whose
+  branch has commits that no trunk has (`git rev-list --count origin/<trunk>..<tip>` over the local
+  and origin's tips; or its latest PR/MR is open when git cannot count) is not started anew: the start
+  offers that chat (`chat_id`, `commits`, PR/MR) and creates no run. The dashboard's confirmation shows
+  **Open the chat** and **Start a new run anyway**; the latter sends `chat: "new"` and the start goes
+  on as it always did, in the previous run's workspace. God Mode, the autopilot and the queue have no
+  such choice. An archived or gone chat, a merged branch, a branch with nothing new, or a run of
+  another Mac's changes nothing. `start_candidates` reads only the plan and Paseo's list, not git, so
+  it does not show this one: `start_check` does.
+
 ## Statuses
 
 ### Task
