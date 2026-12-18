@@ -37,6 +37,7 @@ import {
 } from "./resolve.ts";
 import { newToken } from "../agent-tools/bridge.ts";
 import { agentTitle, buildPrompt } from "../runner/prompt.ts";
+import { pilotReport } from "../runner/pilot.ts";
 import { hashText, taskInstructions, taskPartKey, TEMPLATE_PART } from "../runner/seen.ts";
 import { startWithoutAsking } from "../godmode-settings.ts";
 import { type CreatedBy, startNew } from "../auto-start.ts";
@@ -823,13 +824,14 @@ const SHOWN_NAMES = { project: "project", branch: "branch", workspace: "workspac
  * agent in the background.
  */
 export async function startTask(ctx: WriteContext, input: RpcInput<typeof tasksStartRpc>, request: StartRequest = {}): Promise<TaskStart> {
-  const fail = (error: string, id = "", branch = ""): TaskStart => ({ ok: false, id, state: "", branch, workspace: "", mode: "", effort: "", instructions: "", human: "", error });
+  const fail = (error: string, id = "", branch = ""): TaskStart => ({ ok: false, id, state: "", branch, workspace: "", mode: "", effort: "", instructions: "", human: "", consult: "", error });
   // meta.describe is not a permission system: a start that skips God Mode's confirmation is refused
   // here unless this machine's switch allows it now.
   if (input.without_asking && !startWithoutAsking(ctx.dashboard.dataDir)) {
     return fail("Starting a task from ChatGPT without asking is off on this Mac (Paseo Dash settings); nothing was started. Ask again: the start will be read back first.");
   }
-  const plan = await planStart(ctx, input, request);
+  // The consult pilot is decided again here, on Paseo's lists read now, whatever a read-back showed before.
+  const plan = await planStart(ctx, input, input.consult ? { ...request, consult: input.consult } : request);
   if (!("found" in plan)) return fail(plan.error);
   const { found, branch } = plan;
   if (request.shown) {
@@ -903,8 +905,10 @@ export async function startTask(ctx: WriteContext, input: RpcInput<typeof tasksS
       continues: task.run_branch === branch || (plan.continues ? "existing" : false),
       continuesPr: plan.continuesPr,
       merged: ctx.dashboard.merged.shown(found.space.sync.plan, task),
+      consult: plan.pilot !== undefined,
     }),
     settings: plan.settings,
+    ...(plan.pilot ? { pilot: plan.pilot } : {}),
     started: run.run_started,
     tools,
   };
@@ -912,7 +916,7 @@ export async function startTask(ctx: WriteContext, input: RpcInput<typeof tasksS
   if (claim.result === "won") {
     // The worktree and the agent follow in the background; `task` reads show how far it got.
     ctx.dashboard.starts?.launch(launch);
-    return { ok: true, id: task.id, state: "launching", branch, workspace: plan.workspaceTitle, mode: plan.settings.mode, effort: plan.settings.effort, instructions: plan.facts.instructions, human: plan.facts.human, error: "" };
+    return { ok: true, id: task.id, state: "launching", branch, workspace: plan.workspaceTitle, mode: plan.settings.mode, effort: plan.settings.effort, instructions: plan.facts.instructions, human: plan.facts.human, consult: plan.pilot ? pilotReport(plan.pilot, plan.settings.model, plan.settings.effort) : "", error: "" };
   }
   if (claim.result === "unknown") {
     ctx.dashboard.starts?.launch(launch, "undecided");

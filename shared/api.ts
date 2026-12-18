@@ -296,6 +296,10 @@ export const inboxListRpc = defineRpc({
 
 export const startCheckInput = taskRef.extend({
   profile: optionalName("Only if the user named one; empty: the task's, space's or this Mac's choice"),
+  consult: z
+    .enum(["manual", "native"])
+    .optional()
+    .describe("Only if the user asked for advice on this task: manual (the agent asks the user) or native (unavailable)"),
 });
 
 export const startCheckRpc = defineRpc({
@@ -329,6 +333,8 @@ export const startCheckRpc = defineRpc({
     waits_for: z.string(),
     /** Whether a start from ChatGPT is read back first on this Mac (the launch permission), apart from `mode`. */
     asks_first: z.boolean(),
+    /** With `consult`: the pinned provider, model and effort, the consult mode, how to go on, and the costs; "" without it. */
+    consult: z.string(),
   }),
 });
 
@@ -678,6 +684,8 @@ export const tasksStartRpc = defineRpc({
     instructions: z.string(),
     /** As start_check says it: a start without a read-back says here that the task is marked as a person's work. */
     human: z.string(),
+    /** With `consult`: what the run was started with and what is known of consults and costs; "" without it. */
+    consult: z.string(),
     error: z.string(),
   }),
 });

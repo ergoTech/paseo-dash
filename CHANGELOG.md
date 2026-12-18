@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+### Consult pilot: `consult` on `start_check` and `start_task`
+
+- Opt-in for one task. `consult: manual` pins the start to Claude Sonnet 5.5 at medium or high and
+  gives the agent a «Consult (manual)» section: at a concrete blocker it writes a request for advice
+  (problem, evidence, attempts, options, question), reports itself blocked and waits for the user's
+  answer in the same chat. Paseo Dash starts no other model or agent and sends the agent nothing.
+- `consult: native` is refused as unavailable, with the reason: Claude Code's `/advisor` writes
+  `~/.claude/settings.json` and is blocked for God Mode, Paseo's agent creation has no advisor
+  setting, and the Messages API advisor tool needs an API client and billing.
+- Another model, effort or provider, or one Paseo's lists cannot confirm, stops the pilot before any
+  workspace or agent is created. `start_task` reads those lists again, uncached.
+- `start_check` and `tasks.start` answer `consult` (what is pinned, how to go on, that cost is
+  unknown); the task's run settings compare the pin with what Paseo reports (the provider and model
+  are recorded for a pilot's run only). Without `consult` nothing changes: the same prompt, settings
+  and answers.
+- `meta.describe` grows from 25,733 to 26,110 bytes, within its 25.5 KiB ceiling.
+
 ### `create_project`: add a Paseo project from God Mode
 
 - God Mode's Actions list `create_project` (asks first, with the read-back `create_project_check`): a

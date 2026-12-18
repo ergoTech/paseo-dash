@@ -3,6 +3,7 @@ import type { McpServerConfig, ToolPolicy } from "@getpaseo/protocol/agent-types
 import { STARTED_CARD } from "../../shared/timeline.ts";
 import type { Attempt, RunRecord, RunStore } from "./runs.ts";
 import type { AgentSettings } from "./profiles.ts";
+import type { Pilot } from "./pilot.ts";
 
 /**
  * Turns a won claim into a worktree workspace and an agent (05-architecture.md, Starting a task).
@@ -27,6 +28,8 @@ export interface LaunchInput {
   workspace?: { kind: "new"; action: "branch-off" | "checkout" } | { kind: "reuse"; workspaceId: string };
   prompt: string;
   settings: AgentSettings;
+  /** The consult pilot this run was started under; kept so the run can say what Paseo reports against it. */
+  pilot?: Pilot;
   started: string;
   /** The agent tools bridge for this run, when available, and the token it carries. */
   tools?: { server: McpServerConfig; policy: ToolPolicy; token: string };
@@ -131,6 +134,7 @@ export class Runner {
       ...(input.tools ? { token: input.tools.token } : {}),
       activity: "launching",
       activityAt: this.stamp(),
+      ...(input.pilot ? { pilot: input.pilot } : {}),
       asked: {
         ...(input.settings.modeId ? { modeId: input.settings.modeId } : {}),
         mode: input.settings.mode,

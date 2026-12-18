@@ -194,6 +194,40 @@ user stops it. The limits of the integration, as God Mode 0.12.1 implements them
 - **Not checked here.** Whether the ChatGPT app asks before calling a write tool of God Mode's MCP
   server is ChatGPT's own behaviour, outside God Mode and this plugin.
 
+### Consult pilot (JOBBY-5BKEA)
+
+`start_check` and `start_task` take `consult` (`manual` or `native`), for one task the user asked to
+start with advice on hard decisions. The code is `server/runner/pilot.ts`.
+
+- **Native is unavailable.** Checked 2026-12-18 against Anthropic's docs and this Mac's Paseo 0.21.4:
+  the Messages API advisor tool (`advisor_20260301`, beta header `advisor-tool-2026-03-01`) needs an
+  API client and API billing, and Paseo Dash builds none. Claude Code's advisor (`/advisor`, the
+  `advisorModel` setting, `--advisor`) works on a subscription, but `/advisor` saves to
+  `~/.claude/settings.json`, Paseo's `agents.create` has no field for it, and Paseo lists `/advisor` as
+  unavailable to God Mode. Setting it through the agent's first message would work around that block,
+  so `consult: native` is refused with the reason. `/paseo-advisor` is a custom skill that starts a
+  second agent: not native, not used.
+- **Manual.** The agent's prompt gets the «Consult (manual)» section after everything else (also after
+  a space template). The wait is the agent's own ended turn: Paseo shows it idle, the run is `waiting`
+  and the task needs the user (`server/needs.ts`). Nothing in the plugin sends to an agent but the
+  user's own feedback, so nothing resumes it. The user answers in the same chat. That the agent obeys
+  the section is an instruction, not a guarantee; the pin is the guarantee.
+- **The pin.** `checkPilot` accepts only provider `claude`, model `claude-sonnet-5-5`, effort `medium`
+  or `high`, each present in Paseo's list read just now (the provider's lists are read again, not
+  from the one-minute cache). Both `start_check` and `tasks.start` run it on the settings they
+  resolved, so the read-back and the start agree by one code path, and a change between them stops
+  the start. After the start, the run keeps the pin and the tracker compares it with the agent's
+  snapshot (provider, model, effort): a difference is said, not fixed, and a value Paseo does not
+  report is said as not reported.
+- **God Mode.** The read-back's `issue` carries one sentence of three lengths, the longest that fits
+  the 200 characters God Mode keeps beside a person's-work mark (always: manual, the pin, no native;
+  the longer ones add that the agent waits and that cost is unknown); where even the shortest does not
+  fit beside the mark, it goes first. `consult` of `start_check` has the full account. A named
+  profile's feature values are not pinned (they do not change the model). The costs are unknown: Paseo gives none
+  per run, so none is invented.
+- **Not changed.** Defaults, ordinary starts, the autopilot and the queue, the dashboard's dialog
+  (no consult there), other providers, the independent review.
+
 ### Starting a set of tasks
 
 Asked for by the user on 2026-10-31 (task JOBBY-1YM99, after the audit JOBBY-0YWBK): ChatGPT must get

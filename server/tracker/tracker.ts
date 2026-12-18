@@ -104,14 +104,22 @@ interface AgentSettingsSnapshot {
   currentModeId?: string | null;
   thinkingOptionId?: string | null;
   effectiveThinkingOptionId?: string | null;
+  provider?: string | null;
+  model?: string | null;
+  runtimeInfo?: { model?: string | null } | null;
 }
 
-/** The mode and effort a snapshot reports; undefined when it reports neither. */
-export function reportedSettings(agent: AgentSettingsSnapshot): { modeId?: string; effortId?: string } | undefined {
+/**
+ * The mode and effort a snapshot reports, and with `withModel` its provider and model; undefined when it
+ * reports none of them.
+ */
+export function reportedSettings(agent: AgentSettingsSnapshot, withModel = true): { modeId?: string; effortId?: string; providerId?: string; modelId?: string } | undefined {
   const modeId = agent.currentModeId || undefined;
   const effortId = agent.effectiveThinkingOptionId || agent.thinkingOptionId || undefined;
-  if (!modeId && !effortId) return undefined;
-  return { ...(modeId ? { modeId } : {}), ...(effortId ? { effortId } : {}) };
+  const providerId = withModel ? agent.provider || undefined : undefined;
+  const modelId = withModel ? agent.runtimeInfo?.model || agent.model || undefined : undefined;
+  if (!modeId && !effortId && !providerId && !modelId) return undefined;
+  return { ...(modeId ? { modeId } : {}), ...(effortId ? { effortId } : {}), ...(providerId ? { providerId } : {}), ...(modelId ? { modelId } : {}) };
 }
 
 /** The activity an agent's snapshot shows. */
@@ -341,8 +349,10 @@ export class Tracker {
 
   /** Keeps the mode and effort Paseo reports for the run's agent, so a screen can say what it actually runs with. */
   private noteSettings(run: RunRecord, agent: AgentSettingsSnapshot): void {
-    const reported = reportedSettings(agent);
-    if (!reported || (reported.modeId === run.reported?.modeId && reported.effortId === run.reported?.effortId)) return;
+    // The provider and model are kept for a consult pilot's run only (server/runner/pilot.ts): other runs are recorded as before.
+    const reported = reportedSettings(agent, Boolean(run.pilot));
+    const before = run.reported;
+    if (!reported || (reported.modeId === before?.modeId && reported.effortId === before?.effortId && reported.providerId === before?.providerId && reported.modelId === before?.modelId)) return;
     run.reported = reported;
     this.options.runs()?.save();
   }

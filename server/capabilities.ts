@@ -277,7 +277,7 @@ export const OPERATIONS: OperationSpec[] = [
     contract: startCheckRpc,
     title: "Can this task start",
     description:
-      "Whether one task can start here now, and how: branch, workspace, profile with the model and why, mode (the agent's permission mode, not a permission to start). human: a person's work. error: why not.",
+      "Whether one task can start here now, and how: branch, workspace, profile with the model and why, mode (the agent's permission mode, not a permission to start). human: a person's work. error: why not. consult: pinned model, how to go on.",
     input: startCheckInput,
     outcome: READ_OUTCOME,
     untrusted: true,
@@ -446,7 +446,7 @@ export const OPERATIONS: OperationSpec[] = [
       "Start «{target.title}» in {target.project} on branch {target.branch}: an agent with profile {target.profile}, in mode {target.mode}, will work on it in {target.workspace}. Instructions: {target.instructions}. {target.issue} Start it?",
     target: {
       read: "start_check",
-      args: { task: "task", profile: "profile" },
+      args: { task: "task", profile: "profile", consult: "consult" },
       show: ["title", "project", "branch", "workspace", "profile", "mode", "instructions", "issue"],
     },
     outcome: ACTION_OUTCOME,

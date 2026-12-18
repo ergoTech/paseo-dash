@@ -24,6 +24,7 @@ import { issueFacts, readableIssue } from "../tracker/issues.ts";
 import { localProjects } from "../spaces/local.ts";
 import type { AgentSettings } from "../runner/profiles.ts";
 import { pickForTask, taskSignals } from "../runner/model-policy.ts";
+import { type ConsultMode, checkPilot, NATIVE_UNAVAILABLE, type Pilot, pilotFacts, pilotReadBack, READ_BACK_CHARS } from "../runner/pilot.ts";
 import { HANDOFF_MAX } from "../agent-tools/schema.ts";
 import { agentTitle, spaceTemplate } from "../runner/prompt.ts";
 import type { RunRecord } from "../runner/runs.ts";
@@ -678,6 +679,8 @@ export interface StartPlan {
   /** The Paseo project the task's project maps to on this Mac. */
   projectId: string;
   settings: AgentSettings;
+  /** With `consult: manual`: what the start pinned, as the pilot checked it just now. */
+  pilot?: Pilot;
   facts: StartCheck;
   /** The tasks it waits for that are not done; a start goes past only those a person agreed to. */
   blocking: { id: string; text: string }[];
@@ -717,6 +720,12 @@ export interface StartOptions {
    * it; without it such a start is refused and says what the branch holds.
    */
   branch?: "continue" | "fresh";
+  /**
+   * The consult pilot for this one task (server/runner/pilot.ts), only from God Mode's start_check and
+   * start_task: `manual` pins Claude Sonnet 5.5 and tells the agent to ask the user for advice; `native`
+   * is refused. The check reads Paseo's lists again, uncached, so a start decides on the same facts it showed.
+   */
+  consult?: ConsultMode;
 }
 
 /** A start that cannot go on: why, the facts read so far, and, for an existing branch, what it holds. */
@@ -790,7 +799,7 @@ export async function planStart(
   input: RpcInput<typeof startCheckRpc>,
   options: StartOptions = {},
 ): Promise<StartPlan | StartRefusal> {
-  const facts: StartCheck = { title: "", project: "", branch: "", workspace: "", profile: "", mode: "", instructions: "", issue: "", human: "", error: "", decision: "", next: "", waits_for: "", asks_first: true };
+  const facts: StartCheck = { title: "", project: "", branch: "", workspace: "", profile: "", mode: "", instructions: "", issue: "", human: "", error: "", decision: "", next: "", waits_for: "", asks_first: true, consult: "" };
   let blocking: { id: string; text: string }[] = [];
   let waits: Wait[] = [];
   const fail = (error: string, existing?: ExistingBranch): StartRefusal => ({ error, facts: { ...facts, error }, blocking, waits, ...(existing ? { existing } : {}) });
@@ -799,6 +808,7 @@ export async function planStart(
   const found = resolveEntity([...ctx.dashboard.spaces.values()], "task", input.task);
   if (!found.ok) return fail(found.error);
   const { entity: task, space, loaded } = found.value;
+  if (options.consult === "native") return fail(`Consult not started: ${NATIVE_UNAVAILABLE}.`);
   const plan = space.sync.plan;
   const name = `«${task.title}» (${task.id})`;
   facts.title = task.title;
@@ -872,6 +882,7 @@ export async function planStart(
   };
   // This Mac's start defaults (Settings → Autopilot) sit below the profile's and above the provider's.
   const macStart = ctx.dashboard.autopilot?.startDefaults();
+  if (options.consult) ctx.dashboard.profiles.invalidate();
   const [choice, branching, parts] = await Promise.all([
     ctx.dashboard.profiles.choose(paseo, {
       asked: input.profile,
@@ -883,11 +894,18 @@ export async function planStart(
       model: options.model,
       // The same pick for the confirmation, the autopilot and God Mode (server/runner/model-policy.ts); on until this Mac turns it off.
       policy: macStart?.auto_model === false ? undefined : pickForTask(taskSignals(task, loaded)),
+    }).catch((error: unknown) => {
+      // Any other start fails as it always did; the pilot says it could not confirm, and stops.
+      if (!options.consult) throw error;
+      return { ok: false as const, error: `Consult pilot not started: Paseo's lists could not be read (${String((error as Error)?.message ?? error)}). Nothing was started; no other model was used instead.` };
     }),
     usableBase ? deciding() : undefined,
     instructionsParts(space, loaded),
   ]);
   if (!choice.ok) return fail(choice.error);
+  // The pilot runs on exactly what it says or not at all: checked on what was just read, with no fallback.
+  const pilot = options.consult ? checkPilot(choice.settings) : undefined;
+  if (pilot && !pilot.ok) return fail(pilot.error);
   if (!branching) return fail(`The base branch ${JSON.stringify(base)} is not usable; fix it in space.yaml or on the task.`);
   const { decided, previous, defaultBranch } = branching;
   if (!decided.ok) return fail(decided.error, decided.existing);
@@ -907,8 +925,10 @@ export async function planStart(
     ctx.dashboard.seen?.facts(space.record.key, parts) ??
     parts.map((part): PartFact => ({ key: part.key, name: part.name, hash: hashText(part.text), state: "unseen", author: part.author, diff: [] }));
   facts.instructions = factText(instructions);
+  if (pilot?.ok) facts.consult = pilotFacts(pilot.pilot);
   return {
     found: found.value as FoundEntity<Task>,
+    ...(pilot?.ok ? { pilot: pilot.pilot } : {}),
     branch,
     base,
     projectId,
@@ -975,10 +995,16 @@ async function previousWorkspace(paseo: PaseoApi, run: RunRecord | undefined): P
  * a set of this one task): the read-back's shown fields stay as they were, these only add to them.
  */
 export async function startCheck(ctx: ReadContext, input: RpcInput<typeof startCheckRpc>): Promise<StartCheck> {
-  const checked = await planStart(ctx, input);
+  const options: StartOptions = input.consult ? { consult: input.consult } : {};
+  const checked = await planStart(ctx, input, options);
   // God Mode shows at most 8 fields of a read-back: the label goes first into `issue`, the sentence
-  // just before "Start it?", and stays in the first 200 characters it keeps of a field.
-  const facts = checked.facts.human ? { ...checked.facts, issue: [`${checked.facts.human}.`, checked.facts.issue].filter(Boolean).join(" ") } : checked.facts;
+  // just before "Start it?", and stays in the first 200 characters it keeps of a field. The consult
+  // pilot's read-back goes right after it, the longest of its sentences that fits what is left.
+  const human = checked.facts.human ? `${checked.facts.human}.` : "";
+  const consult = "pilot" in checked && checked.pilot ? pilotReadBack(checked.pilot, READ_BACK_CHARS - human.length - 1) : "";
+  // Where even the shortest does not fit beside the mark, the opt-in the user just asked for leads.
+  const lead = consult.length > READ_BACK_CHARS - human.length - 1 ? [consult, human] : [human, consult];
+  const facts = human || consult ? { ...checked.facts, issue: [...lead, checked.facts.issue].filter(Boolean).join(" ") } : checked.facts;
   const plan = { ...checked, facts };
   const asks_first = !startWithoutAsking(ctx.dashboard.dataDir);
   // A task marked as a person's work can start, but only on its own: start_plan's decision says so.
@@ -990,7 +1016,7 @@ export async function startCheck(ctx: ReadContext, input: RpcInput<typeof startC
   const found = notOwner(ctx) ? undefined : resolveEntity([...ctx.dashboard.spaces.values()], "task", input.task);
   if (!found?.ok) return { ...plan.facts, decision: "refused", next: "nothing starts until this is fixed: tell the user the reason", asks_first };
   // A blocked task's other objections come only from a check past its blockers.
-  const past = plan.blocking.length ? await planStart(ctx, input, { startPast: "all", cached: true }) : plan;
+  const past = plan.blocking.length ? await planStart(ctx, input, { ...options, startPast: "all", cached: true }) : plan;
   const item = { plan: found.value.space.sync.plan, task: found.value.entity, refusal: "found" in past ? "" : past.error };
   const verdict = decideSet(ctx.dashboard, ctx.host ?? localHost(), [item]).get(found.value.entity.id)!;
   return { ...plan.facts, decision: verdict.decision, next: verdict.next, waits_for: waitsText(verdict.waits_for), asks_first };
