@@ -119,7 +119,7 @@ test("a new workspace starts on the branch Paseo's creation answer names, though
   }
 });
 
-test("a workspace creation that fails releases the task; a run whose agent was asked for keeps its claim", async () => {
+test("a workspace creation that fails releases the task; an agent Paseo refuses releases it too", async () => {
   const s = await setup({ profiles: [PROFILE], failAfterCreate: { workspace: 1 }, gitUnknownReads: "never" });
   try {
     await startTask(s.ctx, { task: "TST-FX001", profile: "Review" });
@@ -131,16 +131,15 @@ test("a workspace creation that fails releases the task; a run whose agent was a
   } finally {
     s.stop();
   }
-  // Paseo refuses the agent and none with the run's label turns up; one asked for may still appear.
+  // Paseo refuses the agent and none with the run's label turns up: nothing runs, so the claim is released (JOBBY-C8RMX).
   const t = await setup({ profiles: [PROFILE], agentError: "provider unavailable" });
   try {
     await startTask(t.ctx, { task: "TST-FX001", profile: "Review" });
     const run = t.dashboard.runs!.byTask("TST-FX001")!;
     await settled(() => run.activity !== "launching");
     assert.equal(run.activity, "failed");
-    assert.doesNotMatch(run.error ?? "", /released/);
-    await t.sync().sync();
-    assert.equal(t.task("TST-FX001")!.status, "in_progress");
+    assert.match(run.error ?? "", /provider unavailable.*Its claim is being released/);
+    await settled(() => t.task("TST-FX001")?.status === "todo");
   } finally {
     t.stop();
   }
