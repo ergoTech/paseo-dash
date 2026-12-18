@@ -48,6 +48,7 @@ import { LaconoteStore } from "./laconote/store.ts";
 import { ReleasePusher, type ReleasePusherOptions, ReleaseStore } from "./laconote/releases.ts";
 import { UiPrefsStore } from "./ui-prefs.ts";
 import { checkGodModeFile } from "./godmode-settings.ts";
+import { checkDanglingReleaseFile, releaseDangling } from "./dangling-release.ts";
 import { checkPlanToolsFile, planToolsOn } from "./plan-tools-settings.ts";
 import { Reconciler, type ReconcilerOptions } from "./reconcile/reconciler.ts";
 import { checkRulesFile } from "./reconcile/rules.ts";
@@ -275,7 +276,6 @@ export class Dashboard {
       runs: () => (this.owner ? this.runs : undefined),
       projectRoot: (projectId) => this.projectRoots.get(projectId),
       forge: this.forge,
-      archived: (run) => this.workspaceArchived(run),
       gate: (sync, task, runId, url) => this.reconciler.gate(sync, task, runId, url),
       unmerged: (sync, task, url) => this.unmerged(sync, task, url),
       ruled: (sync, task) => this.reconciler.ruled(sync, task),
@@ -439,17 +439,6 @@ export class Dashboard {
   }
 
   /**
-   * Whether the run's workspace is archived, as Paseo says now: `archivingAt` set, or the workspace
-   * no longer listed while its agent is already seen stopped. False when Paseo cannot be asked, so a
-   * failed read never ends a run.
-   */
-  async workspaceArchived(run: RunRecord): Promise<boolean> {
-    if (!this.paseo || !run.workspaceId) return false;
-    const descriptor = (await this.paseo.workspaces.ref(run.workspaceId).refresh()) as { archivingAt?: string | null } | null;
-    return descriptor === null ? run.activity === "stopped" : Boolean(descriptor.archivingAt);
-  }
-
-  /**
    * Stops a run's agent on this machine (D23), once: when this machine releases the run, and when
    * another machine's release reaches this one, however late (its task back to todo or canceled, or
    * claimed by a new run). A run that ended by its merge or by a release to done (the plan cannot tell the two
@@ -589,6 +578,8 @@ export class Dashboard {
     if (this.prefs.movedAside) this.warnings.push(`the display settings could not be read and were moved to ${this.prefs.movedAside}`);
     const godMode = checkGodModeFile(this.dataDir);
     if (godMode) this.warnings.push(`the ChatGPT settings could not be read and were moved to ${godMode}; starting without asking is off`);
+    const danglingRelease = checkDanglingReleaseFile(this.dataDir);
+    if (danglingRelease) this.warnings.push(`the switch for ending runs left open could not be read and was moved to ${danglingRelease}; it is off`);
     const planTools = checkPlanToolsFile(this.dataDir);
     if (planTools) this.warnings.push(`the plan tools' switch could not be read and was moved to ${planTools}; the plan tools are off`);
     const rules = checkRulesFile(this.dataDir);
@@ -681,6 +672,8 @@ export class Dashboard {
           sync.state.error = String((error as Error).message);
         });
       }
+      // With the plans fresh: the runs a hand edit left open on done tasks of this Mac end (only under its switch).
+      await releaseDangling(this).catch((error: unknown) => console.error(`dashboard: ending left-open runs failed: ${String(error)}`));
       // With the plans fresh: what the autopilot may start now (server/autopilot.ts).
       await this.autopilot?.pass().catch((error: unknown) => console.error(`dashboard: autopilot pass failed: ${String(error)}`));
       // Not waited for: it asks the forges, and the next sync must not wait on them.

@@ -1044,7 +1044,7 @@ The steps (`next`), per kind:
 | --- | --- |
 | `permission` | answer it in the agent's chat |
 | `question` | the user answers in the agent's chat in Paseo; with God Mode 0.15+ read_approval, then answer_questions with only the user's own choices; never answer_approval |
-| `failed` | read the error in the agent's chat; tell it to go on there, or release the task (to todo to start it again) |
+| `failed` | read the error shown with it; if the agent has a chat, tell it to go on there; otherwise release the task (to todo to start it again) |
 | `sync` | fix the plan repository's access on this Mac; the changes then push by themselves |
 | `answer` | reply in the agent's chat; if the work is finished, release the task to done |
 | `subagent` | check the sub-agent's chat; with the run's chat closed, continue it next; release only after that |

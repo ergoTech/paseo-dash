@@ -265,7 +265,7 @@ test("needs you: one item per task, most urgent kind first, and a space's change
     // An open PR/MR waits for its merge on the forge: under review, not needs you.
     t.s.dashboard.prs.seen.set("TST-FX001", { run_id: run.run_id, label: "#7", state: "open", url: "https://github.com/acme/core/pull/7" });
     assert.deepEqual(kinds(), []);
-    const MERGED = "merged with 1 acceptance line not ticked; archive the run's workspace or mark the task done when the work is complete";
+    const MERGED = "merged with 1 acceptance line not ticked; tick them once done, or mark the task done when the work is complete";
     t.s.dashboard.prs.seen.set("TST-FX001", { run_id: run.run_id, label: "#7", state: "merged", url: "https://github.com/acme/core/pull/7", note: MERGED });
     assert.deepEqual(kinds(), [["merged", "TST-FX001", `#7 ${MERGED}`]]);
     t.s.dashboard.prs.seen.set("TST-FX001", { run_id: run.run_id, label: "#7", state: "closed", url: "https://github.com/acme/core/pull/7", note: "closed without a merge; the task stays where it is" });

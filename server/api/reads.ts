@@ -1,7 +1,7 @@
 import type { OtherChat, RunChat } from "../../shared/chats.ts";
 import type { RpcInput, RpcOutput } from "@getpaseo/plugin";
 import { overlapText } from "../../shared/live.ts";
-import { type Feature, hasLiveRun, isArchived, refId, startable, type Task, unheld } from "../../shared/model.ts";
+import { type Feature, hasLiveRun, holdsTask, isArchived, refId, startable, type Task, unheld } from "../../shared/model.ts";
 import type {
   inboxListRpc,
   releaseCheckRpc,
@@ -400,8 +400,8 @@ export function getTask(ctx: ReadContext, input: RpcInput<typeof tasksGetRpc>): 
   if (!found.ok) return { ...EMPTY_TASK, error: found.error };
   const { entity: task, loaded, space } = found.value;
   const plan = space.sync.plan;
-  const live = hasLiveRun(task);
-  const run = localRun(ctx.dashboard.runs, task);
+  const live = holdsTask(task);
+  const run = live ? localRun(ctx.dashboard.runs, task) : undefined;
   const issue = issueFacts(task, ctx.dashboard.issues.peek(task, plan), readableIssue(plan, task.issue));
   const host = ctx.host ?? localHost();
   const needed = needOf(ctx.dashboard, task, host);

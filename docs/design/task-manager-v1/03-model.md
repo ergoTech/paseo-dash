@@ -454,8 +454,8 @@ stateDiagram-v2
     todo --> in_progress: start (claim)
     in_progress --> review: run's PR/MR first seen ready, or its agent reports done
     review --> in_progress: continue work (a person)
-    in_progress --> done: run's PR/MR merged, acceptance ticked or workspace archived
-    review --> done: run's PR/MR merged, acceptance ticked or workspace archived
+    in_progress --> done: run's PR/MR merged, acceptance ticked
+    review --> done: run's PR/MR merged, acceptance ticked
     in_progress --> todo: release
     in_progress --> canceled: release
     in_progress --> done: release
@@ -484,11 +484,11 @@ Four rules keep a live run's status from flapping or getting stuck:
   ticked". The agent ticks lines through its `task_report` tool, and ticking the last line lets the
   next check finish the task; an agent without the tool (no bridge, or a space template that does not
   ask for reports) ticks nothing, and the dashboard has no tick of its own, so such a task waits for
-  a person's "Mark done" (or a tick edited into its file). **Archiving the run's workspace** ends that
-  wait: once the person archived it in Paseo, nobody is left to do the rest, so the run's own merge
-  finishes the task with the lines left as they are. Only the run's own machine can tell its
-  workspace is archived, so that machine records it (on the archive, or on its next check); another
-  machine's check keeps waiting for the ticks. When a newer PR/MR of the run's branch is
+  a person's "Mark done" (or a tick edited into its file). **Archiving the run's workspace
+  or its chat changes nothing** (owner decision 2026-12-18, D25): the card stays in its status and
+  Needs you keeps showing "merged with N acceptance lines not ticked". Only ticked lines, or a
+  person's "Mark done", finish it. A `transition` op that still carries `archived` (written by an
+  older version on another Mac) is ignored: the plan drops it like any done with lines left. When a newer PR/MR of the run's branch is
   open after `run_pr` merged, it carries the rest of the work: a ready one replaces `run_pr` (moving
   the task to `review` once), a draft is shown, and nothing finishes meanwhile. The plan applies the
   acceptance rule itself, so a machine deciding on an older copy of the plan cannot finish a task
@@ -498,8 +498,14 @@ Four rules keep a live run's status from flapping or getting stuck:
 - **Activity is not status.** Working, waiting and needs-input change only the run's activity; an
   agent's `working` report never moves the status.
 - **Backwards is a person.** Only a person moves a live run back (`review` → `in_progress`), or ends it
-  early with a confirmed release. The one exception is a start that failed before Paseo was asked for
-  its agent: it releases itself back to `todo`, since nothing runs under it.
+  early with a confirmed release. The exceptions are starts that
+  failed before an agent existed under the run: one that failed before Paseo was asked for its agent,
+  and one where Paseo refused the agent and none of the run's label exists (a plugin's open hook
+  failing, say; JOBBY-C8RMX). Each releases itself back to `todo` through the run's ordinary release,
+  since nothing runs under it; the failure event keeps the error text and the autopilot pauses its
+  flag so it does not start again in a loop. An agent that exists and then fails keeps its claim, as
+  does a usage limit (D24): the first turn starts before the run knows its agent, so a failure there
+  cannot be told from one during work.
 
 **In progress with no run (unheld).** A task in `in_progress` with no live run (no `run_id`, or a
 `run_ended` already written) is held by nothing: a session outside the dashboard, a hub merging the
@@ -510,9 +516,19 @@ is no run to end. Its status does not change by itself either; a person decides 
 **Start**, which claims it for a new run exactly as a `todo` task is claimed, with the same branch
 check (a task without `run_id` meets an existing branch of its planned name as one that never ran
 does, see [Branch names](#branch-names); one with an ended run continues as after a release). The
-autopilot never starts it. A start that fails before Paseo is asked for its agent releases it to
-`todo`, not back to `in_progress`. Review with no live run stays what it was: work up for the owner's
+autopilot never starts it. A start that fails before Paseo is asked for its agent, or where Paseo refuses the agent and none exists, releases it to `todo`, not back to `in_progress`. Review with no live run stays what it was: work up for the owner's
 test, closed by accepting it.
+
+**Done or canceled with a run left open (dangling).** A hub that set `done` by hand left `run_id` with no
+`run_ended` on ERG-6C5SP, ERG-Q44HT, ERG-Z88XA, ERG-7FWMP and ERG-BFASC (JOBBY-GN666, 2026-12-18). A run
+holds its task only while the task is `in_progress` or `review` (`holdsTask`): the reads (Needs you,
+running, reconcile, the task and list screens, delivery, the PR/MR checks) take a dangling run for no
+hold, and the screen offers no release for it. The plan's operations keep the raw fact (`hasLiveRun`), so
+the task still refuses its own status changes until the run is released. Such a card carries a plan
+problem. Where this Mac has the run's record (`runs.json`) and its switch is on (`dangling-release.json`,
+Settings → Runs left open, off by default), the sync pass writes the release itself: `run_ended` only, the
+status as it is (the operation carries `expect_status`, so a card moved meanwhile is refused), plus a
+`released` task event and a log line. A Mac without the record leaves it to the plan problem.
 
 **Work merged outside the dashboard.** A task with no run never moves by a merge: nothing above
 applies to it, since no `run_pr` exists. Sessions the dashboard did not start still finish such
@@ -538,7 +554,7 @@ The one table of allowed transitions; every handler checks it, and nothing else 
 | `in_progress` (unheld) → `in_progress` | A person (Start), ChatGPT (`start_task`, confirmed); never the autopilot | Claim: a new live run, with the branch check of a `todo` start (added 2026-11-24) |
 | `in_progress` → `review` | The run: its PR/MR seen open and not a draft for the first time (tracker; recorded as `run_pr`), or its agent reports `done`; a person on the run's machine | Run-scoped; an edge, fired once per piece of evidence, never by a later observation of the same open PR/MR |
 | `review` → `in_progress` | A person on the run's machine ("continue work") | Run-scoped; the tracker does not move it forward again for a PR/MR it already recorded |
-| `in_progress` → `done`, `review` → `done` | The run: its own PR/MR merged with every acceptance line ticked, or with lines left once the run's workspace is archived (tracker, on the run's machine only), and no PR/MR of the card open or unread (PR/MRs across repositories) | Run-scoped; ends the run |
+| `in_progress` → `done`, `review` → `done` | The run: its own PR/MR merged with every acceptance line ticked, and no PR/MR of the card open or unread (PR/MRs across repositories) | Run-scoped; ends the run |
 | `in_progress` or `review` → `todo`, `canceled` or `done` | A person, confirmed: the Paseo dialog or ChatGPT `release_task` (`disruptive`) | Release; ends the run |
 | `in_progress` → `todo` | The run: its start failed before Paseo was asked for its agent (on the run's machine) | Run-scoped release; ends the run |
 | `todo` → `done`, `todo` → `canceled` | A person, ChatGPT (`update_task`) | No run involved; "Mark done" on work merged outside the dashboard is this transition (a draft is accepted first) |

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { hasLiveRun, type Task } from "../shared/model.ts";
+import { closed, hasLiveRun, type Task } from "../shared/model.ts";
 import { MAX_RUNNING_CAP } from "../shared/ui.ts";
 import type { Dashboard } from "./dashboard.ts";
 import { readJsonFile, writeJsonFile } from "./json-file.ts";
@@ -404,7 +404,8 @@ export class Autopilot {
         continue;
       }
       const tasks = [...plan.entities.values()].map((l) => l.entity).filter((e): e is Task => e.type === "task" && e.project === flag.project);
-      const busy = tasks.find(hasLiveRun);
+      // A done or canceled card with a run left open holds nothing (shared/model.ts, holdsTask); its plan problem says so.
+      const busy = tasks.find((t) => hasLiveRun(t) && !closed(t));
       if (busy) {
         const idle = busy.status === "in_progress" && runActivity(this.dashboard, busy) === "stopped";
         // A closed chat can be continued: that is said before the release.

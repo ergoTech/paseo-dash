@@ -1,5 +1,5 @@
 import type { ChatState } from "../../shared/chats.ts";
-import { closed, hasLiveRun, type Task } from "../../shared/model.ts";
+import { closed, hasLiveRun, holdsTask, type Task } from "../../shared/model.ts";
 import type { Actor } from "../../shared/overview.ts";
 import { localHost, localRun, plannedBranch } from "../api/view.ts";
 import type { SpaceEntry } from "../api/resolve.ts";
@@ -261,7 +261,7 @@ export class Reconciler {
   }
 
   private agentOf(task: Task): JudgeInput["agent"] {
-    if (!hasLiveRun(task)) return undefined;
+    if (!holdsTask(task)) return undefined;
     const runs = this.options.runs();
     const run = runs ? localRun(runs, task) : undefined;
     if (!run) return task.run_host === this.host ? "gone" : "elsewhere";

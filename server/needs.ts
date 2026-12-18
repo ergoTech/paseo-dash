@@ -1,5 +1,5 @@
 import { CHATS_LISTED, type ChatState, chatSaid, openSubAgents, type RunChat } from "../shared/chats.ts";
-import { hasLiveRun, type Task } from "../shared/model.ts";
+import { holdsTask, type Task } from "../shared/model.ts";
 import { type Actor, type NeedsKind, type Overview, QUEUE_ACTORS, type WaitState } from "../shared/overview.ts";
 import type { Dashboard } from "./dashboard.ts";
 import type { RunRecord } from "./runner/runs.ts";
@@ -50,7 +50,7 @@ const NEXT = {
   permission: "answer it in the agent's chat",
   // Self-contained: tasks and task carry it without the overview's description (JOBBY-RTWBY).
   question: QUESTION_NEXT,
-  failed: "read the error in the agent's chat; tell it to go on there, or release the task (to todo to start it again)",
+  failed: "read the error shown with it; if the agent has a chat, tell it to go on there; otherwise release the task (to todo to start it again)",
   stopped: "check its branch and PR/MR for the work, then release it: to done if it is finished, to todo to start it again",
   // Stopped, its chat not read yet: said apart from an agent that is gone.
   stoppedUnread: "check its chat in Paseo and continue it if it is there; otherwise release it: to done if it is finished, to todo to start it again",
@@ -239,7 +239,7 @@ export function runActivity(dashboard: Dashboard, task: Task, host = localHost()
  * that task waits for the merge.
  */
 export function needOf(dashboard: Dashboard, task: Task, host = localHost(), now = Date.now()): Need | undefined {
-  if (!hasLiveRun(task)) return undefined;
+  if (!holdsTask(task)) return undefined;
   const run = localRun(dashboard.runs, task);
   const seen = dashboard.prs.seen.get(task.id);
   const own = seen && seen.run_id === task.run_id ? seen : undefined;

@@ -56,7 +56,7 @@ test("PR rules: a draft is not review yet, and a merge with acceptance lines lef
 
   const ownMerge = tracker.decide({ ...task, status: "review", run_pr: pr(7, "open").url }, [pr(7, "merged", "2026-10-26T11:00:00Z")], 2);
   assert.equal(ownMerge.op, undefined, "two acceptance lines left: not done");
-  assert.match(ownMerge.view?.note ?? "", /merged with 2 acceptance lines not ticked; archive the run's workspace or mark the task done/);
+  assert.match(ownMerge.view?.note ?? "", /merged with 2 acceptance lines not ticked; tick them once done, or mark the task done/);
   const firstSeenMerged = tracker.decide(task, [pr(8, "merged", "2026-10-26T09:00:00Z")], 1);
   assert.equal(firstSeenMerged.op, undefined);
   assert.match(firstSeenMerged.view?.note ?? "", /1 acceptance line not ticked/);
@@ -73,28 +73,21 @@ test("PR rules: a draft is not review yet, and a merge with acceptance lines lef
   assert.equal((olderOpen.op as { to: string }).to, "done", "an older open PR of the branch (another base) is not the rest of this run's work");
 });
 
-test("PR rules: the run's workspace archived, its own merge finishes the task with lines left, and nothing else does", () => {
+test("PR rules: an archived workspace is not a reason to finish a merge with lines left; an old op's archived flag is dropped by the plan", async () => {
   const tracker = new PrTracker({ spaces: () => [], runs: () => undefined, projectRoot: () => undefined, forge: new ForgeCli(), now: () => new Date("2026-10-26T12:00:00Z") });
   const review = { ...task, status: "review", run_pr: pr(7, "open").url } as Task;
-  const own = tracker.decide(review, [pr(7, "merged", "2026-10-26T11:00:00Z")], 2, true);
-  assert.deepEqual(
-    [(own.op as { to: string }).to, (own.op as { at: string }).at, (own.op as { archived?: true }).archived, own.view?.note],
-    ["done", "2026-10-26T11:00:00Z", true, undefined],
-  );
-  const firstSeenMerged = tracker.decide(task, [pr(8, "merged", "2026-10-26T09:00:00Z")], 1, true);
-  assert.equal((firstSeenMerged.op as { archived?: true }).archived, true, "first seen merged after the run started: its own");
-  const ticked = tracker.decide(review, [pr(7, "merged", "2026-10-26T11:00:00Z")], 0, true);
+  const own = tracker.decide(review, [pr(7, "merged", "2026-10-26T11:00:00Z")], 2);
+  assert.equal(own.op, undefined, "lines left: nothing moves");
+  assert.match(own.view?.note ?? "", /merged with 2 acceptance lines not ticked; tick them once done, or mark the task done/);
+  assert.equal(tracker.decide(task, [pr(8, "merged", "2026-10-26T09:00:00Z")], 1).op, undefined);
+  const ticked = tracker.decide(review, [pr(7, "merged", "2026-10-26T11:00:00Z")], 0);
   assert.equal("archived" in ticked.op!, false, "all ticked: an ordinary done");
-
-  assert.equal(tracker.decide(task, [pr(8, "merged", "2026-10-26T08:05:00Z")], 1, true).op, undefined, "a merge inside the clock margin is not the run's own");
-  assert.equal(tracker.decide(task, [{ ...pr(7, "open"), draft: true }], 1, true).op, undefined, "an open draft is not a merge");
-  const followUpDraft = tracker.decide(review, [{ ...pr(9, "open"), draft: true }, pr(7, "merged", "2026-10-26T11:00:00Z")], 1, true);
+  const followUpDraft = tracker.decide(review, [{ ...pr(9, "open"), draft: true }, pr(7, "merged", "2026-10-26T11:00:00Z")], 1);
   assert.equal(followUpDraft.op, undefined, "a newer PR of the branch holds the rest of the work");
-  assert.equal(tracker.decide({ ...task, run_pr: pr(7, "closed").url }, [pr(7, "closed")], 1, true).op, undefined, "closed is not merged");
 });
 
 for (const via of ["poll", "hook"] as const) {
-  test(`archiving a run's workspace finishes its own merge with lines left (${via}); a kept workspace, a failed read and another machine's run do not`, async () => {
+  test(`archiving a run's workspace does not finish its own merge with lines left (${via}), and an old op saying archived is dropped`, async () => {
     const prs = [
       { number: 7, url: "https://github.com/acme/core/pull/7", state: "MERGED", mergedAt: "2026-10-26T10:30:00Z", headRefName: "feat/login", isCrossRepository: false },
       // anna's run on her machine, merged long after it started, with the fixture's line "second" left.
@@ -105,7 +98,6 @@ for (const via of ["poll", "hook"] as const) {
       if (args[0] === "pr" && args[1] === "view") return { code: 0, stdout: JSON.stringify(prs.find((p) => p.url === args[2]) ?? {}) };
       return { code: 1, stdout: "" };
     };
-    let readFails = false;
     const s = await setup({ profiles: [PROFILE] }, { prs: { forge: new ForgeCli(gh) } });
     const hooks = new FakeHooks(s.fake.api());
     const unhook = s.dashboard.tracker.register(hooks as never);
@@ -116,27 +108,23 @@ for (const via of ["poll", "hook"] as const) {
       // The run's own PR, recorded while it was open; the fixture's task has the line "second" left.
       await s.sync().record([{ op_id: "op-review", kind: "transition", id: "TST-FX001", to: "review", run_id: run.run_id, run_pr: prs[0]!.url, at: "2026-10-26T10:00:00Z" }]).outcomes;
       await s.dashboard.prs.checkAll();
-      assert.equal(s.task("TST-FX001")?.status, "review", "the workspace is kept: the merge waits for the ticks");
-      assert.match(getTask(s.ctx, { task: "TST-FX001" }).pr, /archive the run's workspace or mark the task done/);
+      assert.equal(s.task("TST-FX001")?.status, "review", "the merge waits for the ticks");
+      assert.match(getTask(s.ctx, { task: "TST-FX001" }).pr, /merged with 1 acceptance line not ticked; tick them once done, or mark the task done/);
 
-      // Paseo cannot be asked: nothing moves.
-      const workspaces = s.dashboard.paseo!.workspaces;
-      const ref = workspaces.ref.bind(workspaces);
-      workspaces.ref = ((id: string) => ({ ...ref(id), refresh: async () => (readFails ? Promise.reject(new Error("daemon away")) : ref(id).refresh()) })) as typeof workspaces.ref;
       s.fake.archived.push(run.workspaceId!);
-      readFails = true;
-      await s.dashboard.prs.checkAll();
-      assert.equal(s.task("TST-FX001")?.status, "review", "a failed read of the workspace never ends a run");
-      readFails = false;
-
       if (via === "hook") await hooks.fire("workspace.archived", { workspace: { id: run.workspaceId, projectId: "prj_core", cwd: "/", name: null, archivedAt: "x" } });
       else await s.dashboard.prs.checkAll();
-      await settled(() => s.task("TST-FX001")?.status === "done", 2_000);
-      const done = s.task("TST-FX001")!;
-      assert.equal(done.run_ended, "2026-10-26T10:30:00Z", "ended at the merge");
-      assert.deepEqual(s.sync().plan.entities.get("TST-FX001")!.acceptance.map((line) => line.done), [true, false], "the lines stay as they were");
       await s.dashboard.prs.checkAll();
-      assert.equal(s.task("TST-RD002")?.status, "in_progress", "another machine's run cannot be told archived here");
+      assert.equal(s.task("TST-FX001")?.status, "review", "an archived workspace changes nothing");
+      assert.match(getTask(s.ctx, { task: "TST-FX001" }).pr, /^#7 merged — merged with 1 acceptance line not ticked/);
+      assert.deepEqual(s.sync().plan.entities.get("TST-FX001")!.acceptance.map((line) => line.done), [true, false], "the lines stay as they were");
+
+      // An op of an older version that still says archived is dropped, not applied.
+      const old = s.sync().record([{ op_id: "op-old-archived", kind: "transition", id: "TST-FX001", to: "done", run_id: run.run_id, run_pr: prs[0]!.url, at: "2026-10-26T10:30:00Z", archived: true }]);
+      assert.equal((await old.outcomes).get("op-old-archived")?.status, "dropped");
+      assert.equal(s.task("TST-FX001")?.status, "review");
+      await s.dashboard.prs.checkAll();
+      assert.equal(s.task("TST-RD002")?.status, "in_progress", "another machine's run: same");
       assert.match(getTask(s.ctx, { task: "TST-RD002" }).pr, /^#8 merged — merged with 1 acceptance line not ticked/);
       assert.deepEqual(s.sync().state.conflicts, []);
     } finally {
@@ -145,23 +133,6 @@ for (const via of ["poll", "hook"] as const) {
     }
   });
 }
-
-test("a workspace Paseo no longer lists counts as archived only once its agent is seen stopped", async () => {
-  const s = await setup({ profiles: [PROFILE] });
-  try {
-    await startTask(s.ctx, { task: "TST-FX001", profile: "Review" });
-    const run = s.dashboard.runs!.byTask("TST-FX001")!;
-    await settled(() => run.activity !== "launching");
-    assert.equal(await s.dashboard.workspaceArchived(run), false, "listed and not archiving");
-    const gone = { ...run, workspaceId: "wks_gone" };
-    assert.equal(await s.dashboard.workspaceArchived({ ...gone, activity: "working" }), false, "a listing that misses it alone is not enough");
-    assert.equal(await s.dashboard.workspaceArchived({ ...gone, activity: "stopped" }), true);
-    s.fake.archived.push(run.workspaceId!);
-    assert.equal(await s.dashboard.workspaceArchived(run), true, "archiving");
-  } finally {
-    s.stop();
-  }
-});
 
 test("a PR/MR URL counts only for the project's own repository", () => {
   assert.equal(prUrlOfProject("https://github.com/acme/core/pull/7", "git@github.com:acme/core.git"), true);
@@ -339,18 +310,16 @@ test("PR rules: a merge with commits pushed to its branch after it holds; an ear
   const merged = { ...pr(7, "merged", "2026-10-26T11:00:00Z"), headSha: "a".repeat(40) };
   const own = { ...task, status: "review", run_pr: merged.url } as Task;
   // The branch moved on after the merge: that work is not in the trunk.
-  const held = tracker.decide(own, [merged], 0, false, "b".repeat(40));
+  const held = tracker.decide(own, [merged], 0, "b".repeat(40));
   assert.equal(held.op, undefined);
   assert.match(held.view?.note ?? "", /commits pushed after #7, without a new PR\/MR/);
   // The branch where the merge left it, deleted after it, or not readable: done.
-  for (const tip of ["a".repeat(40), "", undefined]) assert.deepEqual(tracker.decide(own, [merged], 0, false, tip).op?.kind, "transition");
-  // Its workspace archived: the person ended the run, whatever the branch holds.
-  assert.equal(tracker.decide(own, [merged], 0, true, "b".repeat(40)).op?.kind, "transition");
+  for (const tip of ["a".repeat(40), "", undefined]) assert.deepEqual(tracker.decide(own, [merged], 0, tip).op?.kind, "transition");
 
   // Started again on a branch whose PR an earlier run opened: no review before the agent's own report.
   const earlier = { ...pr(9, "open"), createdAt: "2026-10-25T09:00:00Z" };
   // A tracked workspace's own PR/MR opened before it was tracked: it moves the task as always.
-  assert.equal(tracker.decide(task, [earlier], 0, false, undefined, true).op?.kind, "transition");
+  assert.equal(tracker.decide(task, [earlier], 0, undefined, true).op?.kind, "transition");
   // Within the clock margin of the start: this run's own.
   assert.equal(tracker.decide(task, [{ ...earlier, createdAt: "2026-10-26T07:55:00Z" }]).op?.kind, "transition");
   const waiting = tracker.decide(task, [earlier]);

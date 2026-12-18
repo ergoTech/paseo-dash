@@ -6,6 +6,8 @@ import {
   type Entity,
   type EntityType,
   featureSchema,
+  hasLiveRun,
+  holdsTask,
   milestoneSchema,
   type Space,
   spaceSchema,
@@ -152,6 +154,11 @@ export function planProblems(plan: Plan): PlanProblem[] {
   if (!plan.space) return problems;
   for (const loaded of plan.entities.values()) {
     if (loaded.entity.type !== "task") continue;
+    // A hand edit set the status and left the run open (a done or canceled task, or one back in todo): it holds nothing and blocks the card's own changes.
+    if (hasLiveRun(loaded.entity) && !holdsTask(loaded.entity)) {
+      const status = loaded.entity.status;
+      problems.push({ path: loaded.path, reason: `${loaded.entity.id} is ${status} but its run ${loaded.entity.run_id} is not ended (run_ended is empty); release it to ${status === "done" || status === "canceled" || status === "todo" ? status : "todo"} (release_task) to end the run` });
+    }
     const missing = loaded.entity.labels.filter((label) => !findLabel(plan.space!.labels, label));
     if (missing.length) {
       problems.push({ path: loaded.path, reason: `label${missing.length > 1 ? "s" : ""} ${missing.map((l) => `«${l}»`).join(", ")} not defined in space.yaml` });

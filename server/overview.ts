@@ -2,7 +2,7 @@ import type { RpcInput, RpcOutput } from "@getpaseo/plugin";
 import type { Milestone, Task } from "../shared/model.ts";
 import { type Actor, NEEDS_KINDS, QUEUE_ACTORS, type overviewRpc } from "../shared/overview.ts";
 import type { Dashboard } from "./dashboard.ts";
-import { closed, hasLiveRun } from "../shared/model.ts";
+import { closed, holdsTask } from "../shared/model.ts";
 import { isOpenPr, isPartial, partialText } from "./tracker/card-prs.ts";
 import { blockers, localHost, localRun, milestoneOf, prText, tasksOf } from "./api/view.ts";
 import type { SpaceSync } from "./sync/space-sync.ts";
@@ -147,7 +147,7 @@ export function readOverview(dashboard: Dashboard, { space, limit }: RpcInput<ty
       const n = sync.state.pending;
       put({ task: "", title: record.name, why: `${n} change${n === 1 ? "" : "s"} not pushed: ${flat(sync.state.error)}`, next: SYNC_NEXT, chat_id: "", kind: "sync", space: key, since: "" }, "owner", []);
     }
-    for (const task of tasks.filter(hasLiveRun)) {
+    for (const task of tasks.filter(holdsTask)) {
       const run = localRun(dashboard.runs, task);
       const needed = needOf(dashboard, task, host);
       const chat = dashboard.chats.of(run);
@@ -187,7 +187,7 @@ export function readOverview(dashboard: Dashboard, { space, limit }: RpcInput<ty
     }
     // A card no run holds any more, with part of its PR/MRs merged and part still open.
     for (const task of tasks) {
-      if (hasLiveRun(task) || closed(task)) continue;
+      if (holdsTask(task) || closed(task)) continue;
       const reading = dashboard.cards.latest(entry, task);
       if (!reading || !isPartial(reading)) continue;
       const why = flat(partialText(reading));
@@ -205,7 +205,7 @@ export function readOverview(dashboard: Dashboard, { space, limit }: RpcInput<ty
       if (list.length === 1 && listedForMerge.has(id)) {
         // The list already says the one step: its checks running, or a runless card's open PR/MRs to merge.
         if (only!.item.kind === "ci" && (only!.by === "CI" || merging!.by === "owner")) continue;
-        const open = hasLiveRun(task) ? [] : (dashboard.cardPrsOf(task)?.prs ?? dashboard.cards.latest(entry, task)?.prs ?? []).filter(isOpenPr);
+        const open = holdsTask(task) ? [] : (dashboard.cardPrsOf(task)?.prs ?? dashboard.cards.latest(entry, task)?.prs ?? []).filter(isOpenPr);
         if (only!.item.kind === "partial" && merging!.by === "owner" && open.length && open.every((pr) => rows.has(pr.url))) continue;
       }
       const one = oneItem(list);

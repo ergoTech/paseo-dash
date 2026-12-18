@@ -9,7 +9,7 @@ import {
   type readyReviewRpc,
 } from "../../shared/api.ts";
 import { sameLabel } from "../../shared/labels.ts";
-import { closed, hasLiveRun, refId, type Task, unheld } from "../../shared/model.ts";
+import { closed, hasLiveRun, holdsTask, refId, type Task, unheld } from "../../shared/model.ts";
 import { prLabel } from "../delivery.ts";
 import type { LoadedEntity, Plan } from "../plan/load.ts";
 import type { MatchedBy, MergedPr } from "../tracker/merged.ts";
@@ -202,7 +202,7 @@ function ownPrs(ctx: ReadContext, facts: SpaceFacts, task: Task): { prs: OwnPr[]
   const url = task.run_pr;
   if (url && !prs.some((pr) => prKey(pr.url) === prKey(url))) {
     const { state, sha } = recordedState(ctx, facts, task, url);
-    prs.push({ pr: prLabel(url), url, state, tie: hasLiveRun(task) ? "its run reported it" : "an earlier run of the card reported it", own: true });
+    prs.push({ pr: prLabel(url), url, state, tie: holdsTask(task) ? "its run reported it" : "an earlier run of the card reported it", own: true });
     if (state === "merged") merged.push({ label: prLabel(url), url, merged_at: "", ...(sha ? { sha } : {}), by: [] });
   }
   return { prs, merged };
@@ -295,7 +295,7 @@ function missing(ctx: ReadContext, facts: SpaceFacts, own: Compared | undefined,
   if (!task.project || !plan.space?.projects[task.project]) out.push("no project of its space: no repository to look in and nothing to compare with");
   else if (!space.record.mapping[task.project]) out.push(`project ${task.project} is not mapped on this Mac: its PR/MRs are not read here`);
   else if (!mergedCandidates(plan, task)) {
-    if (task.run_id) out.push(hasLiveRun(task) ? "a run holds it: merged work beyond its run's PR/MR is not looked for" : "it ran before: merged PR/MRs naming it are not looked for, only the one its run reported is shown");
+    if (task.run_id) out.push(holdsTask(task) ? "a run holds it: merged work beyond its run's PR/MR is not looked for" : "it ran before: merged PR/MRs naming it are not looked for, only the one its run reported is shown");
     else out.push("no creation time to compare merges with: merged PR/MRs are not looked for");
   } else {
     if (!ctx.dashboard.merged.readingOf(plan, task)) out.push("its merged PR/MRs are not read yet on this Mac (or the forge did not answer)");
@@ -320,7 +320,7 @@ function missing(ctx: ReadContext, facts: SpaceFacts, own: Compared | undefined,
 
 /** A handoff left by a run that no longer holds the card: the live run's own is its work in progress. */
 function earlierHandoff(task: Task, loaded: LoadedEntity): LoadedEntity["handoff"] {
-  return loaded.handoff && !(hasLiveRun(task) && loaded.handoff.run_id === task.run_id) ? loaded.handoff : undefined;
+  return loaded.handoff && !(holdsTask(task) && loaded.handoff.run_id === task.run_id) ? loaded.handoff : undefined;
 }
 
 /** The next step by what covers the card; undefined when nothing does, and start_candidates' own step applies. */
@@ -421,7 +421,7 @@ function review(ctx: ReadContext, facts: SpaceFacts, task: Task, chain: Held, se
   if (covered && held && held.group !== "agent" && held.group !== "merged") next = `${next}. Also held: ${cycle ? CYCLE_NEXT : held.reason}`;
   // Work in review or held by a run goes on as it does anywhere: the coverage above gives no other step.
   if (task.status === "review") next = reviewNext(task);
-  else if (hasLiveRun(task)) next = "a run holds it: follow it (task); start nothing";
+  else if (holdsTask(task)) next = "a run holds it: follow it (task); start nothing";
 
   return {
     id: task.id,
@@ -474,7 +474,7 @@ function rootRow(ctx: ReadContext, facts: SpaceFacts, root: Root, card: () => Ca
   }
   let next: string;
   if (task.status === "review") next = reviewNext(task);
-  else if (hasLiveRun(task)) next = `under way, ${activityText(task, ctx.host, localRun(ctx.dashboard.runs, task), false, ctx.dashboard.chats.of(localRun(ctx.dashboard.runs, task))) || "run held"}: follow it (task); the cards wait until it is done`;
+  else if (holdsTask(task)) next = `under way, ${activityText(task, ctx.host, localRun(ctx.dashboard.runs, task), false, ctx.dashboard.chats.of(localRun(ctx.dashboard.runs, task))) || "run held"}: follow it (task); the cards wait until it is done`;
   else if (task.status === "inbox") next = "an inbox draft: the user accepts it first (update_task status todo)";
   else next = card().next;
   return { ...base, title: task.title, status: task.status, project: task.project ?? "", next: cut(next, 400) };

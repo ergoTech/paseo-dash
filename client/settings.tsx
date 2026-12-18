@@ -21,6 +21,7 @@ import {
   laconoteSettingsRpc,
 } from "../shared/laconote.ts";
 import { uiPrefsRpc, uiPrefsSetRpc } from "../shared/ui.ts";
+import { danglingReleaseSettingsRpc, danglingReleaseSettingsSetRpc } from "../shared/dangling-release.ts";
 import { planToolsSettingsRpc, planToolsSettingsSetRpc } from "../shared/plan-tools.ts";
 import { issuesMirrorReadRpc, issuesMirrorSetRpc } from "../shared/issues.ts";
 import { PLUGIN_NAME } from "../shared/edition.ts";
@@ -175,6 +176,7 @@ export function SpacesSettings({ theme, layout }: PluginSurfaceProps) {
       <DelegationSettings />
       <ManagedQueueSettings />
       <ReconcileSettings styles={styles} />
+      <DanglingReleaseSettings />
       <View />
     </ScrollView>
   );
@@ -472,6 +474,32 @@ function PlanToolsSettings() {
         <SettingsSwitch
           label="Plan tools for every agent"
           hint="Agents on this Mac working in a repository of a connected space can search its plan, read a task and add a draft to the Inbox. They cannot start, move or edit tasks. Takes effect when an agent's session next opens; needs Paseo 0.14 and a Claude, Codex, Copilot or OpenCode agent."
+          value={saving.isPending || (saving.isSuccess && settings.isFetching) ? Boolean(saving.variables) : settings.data?.enabled === true}
+          disabled={!settings.data || saving.isPending}
+          onValueChange={(value) => saving.mutate(value)}
+          error={error || null}
+        />
+      </SettingsCard>
+    </SettingsSection>
+  );
+}
+
+/**
+ * Whether this Mac ends the runs a hand edit left open on done or canceled tasks it started
+ * (server/dangling-release.ts). Off by default.
+ */
+function DanglingReleaseSettings() {
+  const read = useRpc(danglingReleaseSettingsRpc);
+  const write = useRpc(danglingReleaseSettingsSetRpc);
+  const settings = useQuery({ queryKey: ["dashboard", "dangling-release", "settings"], queryFn: () => read({}) });
+  const saving = useMutation({ mutationFn: (enabled: boolean) => write({ enabled }), onSettled: () => settings.refetch() });
+  const error = settings.data?.error || (saving.data && !saving.data.ok ? saving.data.error : "") || (saving.isError ? String(saving.error) : "");
+  return (
+    <SettingsSection title="Runs left open">
+      <SettingsCard>
+        <SettingsSwitch
+          label="End runs left open on done or canceled tasks"
+          hint="A task marked done or canceled by hand keeps its run open, and a task with an open run cannot change. With this on, this Mac ends the open runs it started: it writes run_ended and nothing else, the status stays. Off: such a task shows a plan problem until someone releases it."
           value={saving.isPending || (saving.isSuccess && settings.isFetching) ? Boolean(saving.variables) : settings.data?.enabled === true}
           disabled={!settings.data || saving.isPending}
           onValueChange={(value) => saving.mutate(value)}

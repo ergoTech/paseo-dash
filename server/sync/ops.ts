@@ -93,15 +93,15 @@ export type Operation =
       at: string;
     }
   /**
-   * `archived`: the run's own merge with acceptance lines left, after its workspace was archived on
-   * its machine; the person ended the run, so the open lines do not hold the task back.
+   * `archived`: written by older versions; accepted and ignored, an archived workspace never
+   * stands for ticked lines (owner decision 2026-12-18).
    */
   | { op_id: string; kind: "transition"; id: string; to: TaskStatus; run_id: string; run_pr?: string; at: string; archived?: true }
   /** Adds a person's clarification, given when starting the task, to its `## Clarifications`. */
   | { op_id: string; kind: "clarify"; id: string; by: string; text: string; at: string }
   /** Replaces the task's `## Handoff` with what this run's agent left for the next run. */
   | { op_id: string; kind: "handoff"; id: string; run_id: string; text: string; at: string }
-  | { op_id: string; kind: "release"; id: string; run_id: string; to: "todo" | "canceled" | "done"; at: string }
+  | { op_id: string; kind: "release"; id: string; run_id: string; to: "todo" | "canceled" | "done"; at: string; expect_status?: TaskStatus }
   /**
    * Takes a done or canceled task off the board (`archived: true`, writing `archived: <at>`), or puts it
    * back (03-model.md, Archive). Nothing else of the task changes.
@@ -552,9 +552,9 @@ function apply(ws: Workspace, plan: Plan, op: Operation, now: string): Outcome {
       if (op.to === "review" && op.run_pr && task.run_pr === op.run_pr && task.status === "in_progress") return { status: "already" };
       if (!RUN_TRANSITIONS[task.status].includes(op.to)) return { status: "dropped", reason: `${task.status} → ${op.to} is not a run transition` };
       // A merge ends the run only with the whole acceptance ticked, also when a machine decided on
-      // an older copy of the plan: a merged PR/MR may hold only part of the work. A run whose
-      // workspace its person archived is over all the same.
-      if (op.to === "done" && !op.archived && loaded.acceptance.some((line) => !line.done)) return { status: "dropped", reason: "acceptance lines are not all ticked" };
+      // an older copy of the plan: a merged PR/MR may hold only part of the work. An old op's
+      // `archived` flag does not change that.
+      if (op.to === "done" && loaded.acceptance.some((line) => !line.done)) return { status: "dropped", reason: "acceptance lines are not all ticked" };
       return edit(ws, loaded, now, (document) => {
         if (op.run_pr) setField(document, "run_pr", op.run_pr);
         if (op.to === "done") setField(document, "run_ended", op.at);
@@ -571,9 +571,11 @@ function apply(ws: Workspace, plan: Plan, op: Operation, now: string): Outcome {
       if (task.run_id !== op.run_id || !hasLiveRun(task)) {
         return { status: "refused", reason: `the run of ${op.id} you meant to release is no longer its live run` };
       }
+      // An automatic release of a run left open on a done or canceled task names the status it saw: a card moved since is not overwritten.
+      if (op.expect_status && task.status !== op.expect_status) return { status: "refused", reason: `${op.id} is now ${task.status}, not ${op.expect_status}` };
       return edit(ws, loaded, now, (document) => {
         setField(document, "run_ended", op.at);
-        setField(document, "status", op.to);
+        if (task.status !== op.to) setField(document, "status", op.to);
       });
     }
 

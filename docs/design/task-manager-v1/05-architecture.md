@@ -194,8 +194,8 @@ The sync engine keeps these, and its tests check each one ([07-plan.md](07-plan.
   effect already present (I2), and it leaves without a commit; or re-applying it is refused, and the
   refusal is reported (for a run-scoped operation whose run is no longer live, only logged; for a
   derived feature transition whose precondition no longer holds, dropped silently; for a run's
-  transition to `done` that lands on a task with acceptance lines not ticked, unless it carries
-  `archived` (the run's workspace was archived), dropped silently, and the next PR/MR check decides
+  transition to `done` that lands on a task with acceptance lines not ticked, (an `archived` flag from an older version
+  changes nothing), dropped silently, and the next PR/MR check decides
   again; for a line color
   pinned for a change of space.yaml's projects, dropped silently, as it is whenever the change it was
   pinned for does not apply in the same pass). Pending
@@ -215,7 +215,7 @@ The sync engine keeps these, and its tests check each one ([07-plan.md](07-plan.
   next run.
 - **I4 · One live run per task.** A run is live from its claim until `run_ended` is set. A claim
   succeeds only when the task is `todo` and has no live run. A live run ends only by its **own**
-  merged PR/MR with its acceptance ticked or its workspace archived (→ `done`; "own" as defined in
+  merged PR/MR with its acceptance ticked (→ `done`; "own" as defined in
   [03-model.md](03-model.md#statuses): seen open during the run, or merged after `run_started`) or by
   an explicit, confirmed release (Paseo dialog, or God Mode
   `release_task`, `disruptive`), or, back to `todo`, by its own start failing before Paseo was asked
@@ -689,7 +689,7 @@ dashboard's own screens (`activity.track`; not described to God Mode, like the s
 2. **Kind**, from the workspace's branch and Paseo's `workspaceKind`:
    - *on its own branch* (any branch but the trunk): its PR/MR is followed like a started run's ([3.
      PR/MR state](#3-prmr-state)): first seen open and not a draft → `review`, its own merge →
-     `done` once every acceptance line is ticked or the workspace is archived (I4);
+     `done` once every acceptance line is ticked (I4);
    - *on the trunk* (the task's base resolution as in [What a start sends](#what-a-start-sends)):
      there is no PR/MR. The task shows **landed** when the checkout's `HEAD` is contained in
      `origin/<trunk>` (`git merge-base --is-ancestor HEAD origin/<trunk>`, read from the local
@@ -928,12 +928,8 @@ The owner of a machine turns on the autopilot for one project's ready cards, wit
   - `run_pr` merged → `done` with `run_ended`, from `in_progress` or `review`, when every acceptance
     line is ticked; with lines left the task stays and shows "merged with N acceptance lines not
     ticked", and the next check after the last tick finishes it. `transition` to `done` applies the
-    same rule itself, so it is dropped when the plan it lands on still has open lines. On the run's
-    own machine, a merge with lines left whose workspace Paseo reports archived (`archivingAt` set, or
-    the workspace no longer listed while its agent is already seen stopped) is `done` all the same:
-    the `transition` carries `archived`, and the plan lets it through with the lines as they are.
-    Paseo is asked only for a run with an agent or a tracked workspace (a failed start archives a
-    stray workspace of its own) and only when a merged PR/MR is found; a failed read moves nothing. A newer open
+    same rule itself, so it is dropped when the plan it lands on still has open lines. An
+    archived workspace does not change that (D25): the task stays and shows the note. A newer open
     PR/MR of `run_branch` beside a merged `run_pr` holds the rest of the work: a ready one replaces
     `run_pr`, a draft is shown, and nothing finishes until it merges;
   - a PR/MR **first seen already merged** (opened and merged between two observations, or left over
@@ -957,8 +953,7 @@ The owner of a machine turns on the autopilot for one project's ready cards, wit
 - A merged `run_pr` finishes the run only while `run_branch` on origin still points at the PR/MR's
   merged head (`headRefOid` from gh, `sha` from glab, against `git ls-remote origin`): commits pushed
   to the branch after the merge without a new PR/MR are not in the trunk, so the task stays where it
-  is with a note. A branch deleted after the merge, an unreadable tip, or an archived workspace do
-  not hold it.
+  is with a note. A branch deleted after the merge or an unreadable tip does not hold it.
 - A move to review that a machine replays late for the same `run_pr`, after a person sent the task
   back to work with "Continue work", is already applied: it does not overrule them.
 - To verify in the phase 3 spike: that `githubRuntime.pullRequest` is filled for a worktree on the

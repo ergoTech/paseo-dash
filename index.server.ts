@@ -37,6 +37,8 @@ import { recapRpc } from "./shared/recap.ts";
 import { addRecent, readPrefs, readRecent, writePrefs } from "./server/ui-prefs.ts";
 import { readGodModeSettings, startWithoutAsking, writeGodModeSettings } from "./server/godmode-settings.ts";
 import { godModeSettingsRpc, godModeSettingsSetRpc } from "./shared/godmode.ts";
+import { readDanglingReleaseSettings, writeDanglingReleaseSettings } from "./server/dangling-release.ts";
+import { danglingReleaseSettingsRpc, danglingReleaseSettingsSetRpc } from "./shared/dangling-release.ts";
 import { readPlanToolsSettings, writePlanToolsSettings } from "./server/plan-tools-settings.ts";
 import { planToolsSettingsRpc, planToolsSettingsSetRpc } from "./shared/plan-tools.ts";
 import { reconcileRulesRpc, reconcileRulesSetRpc } from "./shared/reconcile.ts";
@@ -300,6 +302,9 @@ export default function contribute(server: PluginServerContext) {
   // The plan tools' switch (shared/plan-tools.ts), also only on the dashboard's screens.
   server.handle(planToolsSettingsRpc, started(() => readPlanToolsSettings(dashboard)));
   server.handle(planToolsSettingsSetRpc, started((input) => writePlanToolsSettings(dashboard, input)));
+  // This Mac's switch for ending runs left open on done tasks (shared/dangling-release.ts), only on the dashboard's screens.
+  server.handle(danglingReleaseSettingsRpc, started(() => readDanglingReleaseSettings(dashboard)));
+  server.handle(danglingReleaseSettingsSetRpc, started((input) => writeDanglingReleaseSettings(dashboard, input)));
   // The owner's rule for automatic closing (shared/reconcile.ts), only on the dashboard's screens: ChatGPT cannot switch it on.
   server.handle(reconcileRulesRpc, started(() => readRules(dashboard)));
   server.handle(reconcileRulesSetRpc, started((input) => writeRules(dashboard, input)));

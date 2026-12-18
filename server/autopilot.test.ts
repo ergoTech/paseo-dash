@@ -120,6 +120,24 @@ test("Start next is the first task ready from this Mac; Start ready tasks starts
   }
 });
 
+test("a refused agent releases its task and pauses the project's autopilot instead of starting again", async () => {
+  const s = await setup({ profiles: [PROFILE], agentError: "Plugin claude-accounts agent.open.before failed: no default account" });
+  try {
+    await s.sync().record([{ op_id: "op-anna", kind: "release", id: "TST-RD002", run_id: "r-anna", to: "todo", at: new Date().toISOString() }]).outcomes;
+    await see(s, "TST-FX001");
+    setAutopilot(s.ctx, { space: "TST", project: "core", on: true });
+    await s.dashboard.autopilot!.pass(s.ctx);
+    await settled(() => s.dashboard.runs!.byTask("TST-FX001")?.activity === "failed");
+    await settled(() => s.task("TST-FX001")?.status === "todo");
+    await s.dashboard.autopilot!.pass(s.ctx);
+    assert.match(flag(s, "core")?.state ?? "", /^paused: the agent of TST-FX001 failed: .*no default account/);
+    assert.equal(s.task("TST-FX001")?.status, "todo", "not started again in a loop");
+    assert.equal(s.fake.agents.size, 0);
+  } finally {
+    s.stop();
+  }
+});
+
 test("a project on autopilot pauses once a person releases what it started; off and resume work on a flag whose task left the plan", async () => {
   const stopped: string[] = [];
   const s = await setup({ profiles: [PROFILE] }, { stopAgent: async (id) => (stopped.push(id), { ok: true, error: "" }) });
