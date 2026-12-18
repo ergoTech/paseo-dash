@@ -107,7 +107,7 @@ const runSchema = z.object({
   token: z.string().optional(),
   /** A merge request URL the agent reported; checked against the run's branch before it counts. */
   reportedPr: z.string().optional(),
-  /** The start failed before asking for its agent and released its own claim: its failure stays news. */
+  /** The start failed with no agent under the run (not asked for, or refused by Paseo) and released its own claim: its failure stays news. */
   released: z.boolean().optional(),
   /** What the agent asks the user for, while `needs_input`. */
   waitingFor: z.string().optional(),

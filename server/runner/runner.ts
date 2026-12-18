@@ -268,13 +268,12 @@ export class Runner {
       }
       // No agent exists under the run (the one asked for was refused or never found): nothing runs under
       // the claim, so it is released. An agent Paseo still makes late is not tracked by a run that ended.
-      const beforeAgent = true;
       const orphan = !attempt.workspaceId && attempt.state === "workspace" ? " A workspace Paseo may have made for it stays in Paseo." : "";
-      const released = beforeAgent && this.options.release ? `${orphan} Its claim is being released back to todo so the task can be started again.` : "";
+      const released = this.options.release ? `${orphan} Its claim is being released back to todo so the task can be started again.` : "";
       const end = released && !/[.!?]$/.test(message) ? "." : "";
       // Said as the step that failed: Paseo refusing the worktree (a branch git holds elsewhere) is not an agent failing.
       const step = attempt.state === "workspace" && !attempt.workspaceId ? `Creating the workspace on ${run.branch} failed` : "Starting the agent failed";
-      this.fail(run, attempt, `${step}: ${message}${end}${released}`, beforeAgent);
+      this.fail(run, attempt, `${step}: ${message}${end}${released}`, true);
     }
   }
 
