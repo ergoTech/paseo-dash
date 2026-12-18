@@ -423,8 +423,8 @@ stateDiagram-v2
     todo --> in_progress: start (claim)
     in_progress --> review: run's PR/MR first seen ready, or its agent reports done
     review --> in_progress: continue work (a person)
-    in_progress --> done: run's PR/MR merged, acceptance ticked or workspace archived
-    review --> done: run's PR/MR merged, acceptance ticked or workspace archived
+    in_progress --> done: run's PR/MR merged, acceptance ticked
+    review --> done: run's PR/MR merged, acceptance ticked
     in_progress --> todo: release
     in_progress --> canceled: release
     in_progress --> done: release
@@ -453,11 +453,11 @@ Four rules keep a live run's status from flapping or getting stuck:
   ticked". The agent ticks lines through its `task_report` tool, and ticking the last line lets the
   next check finish the task; an agent without the tool (no bridge, or a space template that does not
   ask for reports) ticks nothing, and the dashboard has no tick of its own, so such a task waits for
-  a person's "Mark done" (or a tick edited into its file). **Archiving the run's workspace** ends that
-  wait: once the person archived it in Paseo, nobody is left to do the rest, so the run's own merge
-  finishes the task with the lines left as they are. Only the run's own machine can tell its
-  workspace is archived, so that machine records it (on the archive, or on its next check); another
-  machine's check keeps waiting for the ticks. When a newer PR/MR of the run's branch is
+  a person's "Mark done" (or a tick edited into its file). **Archiving the run's workspace
+  or its chat changes nothing** (owner decision 2026-12-18, D25): the card stays in its status and
+  Needs you keeps showing "merged with N acceptance lines not ticked". Only ticked lines, or a
+  person's "Mark done", finish it. A `transition` op that still carries `archived` (written by an
+  older version on another Mac) is ignored: the plan drops it like any done with lines left. When a newer PR/MR of the run's branch is
   open after `run_pr` merged, it carries the rest of the work: a ready one replaces `run_pr` (moving
   the task to `review` once), a draft is shown, and nothing finishes meanwhile. The plan applies the
   acceptance rule itself, so a machine deciding on an older copy of the plan cannot finish a task
@@ -507,7 +507,7 @@ The one table of allowed transitions; every handler checks it, and nothing else 
 | `in_progress` (unheld) → `in_progress` | A person (Start), ChatGPT (`start_task`, confirmed); never the autopilot | Claim: a new live run, with the branch check of a `todo` start (added 2026-11-24) |
 | `in_progress` → `review` | The run: its PR/MR seen open and not a draft for the first time (tracker; recorded as `run_pr`), or its agent reports `done`; a person on the run's machine | Run-scoped; an edge, fired once per piece of evidence, never by a later observation of the same open PR/MR |
 | `review` → `in_progress` | A person on the run's machine ("continue work") | Run-scoped; the tracker does not move it forward again for a PR/MR it already recorded |
-| `in_progress` → `done`, `review` → `done` | The run: its own PR/MR merged with every acceptance line ticked, or with lines left once the run's workspace is archived (tracker, on the run's machine only), and no PR/MR of the card open or unread (PR/MRs across repositories) | Run-scoped; ends the run |
+| `in_progress` → `done`, `review` → `done` | The run: its own PR/MR merged with every acceptance line ticked, and no PR/MR of the card open or unread (PR/MRs across repositories) | Run-scoped; ends the run |
 | `in_progress` or `review` → `todo`, `canceled` or `done` | A person, confirmed: the Paseo dialog or ChatGPT `release_task` (`disruptive`) | Release; ends the run |
 | `in_progress` → `todo` | The run: its start failed before Paseo was asked for its agent (on the run's machine) | Run-scoped release; ends the run |
 | `todo` → `done`, `todo` → `canceled` | A person, ChatGPT (`update_task`) | No run involved; "Mark done" on work merged outside the dashboard is this transition (a draft is accepted first) |

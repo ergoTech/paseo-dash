@@ -271,7 +271,6 @@ export class Dashboard {
       runs: () => (this.owner ? this.runs : undefined),
       projectRoot: (projectId) => this.projectRoots.get(projectId),
       forge: this.forge,
-      archived: (run) => this.workspaceArchived(run),
       gate: (sync, task, runId, url) => this.reconciler.gate(sync, task, runId, url),
       unmerged: (sync, task, url) => this.unmerged(sync, task, url),
       ruled: (sync, task) => this.reconciler.ruled(sync, task),
@@ -426,17 +425,6 @@ export class Dashboard {
     void this.prs
       .check({ sync: entry.sync, mapping: entry.record.mapping }, task)
       .catch((error: unknown) => console.error(`dashboard: PR check of ${run.task}: ${(error as Error).message}`));
-  }
-
-  /**
-   * Whether the run's workspace is archived, as Paseo says now: `archivingAt` set, or the workspace
-   * no longer listed while its agent is already seen stopped. False when Paseo cannot be asked, so a
-   * failed read never ends a run.
-   */
-  async workspaceArchived(run: RunRecord): Promise<boolean> {
-    if (!this.paseo || !run.workspaceId) return false;
-    const descriptor = (await this.paseo.workspaces.ref(run.workspaceId).refresh()) as { archivingAt?: string | null } | null;
-    return descriptor === null ? run.activity === "stopped" : Boolean(descriptor.archivingAt);
   }
 
   /**
