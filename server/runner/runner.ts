@@ -266,8 +266,9 @@ export class Runner {
         await this.card(paseo, run).catch(() => undefined);
         return;
       }
-      // Before the agent step the agent was never asked for; past it, one may yet appear.
-      const beforeAgent = attempt.state !== "agent";
+      // No agent exists under the run (the one asked for was refused or never found): nothing runs under
+      // the claim, so it is released. An agent Paseo still makes late is not tracked by a run that ended.
+      const beforeAgent = true;
       const orphan = !attempt.workspaceId && attempt.state === "workspace" ? " A workspace Paseo may have made for it stays in Paseo." : "";
       const released = beforeAgent && this.options.release ? `${orphan} Its claim is being released back to todo so the task can be started again.` : "";
       const end = released && !/[.!?]$/.test(message) ? "." : "";

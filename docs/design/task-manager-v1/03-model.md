@@ -467,8 +467,14 @@ Four rules keep a live run's status from flapping or getting stuck:
 - **Activity is not status.** Working, waiting and needs-input change only the run's activity; an
   agent's `working` report never moves the status.
 - **Backwards is a person.** Only a person moves a live run back (`review` → `in_progress`), or ends it
-  early with a confirmed release. The one exception is a start that failed before Paseo was asked for
-  its agent: it releases itself back to `todo`, since nothing runs under it.
+  early with a confirmed release. The exceptions are starts that
+  failed before an agent existed under the run: one that failed before Paseo was asked for its agent,
+  and one where Paseo refused the agent and none of the run's label exists (a plugin's open hook
+  failing, say; JOBBY-C8RMX). Each releases itself back to `todo` through the run's ordinary release,
+  since nothing runs under it; the failure event keeps the error text and the autopilot pauses its
+  flag so it does not start again in a loop. An agent that exists and then fails keeps its claim, as
+  does a usage limit (D24): the first turn starts before the run knows its agent, so a failure there
+  cannot be told from one during work.
 
 **In progress with no run (unheld).** A task in `in_progress` with no live run (no `run_id`, or a
 `run_ended` already written) is held by nothing: a session outside the dashboard, a hub merging the
@@ -479,8 +485,7 @@ is no run to end. Its status does not change by itself either; a person decides 
 **Start**, which claims it for a new run exactly as a `todo` task is claimed, with the same branch
 check (a task without `run_id` meets an existing branch of its planned name as one that never ran
 does, see [Branch names](#branch-names); one with an ended run continues as after a release). The
-autopilot never starts it. A start that fails before Paseo is asked for its agent releases it to
-`todo`, not back to `in_progress`. Review with no live run stays what it was: work up for the owner's
+autopilot never starts it. A start that fails before Paseo is asked for its agent, or where Paseo refuses the agent and none exists, releases it to `todo`, not back to `in_progress`. Review with no live run stays what it was: work up for the owner's
 test, closed by accepting it.
 
 **Work merged outside the dashboard.** A task with no run never moves by a merge: nothing above
