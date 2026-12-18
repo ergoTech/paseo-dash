@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Runs left open on done and canceled tasks (JOBBY-E8BD2)
+
+- A run holds its task only while the task is in progress or in review. A done or canceled task whose
+  run was never ended (a hub edited the plan file by hand) is no longer in Needs you or running, shows
+  no release on its screen, is not asked about on the forge, and is left to reconcile. It carries a plan
+  problem until the run is ended. Plan operations (status, release, transition) behave as before.
+- This Mac can end such a run itself: Settings → Runs left open, off by default (`dangling-release.json`).
+  On the Mac that has the run's record, the sync pass writes a release with the status the task already
+  has: only `run_ended` changes (and the usual `updated` stamp), and a `released` event and a log line say
+  it. The status and the run are checked again right before the write.
+
 ### Consult pilot: `consult` on `start_check` and `start_task`
 
 - Opt-in for one task. `consult: manual` pins the start to Claude Sonnet 5.5 at medium or high and

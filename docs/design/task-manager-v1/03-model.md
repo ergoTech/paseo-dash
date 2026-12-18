@@ -483,6 +483,17 @@ autopilot never starts it. A start that fails before Paseo is asked for its agen
 `todo`, not back to `in_progress`. Review with no live run stays what it was: work up for the owner's
 test, closed by accepting it.
 
+**Done or canceled with a run left open (dangling).** A hub that set `done` by hand left `run_id` with no
+`run_ended` on ERG-6C5SP, ERG-Q44HT, ERG-Z88XA, ERG-7FWMP and ERG-BFASC (JOBBY-GN666, 2026-12-18). A run
+holds its task only while the task is `in_progress` or `review` (`holdsTask`): the reads (Needs you,
+running, reconcile, the task and list screens, delivery, the PR/MR checks) take a dangling run for no
+hold, and the screen offers no release for it. The plan's operations keep the raw fact (`hasLiveRun`), so
+the task still refuses its own status changes until the run is released. Such a card carries a plan
+problem. Where this Mac has the run's record (`runs.json`) and its switch is on (`dangling-release.json`,
+Settings → Runs left open, off by default), the sync pass writes the release itself: `run_ended` only, the
+status as it is (the operation carries `expect_status`, so a card moved meanwhile is refused), plus a
+`released` task event and a log line. A Mac without the record leaves it to the plan problem.
+
 **Work merged outside the dashboard.** A task with no run never moves by a merge: nothing above
 applies to it, since no `run_pr` exists. Sessions the dashboard did not start still finish such
 tasks, so each machine looks for that work and shows it (runtime, see

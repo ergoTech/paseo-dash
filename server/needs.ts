@@ -1,5 +1,5 @@
 import { CHATS_LISTED, type ChatState, chatSaid, openSubAgents, type RunChat } from "../shared/chats.ts";
-import { hasLiveRun, type Task } from "../shared/model.ts";
+import { holdsTask, type Task } from "../shared/model.ts";
 import { type Actor, type NeedsKind, type Overview, QUEUE_ACTORS, type WaitState } from "../shared/overview.ts";
 import type { Dashboard } from "./dashboard.ts";
 import type { RunRecord } from "./runner/runs.ts";
@@ -239,7 +239,7 @@ export function runActivity(dashboard: Dashboard, task: Task, host = localHost()
  * that task waits for the merge.
  */
 export function needOf(dashboard: Dashboard, task: Task, host = localHost(), now = Date.now()): Need | undefined {
-  if (!hasLiveRun(task)) return undefined;
+  if (!holdsTask(task)) return undefined;
   const run = localRun(dashboard.runs, task);
   const seen = dashboard.prs.seen.get(task.id);
   const own = seen && seen.run_id === task.run_id ? seen : undefined;

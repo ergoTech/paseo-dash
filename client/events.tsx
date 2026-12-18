@@ -13,8 +13,8 @@ import { PLUGIN_NAME } from "../shared/edition.ts";
 
 /** Task events (shared/events.ts): the Live tab's list, and a toast for each new one while the app is open. */
 
-const GLYPH: Record<TaskEvent["kind"], Glyph> = { finished: "done", failed: "failed", needs_input: "needs_you", question: "needs_you" };
-const SAID: Record<TaskEvent["kind"], string> = { finished: "finished its turn", failed: "failed", needs_input: "needs you", question: "asks you" };
+const GLYPH: Record<TaskEvent["kind"], Glyph> = { finished: "done", failed: "failed", needs_input: "needs_you", question: "needs_you", released: "done" };
+const SAID: Record<TaskEvent["kind"], string> = { finished: "finished its turn", failed: "failed", needs_input: "needs you", question: "asks you", released: "run ended" };
 const SHOWN = 20;
 
 type Theme = PluginHostProps["theme"];

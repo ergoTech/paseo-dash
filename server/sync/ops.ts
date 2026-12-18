@@ -101,7 +101,7 @@ export type Operation =
   | { op_id: string; kind: "clarify"; id: string; by: string; text: string; at: string }
   /** Replaces the task's `## Handoff` with what this run's agent left for the next run. */
   | { op_id: string; kind: "handoff"; id: string; run_id: string; text: string; at: string }
-  | { op_id: string; kind: "release"; id: string; run_id: string; to: "todo" | "canceled" | "done"; at: string }
+  | { op_id: string; kind: "release"; id: string; run_id: string; to: "todo" | "canceled" | "done"; at: string; expect_status?: TaskStatus }
   /**
    * Takes a done or canceled task off the board (`archived: true`, writing `archived: <at>`), or puts it
    * back (03-model.md, Archive). Nothing else of the task changes.
@@ -571,9 +571,11 @@ function apply(ws: Workspace, plan: Plan, op: Operation, now: string): Outcome {
       if (task.run_id !== op.run_id || !hasLiveRun(task)) {
         return { status: "refused", reason: `the run of ${op.id} you meant to release is no longer its live run` };
       }
+      // An automatic release of a run left open on a done or canceled task names the status it saw: a card moved since is not overwritten.
+      if (op.expect_status && task.status !== op.expect_status) return { status: "refused", reason: `${op.id} is now ${task.status}, not ${op.expect_status}` };
       return edit(ws, loaded, now, (document) => {
         setField(document, "run_ended", op.at);
-        setField(document, "status", op.to);
+        if (task.status !== op.to) setField(document, "status", op.to);
       });
     }
 

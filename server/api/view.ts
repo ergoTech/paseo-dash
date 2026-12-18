@@ -1,7 +1,7 @@
 import { hostname } from "node:os";
 import { type ChatState, openSubAgents, type RunChat } from "../../shared/chats.ts";
 import { sameLabel } from "../../shared/labels.ts";
-import { type Feature, hasLiveRun, type Milestone, refId, type Task } from "../../shared/model.ts";
+import { type Feature, hasLiveRun, holdsTask, type Milestone, refId, type Task } from "../../shared/model.ts";
 import type { Plan } from "../plan/load.ts";
 import { slugify } from "../plan/ids.ts";
 import type { RunRecord, RunStore } from "../runner/runs.ts";
@@ -117,7 +117,7 @@ function stillOpen(chat: RunChat | undefined): string {
  * of the run is still on its way to the plan repository (server/needs.ts), so its start has no record yet.
  */
 export function activityText(task: Task, host = localHost(), run?: RunRecord, claiming = false, chat?: RunChat): string {
-  if (!hasLiveRun(task)) return "";
+  if (!holdsTask(task)) return "";
   if (run && run.run_id === task.run_id) {
     switch (run.activity) {
       case "launching":
