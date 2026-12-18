@@ -149,7 +149,9 @@ const runSchema = z.object({
   // A value that cannot be read is dropped: it never costs the whole file.
   cardPrs: z.array(cardPrSchema).optional().catch(undefined),
   /** What Paseo last reported the agent runs with: its current mode and its effective effort ids. */
-  reported: z.object({ modeId: z.string().optional(), effortId: z.string().optional() }).optional(),
+  reported: z.object({ modeId: z.string().optional(), effortId: z.string().optional(), providerId: z.string().optional(), modelId: z.string().optional() }).optional(),
+  /** The consult pilot the run was started under (server/runner/pilot.ts): what it pinned, to be set against what Paseo reports. */
+  pilot: z.object({ consult: z.literal("manual"), provider: z.string(), model: z.string(), effort: z.string() }).optional(),
 });
 export type RunRecord = z.output<typeof runSchema>;
 

@@ -117,6 +117,13 @@ export class Profiles {
     this.now = now;
   }
 
+  /** Forgets what was read of Paseo, so the next choice reads it again (a consult pilot never decides on a minute-old list). */
+  invalidate(): void {
+    this.cached = undefined;
+    this.models.clear();
+    this.snapshot = undefined;
+  }
+
   async load(paseo: PaseoApi): Promise<{ profiles: AgentProfile[]; firstProvider: string | undefined }> {
     if (this.cached && this.now() - this.cached.at < CACHE_MS) return this.cached;
     const { config } = await paseo.config.get();

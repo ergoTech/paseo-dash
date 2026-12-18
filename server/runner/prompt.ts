@@ -4,6 +4,7 @@ import { refId, type Task } from "../../shared/model.ts";
 import type { LoadedEntity, Plan } from "../plan/load.ts";
 import { issueSection } from "../issues/link.ts";
 import { demoteHeadings, type Handoff } from "../plan/document.ts";
+import { manualConsultSection } from "./pilot.ts";
 
 /**
  * The agent's first prompt (05-architecture.md, What a start sends): the space's
@@ -41,6 +42,8 @@ export interface PromptInput {
   continuesPr?: string;
   /** Work of the task merged on the forge already (server/tracker/merged.ts): the agent does only what is left. */
   merged?: { label: string; url: string; sha?: string; branch?: string }[];
+  /** The consult pilot is on (server/runner/pilot.ts): the agent gets the manual consult section at the end. */
+  consult?: boolean;
 }
 
 const BUILT_IN = `The user asked you to implement this task, not only to plan it. Work in this worktree on branch {{branch}} (based on {{base}}), commit there, and open a merge request when the work is ready.{{continues}}
@@ -135,6 +138,8 @@ export function buildPrompt(input: PromptInput): string {
     input.template !== undefined && clarifications && !template.includes("{{clarifications}}") ? clarifications : "",
     input.template !== undefined && handoff && !template.includes("{{handoff}}") ? handoff : "",
     input.template !== undefined && issue && !template.includes("{{issue}}") ? issue : "",
+    // Last, for either template: a start without the pilot never gets it, and its prompt is as it was.
+    input.consult ? manualConsultSection(input.tools) : "",
   ].filter(Boolean);
   const text = fill(template, values);
   return tail.length ? `${text.trimEnd()}\n\n${tail.join("\n\n")}\n` : text;

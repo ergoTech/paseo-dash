@@ -156,6 +156,31 @@ Mac's task agents did meanwhile (finished, failed, waiting for you) and `mark_ev
 them told; ChatGPT gets them when asked, since God Mode cannot reach a chat unasked. The contract
 is in [06-god-mode.md](docs/design/task-manager-v1/06-god-mode.md).
 
+### Asking for advice on one task (consult pilot)
+
+For one hard local task you can ask ChatGPT to start it with `consult: manual`: «запусти TST-1 з
+консультацією». It is off unless asked, and only `start_check` and `start_task` take it.
+
+- **What it does.** The start is pinned to Claude Sonnet 5.5 at medium or high, as the task's pick
+  gives. Anything else (another model or provider, a pick Paseo's list does not confirm, an effort
+  that is not medium or high, a task the policy sends to Opus) stops it before anything is created,
+  and no other model is used instead. `start_check` reads it back (`consult`, and its first sentence
+  in `issue`); `start_task` reads Paseo's lists again, uncached, and decides again.
+- **How the agent consults.** Its prompt gets a «Consult (manual)» section: at a concrete blocker it
+  writes Problem, Evidence, Attempts, Options, Question, reports itself blocked, ends its turn and
+  waits. Paseo Dash sends it nothing afterwards, starts no other agent or model, and resumes nothing.
+  **You continue by answering in the same chat** (the task's `chat_id`).
+- **`native` is unavailable.** Claude Code's own advisor (`/advisor`, `advisorModel`, `--advisor`)
+  changes `~/.claude/settings.json` and is blocked for God Mode on this Mac, Paseo's agent creation
+  has no advisor setting, and the Messages API advisor tool needs an API client and billing that
+  Paseo Dash does not have. `consult: native` is refused with this reason.
+- **What the report says.** `tasks.start` returns `consult`: what was pinned. The task's run settings
+  line compares it with what Paseo reports of the agent (provider, model, effort), and says «not
+  reported» for what Paseo does not report. Cost is not reported by Paseo per run: it is unknown, not zero.
+- **Roll back.** Ask without `consult`: starts are as they were. To remove the feature, revert its
+  pull request; it changes nothing in `~/.paseo`, Claude Code's settings or any profile. A started
+  pilot run is an ordinary run: `release_task` stops it.
+
 ChatGPT is told to file project work, asked by voice too, as a task with a short brief and concrete
 acceptance lines unless you ask for a chat. A profile you name goes with the task; otherwise the
 task's or the space's profile applies, else this Mac's model pick or defaults. A separate chat gets no
