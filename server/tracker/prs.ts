@@ -12,8 +12,8 @@ import { type ForgeCli, type ForgePr, prUrlOfProject } from "./forge.ts";
  * - a PR/MR of the run's branch first seen open and not a draft → `run_pr` is set, in_progress →
  *   review, once; a draft moves nothing until it is marked ready;
  * - the run's own `run_pr` merged → done, and the run ends, when every acceptance line is ticked,
- *   or when the run's workspace is archived on its machine (the person ended the run); with lines
- *   left and the workspace kept, nothing moves and a person is told;
+ *   (an archived workspace changes nothing, owner decision 2026-12-18); with lines left nothing
+ *   moves and a person is told;
  * - a PR/MR first seen already merged counts as the run's own only when it was merged later than
  *   the run started by more than a margin for clock differences; otherwise nothing moves and a
  *   person is told;
@@ -55,8 +55,6 @@ export interface PrTrackerOptions {
   unmerged?: (sync: SpaceSync, task: string, url: string) => Promise<string | undefined>;
   /** Whether an owner's rule covers the task, so a merge note never promises what the rule does not do. */
   ruled?: (sync: SpaceSync, task: string) => boolean;
-  /** Whether this machine's run has its workspace archived; asked only for a merge with lines left. */
-  archived?: (run: RunRecord) => Promise<boolean>;
   /**
    * Whether this machine's project checkouts are known yet. Before that no task can be checked, so a
    * pass does nothing and does not count as a fresh one (`peek`).
@@ -166,15 +164,10 @@ export class PrTracker {
 
     if (this.stopped) return;
     const unticked = space.sync.plan.entities.get(task.id)?.acceptance.filter((line) => !line.done).length ?? 0;
-    // Only this machine's run with an agent or a tracked workspace can be told archived (a failed
-    // start archives a stray workspace of its own); a failed read cannot tell, and nothing moves then.
-    const ask = unticked > 0 && found.some((pr) => pr.state === "merged") && run?.workspaceId && (run.agentId || run.adopted);
-    const archived = ask && this.options.archived ? await this.options.archived(run).catch(() => false) : false;
-    if (this.stopped) return;
     // A merge finishes the run only with nothing pushed to its branch after it (read when it matters).
-    const tip = found.some((pr) => pr.state === "merged") && !archived && unticked === 0 ? await this.options.forge.branchTip(root, branch).catch(() => undefined) : undefined;
+    const tip = found.some((pr) => pr.state === "merged") && unticked === 0 ? await this.options.forge.branchTip(root, branch).catch(() => undefined) : undefined;
     if (this.stopped) return;
-    const decision = this.decide(task, found, unticked, archived, tip, Boolean(run?.adopted), this.options.ruled?.(space.sync, task.id) ?? false);
+    const decision = this.decide(task, found, unticked, tip, Boolean(run?.adopted), this.options.ruled?.(space.sync, task.id) ?? false);
     if (decision.view) this.seen.set(task.id, decision.view);
     let op = decision.op;
     // A card is not merged while any PR/MR of it is open, in whatever repository.
@@ -212,10 +205,9 @@ export class PrTracker {
   /**
    * The transition the PR/MR facts call for, and what to show; pure, for tests. `unticked` counts
    * the task's acceptance lines not ticked yet: a merge with any of them left ends nothing, because
-   * a merged PR/MR may hold only part of the work, unless the run's workspace is `archived`: then
-   * nobody is left to do the rest, and the person who archived it ended the run.
+   * a merged PR/MR may hold only part of the work, and archiving the run's workspace changes nothing.
    */
-  decide(task: Task, found: ForgePr[], unticked = 0, archived = false, tip?: string, adopted = false, ruled = false): { op?: Operation; view?: PrView } {
+  decide(task: Task, found: ForgePr[], unticked = 0, tip?: string, adopted = false, ruled = false): { op?: Operation; view?: PrView } {
     const at = (this.options.now ?? (() => new Date()))().toISOString();
     const transition = (to: "review" | "done", pr: ForgePr, when = at): Operation => ({
       op_id: opaqueId("op"),
@@ -225,22 +217,20 @@ export class PrTracker {
       run_id: task.run_id!,
       run_pr: pr.url,
       at: when,
-      ...(to === "done" && unticked && archived ? { archived: true as const } : {}),
     });
     const view = (pr: ForgePr, note?: string): PrView => ({ run_id: task.run_id!, label: pr.label, state: pr.draft ? "draft" : pr.state, url: pr.url, ...(note ? { note } : {}) });
     const DRAFT = task.status === "review" ? "a draft" : "a draft; the task moves to review when it is marked ready";
-    // Under an owner's rule an archived workspace stands for no line, and a held task is released, not set done.
-    const UNTICKED = `merged with ${unticked} acceptance line${unticked === 1 ? "" : "s"} not ticked; ${ruled ? "tick them once done, or release the task to done" : "archive the run's workspace or mark the task done when the work is complete"}`;
+    // A held task is released, not set done.
+    const UNTICKED = `merged with ${unticked} acceptance line${unticked === 1 ? "" : "s"} not ticked; ${ruled ? "tick them once done, or release the task to done" : "tick them once done, or mark the task done when the work is complete"}`;
     // A draft is the agent's work in progress (agents open one at their first push): not review yet.
     const newestReady = found.find((pr) => pr.state === "open" && !pr.draft);
     const newestDraft = found.find((pr) => pr.state === "open" && pr.draft);
     // Work pushed to the branch after the merge is not in the trunk: the run is not done (P1 of the
-    // 2026-10-28 audit). An unknown tip, a branch deleted after the merge, or an archived workspace
-    // (its person ended the run) do not hold it.
-    const pushedAfter = (pr: ForgePr) => !archived && Boolean(pr.headSha && tip && tip !== pr.headSha);
+    // 2026-10-28 audit). An unknown tip or a branch deleted after the merge does not hold it.
+    const pushedAfter = (pr: ForgePr) => Boolean(pr.headSha && tip && tip !== pr.headSha);
     const AFTER = (pr: ForgePr) => `merged, but ${task.run_branch ?? "its branch"} has commits pushed after ${pr.label}, without a new PR/MR: open one for them, or mark the task done`;
     const done = (pr: ForgePr, when: string | undefined) =>
-      unticked && !archived ? { view: view(pr, UNTICKED) } : pushedAfter(pr) ? { view: view(pr, AFTER(pr)) } : { op: transition("done", pr, when), view: view(pr) };
+      unticked ? { view: view(pr, UNTICKED) } : pushedAfter(pr) ? { view: view(pr, AFTER(pr)) } : { op: transition("done", pr, when), view: view(pr) };
     // A PR/MR opened before this run started is an earlier run's, continued on the same branch: the
     // new agent has not done its part yet, so the task moves to review when the agent says it is done.
     // A tracked workspace's run starts when it is tracked, usually after its PR/MR opened, and its
