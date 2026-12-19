@@ -237,13 +237,13 @@ are A: 8 files +56/−113, B: 7 files +38/−16. One run per cell is a signal, n
 - "Typecheck with the reference tests fails" means the model removed `archived` from the op type, while
   the reference test still passes it (older versions send it). Haiku medium kept it; high, xhigh and
   Flash did not.
-- Scope: Haiku medium and high on B touched exactly the reference's files (and a test helper), Haiku xhigh
-  11 files, both Go models 12 (CHANGELOG, extra tests, docs). On A Haiku medium and Flash touched 9.
+- Scope: Haiku medium and high on B touched 7 files, six of them the reference's plus a test helper;
+  Haiku xhigh 11, both Go models 12 (CHANGELOG, extra tests, docs). On A Haiku medium and Flash touched 9.
 - More effort bought nothing: high and xhigh give the same test result as medium, and xhigh widens the
-  patch on B and costs two to three times the tokens (next table). Medium is the setting to use.
+  patch on B and costs two to three and a half times the tokens (next table). Medium is the setting to use.
 - Go meters (rolling / weekly / monthly, upper bound: other Go sessions can overlap): GLM-5.3 on B
-  +14 / +6 / +3, Flash on A +3 / +1 / +1. Flash did the same class of result for about a fifth of the
-  quota GLM-5.3 spent.
+  +14 / +6 / +3, Flash on A +3 / +1 / +1. Flash gave the same class of result for roughly a fifth of the
+  rolling window GLM-5.3 spent.
 
 Tokens, from the Claude session logs (de-duplicated per message). "New text" is fresh input, cache
 write and output; the rest is cache read. Peak context is the largest single request. The price is the
@@ -263,7 +263,7 @@ $2 / $2.50 / $0.10 / $10). A subscription is not billed per token, so this is a 
 
 - The six Haiku runs of this block used 50.7 M tokens, about $3.87 at API prices; the earlier Pocket
   Router run (medium) 3.1 M tokens, about $0.32. Most Haiku requests cross 100 K tokens of prompt and so
-  pay the higher tier: that is why xhigh (peak 261 K) costs more than twice medium per token.
+  pay the higher tier, which is part of why xhigh costs 2.3 to 3.8 times medium.
 - Go sessions (OpenCode's accounting: input, output and reasoning; cache read): GLM-5.3 on A 247 K and
   20.5 M, on B 253 K and 19.6 M; Flash on B 248 K and 8.1 M, on A 373 K and 9.8 M. Cost to the account:
   none beyond the prepaid allowance, which is the meter above.
