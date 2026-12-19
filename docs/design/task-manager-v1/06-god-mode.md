@@ -982,10 +982,13 @@ output: {
           activity;      // as overview.running says it
           holds_place: boolean }[];   // takes a place under max_running
   limit: { until: string; source: string };   // a usage limit holding every start; both "" when none
+  floor?: { min_left: number;    // the usage floor, percent left; 0: off
+            hold: string;        // why automatic starts wait on this Mac's default provider, as of this read; "" when they do not
+            left: string };      // what each window has left; "" when unknown
   started: { space; task; title; project; at }[];   // what it started, newest first, at most 20
   error: string;
 }
-fields: flags, running, max_running, runs, limit, started
+fields: flags, running, max_running, runs, limit, floor, started
 ```
 
 Only a run at work takes a place under the limit (`holdsPlace` in `server/autopilot.ts`): its agent
@@ -1014,6 +1017,24 @@ and may extend it. An agent that finishes a turn after the hold shows the limit 
 starts over. `limit.source` says where the time comes from and why the report could not tell. The
 limit pauses no flag, and the task whose agent met it keeps its run: it is never started again by the
 autopilot, and waits for the user as any failed agent does. Nothing switches accounts.
+
+**Usage floor** (JOBBY-JF114, decided by the owner 2026-12-19). A usage limit is met only after it is
+spent; the floor (`min_left_pct`, 0–95, 0 = off) keeps a share of it. Before each automatic start
+(a task flag, a line's flag, a card of the managed queue) `floorVerdict` in `server/rate-limit.ts` reads
+the windows of the provider that task would run on from the same `providers.listUsage`. One window
+with less than the floor left holds the start; a window whose reset passed since the reading holds
+nothing. Unknown holds too (fail closed, the owner's choice): usage off, an error on any listed account,
+no window, no percent, or a report older than 30 minutes. The report's one time is its oldest reading's,
+whichever provider's that is, so another provider's old reading holds starts too, and the text says so.
+Paseo caches Claude's report for 15 minutes, Paseo Dash for one more; while Claude answers 429 to the
+usage read, Paseo 0.21.4 gives the last numbers for up to 30 minutes with the time of the refused read,
+which nothing in `listUsage` shows. A start the user asks for by name is not held: Start, `start_task`, and a
+`start_tasks` member that could start at once but was left to the autopilot for the call's time
+(`asked` on its flag); a member queued behind a prerequisite is.
+
+The report lists every login it finds under the provider's id, and the plugin SDK says neither which
+login a start will use nor what a custom provider extends. So all listed accounts of the provider
+count, and a custom provider's tasks wait, as the report has no entry under its id.
 
 The read wakes Paseo Dash like any other: after a daemon or plugin restart the plugin does nothing,
 the autopilot included, until an RPC or an agent's lifecycle event hands it Paseo's API (the plugin

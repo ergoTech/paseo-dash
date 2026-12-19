@@ -96,11 +96,12 @@ export function AutopilotSection({ styles, theme }: { styles: Styles; theme: The
   return (
     <FoldSection
       title="Autopilot"
-      summary={[`${a.running}/${a.max_running} runs at work here`, idle ? `${idle} more held with no agent at work` : "", `${a.flags.length} switched on`, a.flags.some((f) => f.paused) ? "paused" : "", a.limit.until ? "waits for a usage limit" : ""].filter(Boolean).join(" · ")}
+      summary={[`${a.running}/${a.max_running} runs at work here`, idle ? `${idle} more held with no agent at work` : "", `${a.flags.length} switched on`, a.flags.some((f) => f.paused) ? "paused" : "", a.limit.until ? "waits for a usage limit" : a.floor?.hold ? "waits for the usage floor" : ""].filter(Boolean).join(" · ")}
       styles={styles}
     >
       {a.error ? <Text style={styles.error}>{a.error}</Text> : null}
       {a.limit.until ? <Text style={styles.muted}>{`Starts wait for a usage limit until ${new Date(a.limit.until).toLocaleString()}: ${a.limit.source}`}</Text> : null}
+      {a.floor?.hold ? <Text style={styles.muted}>{`Starts wait: ${a.floor.hold}`}</Text> : null}
       {a.flags.map((f) => (
         <View key={`${f.space}:${f.task || f.project}`} style={styles.row}>
           <View style={{ flex: 1 }}>

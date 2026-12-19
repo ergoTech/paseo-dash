@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+### A usage floor for automatic starts (JOBBY-JF114)
+
+- New setting, Settings → Autopilot → "Usage floor for automatic starts": off by default (0), up to 95% left.
+  With it on, the autopilot, the managed queue and the tasks queued behind another task start only
+  while every window Paseo's usage report has for the task's provider has at least that much left. A held
+  flag's `waits: …`, the managed queue's preview, Live and Settings name the window, what is left, the
+  floor and the reset. They start again once enough is left or the window resets.
+- With the floor on and what is left unknown (Plan usage off in Paseo, an error, a reading older than 30
+  minutes, no percent given), nothing starts by itself, and the text says what to turn on.
+- Not held: Start and Start ready tasks in Paseo Dash, `start_task`, and every task `start_tasks` was
+  asked to start now, also one the call left to the autopilot for lack of time.
+- A task created to start at once goes through the autopilot, so the floor holds it too.
+- Every account the report lists for the provider counts, since Paseo does not tell plugins which one a
+  start will run on.
+- `autopilot.read` gains the optional `floor` (`min_left`, `hold`, `left`), also in God Mode's `autopilot`;
+  `autopilot.set` gains the optional `min_left_pct`. `meta.describe` grows from 27,799 to 27,809 bytes,
+  within its ceiling. At 0 the usage report is not read before a start, and nothing else changes.
+
 ### Live in one pass, and the acceptance card (JOBBY-74H8N)
 
 - Live opens with **Needs you**, **Working** and one **Review** section. Review lists the cards in

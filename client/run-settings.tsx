@@ -6,7 +6,7 @@ import { useState } from "react";
 import { Pressable, Text } from "react-native";
 import { PLUGIN_NAME } from "../shared/edition.ts";
 import { godModeSettingsRpc, godModeSettingsSetRpc } from "../shared/godmode.ts";
-import { autopilotReadRpc, autopilotSetRpc, autopilotStartOptionsRpc, MAX_RUNNING_CAP, slotNote } from "../shared/ui.ts";
+import { autopilotReadRpc, autopilotSetRpc, autopilotStartOptionsRpc, MAX_RUNNING_CAP, MAX_USAGE_FLOOR, slotNote } from "../shared/ui.ts";
 import { REFRESH_MS, type Styles } from "./common.tsx";
 import { openSettings } from "./nav.ts";
 
@@ -19,6 +19,8 @@ type Theme = PluginHostProps["theme"];
  */
 
 const LIMITS = Array.from({ length: MAX_RUNNING_CAP }, (_, i) => String(i + 1));
+/** Steps of 5; a value between them (the RPC takes any whole percent) is listed too while it is set. */
+const FLOORS = Array.from({ length: MAX_USAGE_FLOOR / 5 }, (_, i) => (i + 1) * 5);
 
 export function RunSettings() {
   return (
@@ -65,8 +67,42 @@ function AutopilotLimit() {
           <SettingsRow key={`${run.space}:${run.task}`} label={`${run.task} · ${run.title}`} hint={slotNote(run)} />
         ))}
       </SettingsCard>
+      <UsageFloor />
       <StartDefaults />
     </SettingsSection>
+  );
+}
+
+/** The usage floor (server/rate-limit.ts floorVerdict): how much of the provider's limit must be left for an automatic start. */
+function UsageFloor() {
+  const read = useRpc(autopilotReadRpc);
+  const write = useRpc(autopilotSetRpc);
+  const queryClient = useQueryClient();
+  const state = useQuery({ queryKey: ["dashboard", "autopilot"], queryFn: () => read({}), refetchInterval: REFRESH_MS });
+  const saving = useMutation({
+    mutationFn: (min_left_pct: number) => write({ min_left_pct }),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ["dashboard", "autopilot"] }),
+  });
+  const a = state.data;
+  const floor = a && !a.error ? a.floor : undefined;
+  const value = saving.isPending ? saving.variables : floor?.min_left;
+  const error = (saving.data && !saving.data.ok ? saving.data.error : "") || (saving.isError ? `Unknown whether it changed: ${String(saving.error)}` : "");
+  const steps = value && !FLOORS.includes(value) ? [...FLOORS, value].sort((x, y) => x - y) : FLOORS;
+  return (
+    <SettingsCard>
+      <SettingsSelect
+        label="Usage floor for automatic starts"
+        hint="The autopilot and the managed queue start a task only while at least this much of its provider's limit is left in every window Paseo reports (Session, Weekly and the rest). Needs Plan usage turned on in Paseo: while what is left is unknown, nothing starts by itself. Every account listed there for the provider counts, as Paseo does not say which one a start will run on. Your own starts are not held: Start here, or a task you ask ChatGPT to start."
+        value={value === undefined ? "" : String(value)}
+        options={[{ label: "Off", value: "0" }, ...steps.map((n) => ({ label: `At least ${n}% left`, value: String(n) }))]}
+        disabled={!floor || saving.isPending}
+        onValueChange={(next) => saving.mutate(Number(next))}
+        error={error || null}
+      />
+      {floor?.min_left ? (
+        <SettingsRow label={floor.hold ? "Automatic starts wait" : floor.left ? "Automatic starts may go" : "Reading Paseo's usage report…"} hint={floor.hold || floor.left || undefined} />
+      ) : null}
+    </SettingsCard>
   );
 }
 

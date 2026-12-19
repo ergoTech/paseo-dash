@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { setup } from "./api/testing.ts";
 import { planStart } from "./api/reads.ts";
-import { nextTask, readAutopilot, setAutopilot, startReady } from "./queue.ts";
+import { nextTask, readAutopilot, readAutopilotNow, setAutopilot, startReady } from "./queue.ts";
 import { settled } from "./runner/testing.ts";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -459,6 +459,131 @@ test("a limit is read in the usage report of the provider the agent runs on", as
     await autopilot.pass(s.ctx);
     assert.deepEqual(readAutopilot(s.ctx).limit.until, "2026-11-15T11:00:00.000Z");
     assert.match(readAutopilot(s.ctx).limit.source, /Paseo's usage report says weekly resets then/);
+  } finally {
+    s.stop();
+  }
+});
+
+/** Paseo's usage report as the test sets it, with how often it was read. */
+function usageReport(s: Awaited<ReturnType<typeof setup>>) {
+  const report = { reads: 0, providers: [] as unknown[], at: "", error: "" };
+  (s.dashboard.paseo!.providers as unknown as { listUsage: () => Promise<unknown> }).listUsage = async () => {
+    report.reads += 1;
+    if (report.error) throw new Error(report.error);
+    return { fetchedAt: report.at, providers: report.providers };
+  };
+  return report;
+}
+
+test("the usage floor holds automatic starts until enough is left or the window resets; at 0 the report is never read (JOBBY-JF114)", async () => {
+  const s = await setup({ profiles: [PROFILE] });
+  s.dashboard.tracker.stop();
+  try {
+    let clock = new Date("2026-11-15T10:00:00.000Z");
+    const autopilot = s.dashboard.autopilot!;
+    autopilot.now = () => clock;
+    autopilot.set({ space: "TST", on: false, max_running: 6 });
+    for (const id of ["TST-TASK1", "TST-TASK2", "TST-FX001"]) await see(s, id);
+    const usage = usageReport(s);
+    const weekly = (usedPct: number, resetsAt = "2026-11-20T00:00:00.000Z") => [{ providerId: "claude", status: "available", windows: [{ label: "Session", usedPct: 3, resetsAt: "2026-11-15T14:00:00.000Z" }, { label: "Weekly", usedPct, resetsAt }] }];
+    usage.providers = weekly(99);
+    usage.at = clock.toISOString();
+
+    // Off, as it is until the owner sets it: a nearly spent window holds nothing, and nothing is read.
+    assert.equal(readAutopilot(s.ctx).floor?.min_left, 0);
+    autopilot.set({ space: "TST", task: "TST-TASK1", on: true });
+    await autopilot.pass(s.ctx);
+    await settled(() => s.task("TST-TASK1")?.status === "in_progress");
+    assert.equal(s.task("TST-TASK1")?.status, "in_progress");
+    assert.equal(usage.reads, 0);
+
+    // Set, kept in the file, and too little left: the task waits, saying the window, what is left, the floor and the reset.
+    autopilot.set({ space: "TST", task: "TST-TASK2", on: true });
+    usage.providers = weekly(29);
+    assert.equal(setAutopilot(s.ctx, { min_left_pct: 80 }).ok, true);
+    assert.equal((JSON.parse(readFileSync(join(s.dashboard.dataDir, "autopilot.json"), "utf8")) as { min_left_pct?: number }).min_left_pct, 80);
+    assert.equal(new Autopilot(s.dashboard, join(s.dashboard.dataDir, "autopilot.json")).read().floor.min_left, 80, "it survives a restart");
+    await autopilot.passNow(s.ctx);
+    assert.equal(s.task("TST-TASK2")?.status, "todo");
+    const low = "claude has less of its usage limit left than the 80% automatic starts need (Settings → Autopilot): Weekly 71% left, resets 2026-11-20T00:00:00.000Z";
+    assert.equal(flag(s, "TST-TASK2")?.state, `waits: ${low}`);
+    assert.equal(flag(s, "TST-TASK2")?.paused, false);
+    assert.equal((await readAutopilotNow(s.ctx)).floor?.hold, low, "Settings and Live say the same");
+
+    // What is left went up: the same flag starts.
+    clock = new Date("2026-11-15T10:05:00.000Z");
+    usage.providers = weekly(20);
+    usage.at = clock.toISOString();
+    assert.deepEqual((await readAutopilotNow(s.ctx)).floor, { min_left: 80, hold: "", left: "claude: Session 97% left, resets 2026-11-15T14:00:00.000Z; Weekly 80% left, resets 2026-11-20T00:00:00.000Z" }, "never an earlier read's hold");
+    await autopilot.pass(s.ctx);
+    await settled(() => s.task("TST-TASK2")?.status === "in_progress");
+    assert.equal(s.task("TST-TASK2")?.status, "in_progress");
+    await s.settle();
+    for (const id of ["TST-TASK1", "TST-TASK2", "TST-RD002"]) Object.assign(s.task(id)!, { status: "done" });
+
+    // Held again, a line this time; the window's reset lets it go although Paseo's reading is from before it.
+    clock = new Date("2026-11-15T10:10:00.000Z");
+    usage.providers = weekly(60, "2026-11-15T10:15:00.000Z");
+    usage.at = clock.toISOString();
+    await see(s, "TST-DEP01");
+    autopilot.set({ space: "TST", project: "core", on: true });
+    await autopilot.pass(s.ctx);
+    assert.match(flag(s, "core")?.state ?? "", /^waits: .*Weekly 40% left, resets 2026-11-15T10:15:00\.000Z$/);
+    clock = new Date("2026-11-15T10:16:00.000Z");
+    await autopilot.pass(s.ctx);
+    const line = readAutopilot(s.ctx).started[0]!;
+    assert.equal(readAutopilot(s.ctx).started.length, 3);
+    assert.equal(s.task(line.task)?.status, "in_progress", "the line's next task");
+  } finally {
+    s.stop();
+  }
+});
+
+test("with a floor set and what is left unknown, nothing starts by itself and the reason is named; a person's Start goes", async () => {
+  const s = await setup({ profiles: [PROFILE] });
+  s.dashboard.tracker.stop();
+  try {
+    const autopilot = s.dashboard.autopilot!;
+    await see(s, "TST-TASK1");
+    const usage = usageReport(s);
+    usage.error = "Usage is off on this host.";
+    autopilot.setFloor(80);
+    autopilot.set({ space: "TST", task: "TST-TASK1", on: true });
+    await autopilot.pass(s.ctx);
+    assert.equal(s.task("TST-TASK1")?.status, "todo");
+    assert.match(flag(s, "TST-TASK1")?.state ?? "", /^waits: automatic starts need at least 80% of claude's usage limit left, and what is left is unknown: Usage is off on this host\. Open Plan usage in Paseo and press Turn on/);
+    // The Start button's own path asks no floor.
+    const plan = await planStart(s.ctx, { task: "TST-TASK1" });
+    assert.ok("found" in plan);
+    const started = await startTask(s.ctx, { task: "TST-TASK1" }, { seen: plan.instructions.map((p) => p.hash) });
+    assert.equal(started.ok, true, started.error);
+    // So does "Start ready tasks", a button too.
+    await see(s, "TST-TASK2");
+    const ready = await startReady(s.ctx, { feature: "TST-FEAT0", tasks: ["TST-TASK2"] });
+    assert.deepEqual([ready.started.map((t) => t.id), ready.skipped, ready.error], [["TST-TASK2"], [], ""]);
+  } finally {
+    s.stop();
+  }
+});
+
+test("the floor reads the provider the task would run on: one task waits, another provider's goes", async () => {
+  const s = await setup({ profiles: [PROFILE, { id: "p2", name: "Codex", provider: "codex" }], providers: ["claude", "codex"] });
+  s.dashboard.tracker.stop();
+  try {
+    await s.settle();
+    const usage = usageReport(s);
+    usage.at = new Date().toISOString();
+    usage.providers = [
+      { providerId: "claude", status: "available", windows: [{ label: "Weekly", usedPct: 50 }] },
+      { providerId: "codex", status: "available", windows: [{ label: "Weekly", usedPct: 1 }] },
+    ];
+    const autopilot = s.dashboard.autopilot!;
+    autopilot.setFloor(80);
+    const held = async (agent_profile?: string) => autopilot.floorHold("TST", { ...s.task("TST-TASK1")!, agent_profile });
+    assert.match(await held("Review"), /^claude has less/);
+    assert.equal(await held("codex"), "");
+    assert.match(await held("Gone from this Mac"), /^claude has less/, "a profile not here falls to the next level, as the start does");
+    assert.equal(usage.reads, 2, "one reading per provider");
   } finally {
     s.stop();
   }

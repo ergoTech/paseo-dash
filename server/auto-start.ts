@@ -97,6 +97,7 @@ function waitReason(dashboard: Dashboard, space: SpaceEntry, task: Task, brief: 
 async function queuedNote(ctx: WriteContext, space: SpaceEntry, task: Task, loaded: LoadedEntity): Promise<string> {
   const read = ctx.dashboard.autopilot!.read();
   const slots = read.running >= read.max_running ? `; all ${read.max_running} slots are in use, so it waits in the queue and starts once one is free` : "";
+  const low = await ctx.dashboard.autopilot!.floorHold(space.record.key, task);
   const paseo = ctx.dashboard.paseo;
   const macStart = ctx.dashboard.autopilot!.startDefaults();
   const choice = paseo
@@ -112,5 +113,5 @@ async function queuedNote(ctx: WriteContext, space: SpaceEntry, task: Task, load
         .catch(() => undefined)
     : undefined;
   const settings = choice?.ok ? ` on ${choice.settings.modelId} in ${choice.settings.mode}, effort ${choice.settings.effort}` : "";
-  return `queued on this Mac's autopilot: it starts once${settings}${slots}`;
+  return `queued on this Mac's autopilot: it starts once${settings}${slots}${low ? `; not yet: ${low}` : ""}`;
 }

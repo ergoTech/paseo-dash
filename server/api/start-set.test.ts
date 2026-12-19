@@ -255,3 +255,33 @@ test("a claim pushed without an answer is unclear, not refused; alone, it is unk
     s.stop();
   }
 });
+
+test("the usage floor holds no task the user asked to start now, also one left to the autopilot for time; one queued after its prerequisite it does (JOBBY-JF114)", async () => {
+  const s = await setup({ profiles: [PROFILE] });
+  s.dashboard.tracker.stop();
+  const clock = Date.now;
+  try {
+    const autopilot = s.dashboard.autopilot!;
+    autopilot.setFloor(80);
+    // Past the call's time once the first task has started: the second, ready too, is left to the autopilot.
+    Date.now = () => clock() + (s.task("TST-TASK1")?.status === "in_progress" ? 60_000 : 0);
+    const answer = await startSet(s.ctx, { tasks: ["TST-TASK1", "TST-TASK2", "TST-DEP01"] });
+    Date.now = clock;
+    assert.deepEqual(answer.started.map((t) => t.id), ["TST-TASK1"], "no usage report, and it starts all the same");
+    assert.deepEqual(answer.queued.map((t) => t.id).sort(), ["TST-DEP01", "TST-TASK2"]);
+    await autopilot.passNow(s.ctx);
+    await settled(() => s.task("TST-TASK2")?.status === "in_progress");
+    assert.equal(s.task("TST-TASK2")?.status, "in_progress");
+    // The exemption is the latest request's: queued again without it, the flag is an automatic start.
+    autopilot.queue("TST", [{ task: "TST-FX001", accepted: [], asked: true }]);
+    autopilot.queue("TST", [{ task: "TST-FX001", accepted: [] }]);
+    assert.equal((await releaseTask(s.ctx, { task: "TST-TASK1", to: "done" })).ok, true);
+    await autopilot.passNow(s.ctx);
+    assert.equal(s.task("TST-DEP01")?.status, "todo");
+    assert.match(readAutopilot(s.ctx).flags.find((f) => f.task === "TST-DEP01")?.state ?? "", /^waits: automatic starts need at least 80% .* unknown: this Paseo has no usage report/);
+    assert.match(readAutopilot(s.ctx).flags.find((f) => f.task === "TST-FX001")?.state ?? "", /^waits: automatic starts need at least 80%/);
+  } finally {
+    Date.now = clock;
+    s.stop();
+  }
+});

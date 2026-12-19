@@ -455,6 +455,9 @@ export const uiPrefsSetRpc = defineRpc({
 /** The highest limit of runs at work a person may set for this Mac's autopilot. */
 export const MAX_RUNNING_CAP = 20;
 
+/** The highest usage floor: above it the first few turns of any window would hold every automatic start. */
+export const MAX_USAGE_FLOOR = 95;
+
 /**
  * Why one of this Mac's live runs (an `autopilot.read` run) takes one of the autopilot's slots or not,
  * as a person reads it (server/autopilot.ts holdsPlace decides; this only says it).
@@ -503,6 +506,12 @@ export const autopilotReadRpc = defineRpc({
     ),
     /** A usage limit holding every start: until when (ISO) and how that is known; both "" when none holds. */
     limit: z.object({ until: z.string(), source: z.string() }),
+    /**
+     * The usage floor: automatic starts wait while less than `min_left` percent of the provider's limit
+     * is left (0: off). `hold`: why they wait now; `left`: what each window has left, "" when not known.
+     * Both for this Mac's default provider, as of this read; a flag's `state` speaks of the provider its own task runs on.
+     */
+    floor: z.object({ min_left: z.number().int(), hold: z.string(), left: z.string() }).optional(),
     started: z.array(z.object({ space: z.string(), task: z.string(), title: z.string(), project: z.string(), at: z.string() })),
     /**
      * This Mac's start defaults (server/autopilot.ts DEFAULT_START): whether a new ready task asks the
@@ -531,7 +540,7 @@ export const autopilotStartOptionsRpc = defineRpc({
 export const autopilotSetRpc = defineRpc({
   name: "autopilot.set",
   input: z.object({
-    /** The flag's space; may be left out when only `max_running` changes, which is this Mac's, not a space's. */
+    /** The flag's space; may be left out when only `max_running` or `min_left_pct` changes, which are this Mac's, not a space's. */
     space: z.string().trim().min(1).max(10).optional(),
     task: z.string().trim().max(20).optional(),
     project: z.string().trim().max(40).optional(),
@@ -544,6 +553,8 @@ export const autopilotSetRpc = defineRpc({
      * else: no flag, and no run, also when it drops below the runs at work now.
      */
     max_running: z.number().int().min(1).max(MAX_RUNNING_CAP).optional(),
+    /** The usage floor of this Mac's automatic starts, in percent left; 0 turns it off. */
+    min_left_pct: z.number().int().min(0).max(MAX_USAGE_FLOOR).optional(),
     /** This Mac's start defaults; each changes only itself, for starts from now on. */
     start_new_tasks: z.boolean().optional(),
     /** With start_mode_provider: a mode id is one provider's. */

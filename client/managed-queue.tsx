@@ -151,7 +151,7 @@ export function ManagedQueueSettings() {
         />
         <SettingsSwitch
           label="Start this project's ready cards on this Mac"
-          hint="Off by default. The autopilot then starts the project's ready cards, one per check, within the limits below and Settings → Autopilot's places and usage limit. It never starts a card that waits for a card, a person, a decision, access or QA, one whose work looks done, a duplicate, or one whose instructions you have not seen as they are now. Text on a card gives it no permission. Turning it off or pausing counts at once, also for a start that is waiting."
+          hint="Off by default. The autopilot then starts the project's ready cards, one per check, within the limits below and Settings → Autopilot's places, usage limit and usage floor. It never starts a card that waits for a card, a person, a decision, access or QA, one whose work looks done, a duplicate, or one whose instructions you have not seen as they are now. Text on a card gives it no permission. Turning it off or pausing counts at once, also for a start that is waiting."
           value={policy?.enabled === true}
           disabled={!picked || set.isPending}
           onValueChange={(value) => send({ enabled: value })}

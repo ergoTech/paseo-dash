@@ -1,5 +1,5 @@
 import type { PaseoApi } from "./server/paseo.ts";
-import { autopilotStartOptions, nextTask, readAutopilot, setAutopilot, startReady } from "./server/queue.ts";
+import { autopilotStartOptions, nextTask, readAutopilotNow, setAutopilot, startReady } from "./server/queue.ts";
 import { resumeCheck, resumeTask } from "./server/autopilot-resume.ts";
 import { cliStopper } from "./server/runner/stop.ts";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
@@ -289,7 +289,7 @@ export default function contribute(server: PluginServerContext) {
   server.handle(tasksRankRpc, started((input) => rankTask(ctx, input)));
   server.handle(tasksNextRpc, started((input) => nextTask(ctx, input)));
   server.handle(tasksStartReadyRpc, started((input) => startReady(ctx, input)));
-  server.handle(autopilotReadRpc, started(() => readAutopilot(ctx)));
+  server.handle(autopilotReadRpc, started(() => readAutopilotNow(ctx)));
   server.handle(autopilotSetRpc, started((input) => setAutopilot(ctx, input)));
   server.handle(autopilotStartOptionsRpc, started(() => autopilotStartOptions(ctx)));
   server.handle(resumeCheckRpc, started((input) => resumeCheck(ctx, input)));

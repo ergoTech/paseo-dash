@@ -1,5 +1,6 @@
 import type { RpcInput, RpcOutput } from "@getpaseo/plugin";
 import { DEFAULT_QUEUE_STARTS, QUEUE_CARDS, QUEUE_WINDOW_HOURS, type QueueAction, type queuePreviewRpc, type queueReadRpc, type queueSetRpc } from "../../shared/managed-queue.ts";
+import type { Task } from "../../shared/model.ts";
 import { loadProfiles, nextStart } from "../api/batch.ts";
 import { planStart } from "../api/reads.ts";
 import type { WriteContext } from "../api/writes.ts";
@@ -115,7 +116,13 @@ export async function previewQueue(ctx: WriteContext, input: RpcInput<typeof que
     if (why) return { ...card, action: "needs_owner", needs: "refused", reason: why, step: "a start would be refused: settle that, or start it yourself from its own screen" };
     return card;
   });
-  const first = cards.find((card) => startable(card) && !card.busy);
+  // The usage floor holds a card by the provider it would run on: the queue goes to the first it does not hold.
+  const ready = cards.filter((card) => startable(card) && !card.busy);
+  const floors = await Promise.all(ready.map(async (card) => (await dashboard.autopilot?.floorHold(key, space.sync.plan.entities.get(card.id)!.entity as Task)) ?? ""));
+  const free = floors.indexOf("");
+  const floor = free < 0 ? (floors[0] ?? "") : "";
+  const first = ready[Math.max(free, 0)];
+  for (const card of ready) if (card !== first && card.action === "next") card.action = "queued";
   if (first) {
     next = first.id;
     first.action = first.action === "read_first" ? "read_first" : "next";
@@ -128,7 +135,7 @@ export async function previewQueue(ctx: WriteContext, input: RpcInput<typeof que
   const state = policy?.enabled ? (policy.paused || store.state().paused ? "paused" : "on") : "off";
   return {
     state,
-    hold: policy?.enabled ? holdOf(dashboard, key, input.project, used.length, max, nextFree) : "",
+    hold: policy?.enabled ? holdOf(dashboard, key, input.project, used.length, max, nextFree) || floor : "",
     limits: { max_running: autopilot?.max_running ?? 0, running: autopilot?.running ?? 0, max_starts: max, starts_used: used.length, window_hours: QUEUE_WINDOW_HOURS },
     preparer: preparerOf(dashboard, key, input.project),
     next,
