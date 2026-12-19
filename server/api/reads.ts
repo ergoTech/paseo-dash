@@ -18,7 +18,7 @@ import type { Glyph } from "../../shared/map.ts";
 import { glyphFor } from "../map/read.ts";
 import type { LoadedEntity, Plan } from "../plan/load.ts";
 import type { PaseoApi } from "../paseo.ts";
-import { type BranchPlan, decideBranch, type ExistingBranch, originHead, type PreviousWorkspace, trunkNames } from "../runner/branch.ts";
+import { type BranchPlan, type ContinuableChat, decideBranch, type ExistingBranch, originHead, type PreviousWorkspace, trunkNames } from "../runner/branch.ts";
 import { closureFact } from "../issues/link.ts";
 import { issueFacts, readableIssue } from "../tracker/issues.ts";
 import { localProjects } from "../spaces/local.ts";
@@ -37,6 +37,7 @@ import { claiming, needOf, waitState } from "../needs.ts";
 import { hasDelivery, readDelivery } from "../delivery.ts";
 import { stoppedReading } from "../reconcile/stopped.ts";
 import { cardPrsView } from "../tracker/card-prs.ts";
+import { outsideRefusal } from "./outside.ts";
 import { decideSet, ownerGate, UNHELD_REASON, waitsText } from "./start-verdict.ts";
 import { startWithoutAsking } from "../godmode-settings.ts";
 import { findPerson, personByEmail, sameLabel } from "../../shared/labels.ts";
@@ -721,6 +722,12 @@ export interface StartOptions {
    */
   branch?: "continue" | "fresh";
   /**
+   * For a task whose released run left a chat that can be continued, with work on its branch no trunk
+   * has (JOBBY-8DE2P): "new" starts a new run anyway. Only the dashboard's confirmation sets it, on a
+   * person's explicit choice; without it such a start is refused and offers the chat.
+   */
+  chat?: "new";
+  /**
    * The consult pilot for this one task (server/runner/pilot.ts), only from God Mode's start_check and
    * start_task: `manual` pins Claude Sonnet 5.5 and tells the agent to ask the user for advice; `native`
    * is refused. The check reads Paseo's lists again, uncached, so a start decides on the same facts it showed.
@@ -735,6 +742,8 @@ export interface StartRefusal {
   blocking: { id: string; text: string }[];
   waits: Wait[];
   existing?: ExistingBranch;
+  /** For a released run whose chat can be continued with unmerged work: the chat the start offers instead. */
+  chat?: ContinuableChat;
 }
 
 /** A task a start waits for, as the start confirmation offers it: its screen, and Start when it can start now. */
@@ -802,7 +811,14 @@ export async function planStart(
   const facts: StartCheck = { title: "", project: "", branch: "", workspace: "", profile: "", mode: "", instructions: "", issue: "", human: "", error: "", decision: "", next: "", waits_for: "", asks_first: true, consult: "" };
   let blocking: { id: string; text: string }[] = [];
   let waits: Wait[] = [];
-  const fail = (error: string, existing?: ExistingBranch): StartRefusal => ({ error, facts: { ...facts, error }, blocking, waits, ...(existing ? { existing } : {}) });
+  const fail = (error: string, existing?: ExistingBranch, chat?: ContinuableChat): StartRefusal => ({
+    error,
+    facts: { ...facts, error },
+    blocking,
+    waits,
+    ...(existing ? { existing } : {}),
+    ...(chat ? { chat } : {}),
+  });
   const owner = notOwner(ctx);
   if (owner) return fail(owner);
   const found = resolveEntity([...ctx.dashboard.spaces.values()], "task", input.task);
@@ -843,6 +859,10 @@ export async function planStart(
 
   const paseo = ctx.dashboard.paseo;
   if (!paseo) return fail("Paseo has not connected to Paseo Dash yet; open Paseo on this Mac and try again.");
+  // A chat outside the dashboard that already works on the card: a second run would repeat its work, and
+  // the plan holds no claim to say so. Asked of Paseo at every start; the claim stays the last barrier between Macs.
+  const outside = await outsideRefusal(ctx.dashboard, task);
+  if (outside) return fail(outside);
   const base = task.base ?? space.sync.plan.space?.projects[task.project]?.trunk;
   const usableBase = !base || SAFE_BRANCH.test(base);
   const project = task.project;
@@ -877,6 +897,7 @@ export async function planStart(
       cache: ctx.dashboard.startLookups,
       reuseLookups: Boolean(options.cached),
       existing: options.branch,
+      chat: options.chat,
     });
     return { decided, previous, defaultBranch };
   };
@@ -908,7 +929,7 @@ export async function planStart(
   if (pilot && !pilot.ok) return fail(pilot.error);
   if (!branching) return fail(`The base branch ${JSON.stringify(base)} is not usable; fix it in space.yaml or on the task.`);
   const { decided, previous, defaultBranch } = branching;
-  if (!decided.ok) return fail(decided.error, decided.existing);
+  if (!decided.ok) return fail(decided.error, decided.existing, decided.chat);
   const branch = decided.branch;
 
   facts.branch = decided.note ? `${branch} (${decided.note})` : branch;
@@ -987,7 +1008,8 @@ async function previousWorkspace(paseo: PaseoApi, run: RunRecord | undefined): P
   const agent = run.agentId ? await paseo.agents.ref(run.agentId).refresh().catch(() => "unknown" as const) : null;
   const title = workspace.title || workspace.name || undefined;
   if (agent === "unknown") return { workspaceId: run.workspaceId, agentStatus: "unknown", kind, title };
-  return { workspaceId: run.workspaceId, agentStatus: agent?.agent.archivedAt ? undefined : (agent?.agent.status ?? undefined), kind, title };
+  const open = agent && !agent.agent.archivedAt ? agent.agent : undefined;
+  return { workspaceId: run.workspaceId, agentStatus: open?.status ?? undefined, ...(open && run.agentId ? { agentId: run.agentId } : {}), kind, title };
 }
 
 /**
@@ -1038,7 +1060,7 @@ function existingFacts(existing: ExistingBranch): NonNullable<RpcOutput<typeof u
 
 /** The dashboard's start confirmation: God Mode's facts plus the blocking tasks and the diffs. */
 export async function uiStartCheck(ctx: ReadContext, input: RpcInput<typeof uiStartCheckRpc>): Promise<RpcOutput<typeof uiStartCheckRpc>> {
-  const plan = await planStart(ctx, input, { startPast: input.anyway ? "all" : [], mode: input.mode, effort: input.effort, model: input.model, cached: true, branch: input.branch });
+  const plan = await planStart(ctx, input, { startPast: input.anyway ? "all" : [], mode: input.mode, effort: input.effort, model: input.model, cached: true, branch: input.branch, chat: input.chat });
   const settings = "found" in plan ? plan.settings : undefined;
   return {
     ...plan.facts,
@@ -1059,6 +1081,7 @@ export async function uiStartCheck(ctx: ReadContext, input: RpcInput<typeof uiSt
     waits: plan.waits,
     parts: "found" in plan ? plan.instructions : [],
     existing: "found" in plan || !plan.existing ? null : existingFacts(plan.existing),
+    chat: "found" in plan || !plan.chat ? null : { ...plan.chat, commits: plan.chat.commits ?? -1 },
   };
 }
 

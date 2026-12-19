@@ -194,6 +194,25 @@ user stops it. The limits of the integration, as God Mode 0.12.1 implements them
 - **Not checked here.** Whether the ChatGPT app asks before calling a write tool of God Mode's MCP
   server is ChatGPT's own behaviour, outside God Mode and this plugin.
 
+### Chats the plan does not know of (JOBBY-8DE2P)
+
+Every start asks Paseo on this Mac before the claim (03-model.md, Work the plan does not know of).
+`start_check` answers `refused` (`error` names the chat) and `start_plan` and `start_tasks` leave the
+task in `not_started` with `decision: refused` when
+
+- an open chat the dashboard did not start names the card in its title, its workspace's name or its
+  branch ("a chat outside the dashboard works on it"): continue there, or archive the chat; ChatGPT
+  does not archive it for the user and does not start a second run, and nothing the user says to
+  `start_task` overrides it; or
+- the previous run's chat can still be continued and its branch has commits no trunk has ("the
+  previous run's chat can still be continued"): the user continues that chat, or chooses **Start a new
+  run anyway** in Paseo Dash's confirmation. `start_task` has no such choice.
+
+A listing of Paseo's agents that fails is a refusal too ("cannot tell whether a chat outside the
+dashboard already works on it"). The autopilot and the queue read the refusal as a wait, not a failure:
+the flag stays and starts the card once the chat is archived. Start next skips a card by the last
+listing it has and says so in `passed_over`; the confirmation it opens refuses it all the same.
+
 ### Consult pilot (JOBBY-5BKEA)
 
 `start_check` and `start_task` take `consult` (`manual` or `native`), for one task the user asked to
@@ -1138,7 +1157,9 @@ time, two after errors, and a brief past 1,200 characters could not be read whol
   PR/MRs it rests on) and `rule`; named, a card is asked now. It still changes nothing: the closing is
   the rule's, on this Mac (03-model.md, Automatic reconciliation).
 - `start_candidates` groups the todo tasks of the board's order by what holds them (`agent`,
-  `person`, `decision`, `dependencies`, `qa_environment`, `merged`, `check`: a label that reads like a
+  `outside_chat`: an open chat of this Mac's Paseo the dashboard did not start names the card, the chat
+  in `reason` (03-model.md, Work the plan does not know of), `person`, `decision`, `dependencies`,
+  `qa_environment`, `merged`, `check`: a label that reads like a
   person's work the space does not mark, `not_here`), each with what its next start uses, the day a
   person checked it (or none), and a known overlap (a shared branch; an empty one is not a check).
   `slots`: this Mac's places at work, launching, stopped and in review (holding none) and free, and a

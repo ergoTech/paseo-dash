@@ -42,10 +42,22 @@ export function nextTask(ctx: WriteContext, input: RpcInput<typeof tasksNextRpc>
     );
   const sorted = sortTasks(items);
   if (!sorted.length) return { ...empty, error: "No task is ready to start from this Mac: none is todo with nothing to wait for and its project mapped here." };
-  const at = sorted.findIndex(({ plan, task }) => !agentHold(ctx.dashboard, plan, task));
-  if (at < 0) return { ...empty, error: `No task is ready for an agent from this Mac. Ready, but left to a person: ${agentHoldOf(ctx.dashboard, sorted)}. To give one to an agent, start it from its own screen.` };
+  // A chat outside the dashboard that already works on a card: passed over by the last listing of Paseo's
+  // chats (this answers at once); the start's own check reads Paseo again and refuses it all the same.
+  ctx.dashboard.outsideChats.peek();
+  const chatOf = (task: Task) => ctx.dashboard.outsideChats.of(task.id)[0];
+  const at = sorted.findIndex(({ plan, task }) => !agentHold(ctx.dashboard, plan, task) && !chatOf(task));
+  if (at < 0) {
+    const chats = sorted.filter(({ plan, task }) => !agentHold(ctx.dashboard, plan, task) && chatOf(task));
+    if (chats.length === sorted.length) return { ...empty, error: `No task is ready for an agent from this Mac: a chat outside the dashboard already works on ${chats.map(({ task }) => task.id).join(", ")}. Continue there, or archive that chat.` };
+    return { ...empty, error: `No task is ready for an agent from this Mac. Ready, but left to a person: ${agentHoldOf(ctx.dashboard, sorted.filter(({ plan, task }) => agentHold(ctx.dashboard, plan, task)))}${chats.length ? `; a chat outside the dashboard works on ${chats.map(({ task }) => task.id).join(", ")}` : ""}. To give one to an agent, start it from its own screen.` };
+  }
   const first = sorted[at]!;
-  return { task: first.task.id, title: first.task.title, space: first.space, passed_over: at ? `Passed over ${agentHoldOf(ctx.dashboard, sorted.slice(0, at))}.` : "", error: "" };
+  const passed = sorted.slice(0, at);
+  const held = passed.filter(({ plan, task }) => agentHold(ctx.dashboard, plan, task));
+  const inChats = passed.filter(({ task }) => chatOf(task));
+  const said = [held.length ? `Passed over ${agentHoldOf(ctx.dashboard, held)}.` : "", inChats.length ? `A chat outside the dashboard works on ${inChats.map(({ task }) => task.id).join(", ")}.` : ""].filter(Boolean);
+  return { task: first.task.id, title: first.task.title, space: first.space, passed_over: said.join(" "), error: "" };
 }
 
 /**

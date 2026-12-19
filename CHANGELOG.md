@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+### No second run of work the plan does not know of (JOBBY-8DE2P)
+
+- Before the claim, every start (`start_check`, `start_task`, `start_plan`, `start_tasks`, the start
+  confirmation, Start next, Start ready tasks, the autopilot, the managed queue) asks Paseo on this Mac
+  for an open chat the dashboard did not start whose title, workspace name or branch names the card
+  (either case, branch slugs included). The card is refused, naming the chat, and `start_candidates`
+  lists it in the new group `outside_chat` instead of `agent`. Archiving the chat frees it. A listing of
+  agents that fails refuses the start ("cannot tell") rather than guessing.
+- A released run whose chat can still be continued (not archived, not working) and whose branch has
+  commits no trunk has is not started anew: the start offers the chat. The confirmation adds **Open the
+  chat** and **Start a new run anyway**; God Mode, the autopilot and the queue have no such choice.
+- Start next skips a card a chat works on, by the last listing it has. The plan's claim stays the last
+  barrier between Macs.
+- `meta.describe` grows from 26,110 to 26,125 bytes (the new group name); its ceiling is raised from
+  25.5 to 25.6 KiB.
+
 ### Runs left open on done and canceled tasks (JOBBY-E8BD2)
 
 - A run holds its task only while the task is in progress or in review. A done or canceled task whose

@@ -34,7 +34,7 @@ const DEPTH = 5;
 /** A task id inside a title or a label value, in either case: "qa-tst-fx001-2" names TST-FX001. */
 const NAMED_ID = /(?<![A-Za-z0-9])[A-Za-z]{2,6}-[0-9A-HJKMNP-TV-Za-hjkmnp-tv-z]{5}(?![A-Za-z0-9])/g;
 
-interface ListedAgent {
+export interface ListedAgent {
   id: string;
   title?: string | null;
   cwd?: string | null;
@@ -66,7 +66,7 @@ export interface ChatProbeOptions {
 const stateOf = (agent: ListedAgent) => activityOf(agent as Parameters<typeof activityOf>[0]);
 
 /** An unarchived agent's state as a sub-agent shows it. */
-function subState(agent: ListedAgent): SubAgentState {
+export function subState(agent: ListedAgent): SubAgentState {
   const { activity } = stateOf(agent);
   if (activity === "stopped") return "closed";
   if (activity === "waiting") return "idle";

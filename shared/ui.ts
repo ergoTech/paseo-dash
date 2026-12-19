@@ -33,6 +33,12 @@ export const CLARIFICATION_MAX = 4000;
  */
 const branchChoice = z.enum(["continue", "fresh"]).optional();
 
+/**
+ * For a released run whose chat can still be continued and whose branch has unmerged work: "new" starts
+ * a new run anyway. Without it the start is refused and offers the chat.
+ */
+const chatChoice = z.enum(["new"]).optional();
+
 export const uiStartCheckRpc = defineRpc({
   name: "ui.start-check",
   input: z.object({
@@ -44,6 +50,7 @@ export const uiStartCheckRpc = defineRpc({
     /** Check the rest of the start past the tasks it waits for, as "Start anyway" would. */
     anyway: z.boolean().default(false),
     branch: branchChoice,
+    chat: chatChoice,
   }),
   output: z.object({
     title: z.string(),
@@ -111,6 +118,19 @@ export const uiStartCheckRpc = defineRpc({
         cannot_continue: z.string(),
       })
       .nullable(),
+    /**
+     * With an error about it: the previous run's chat can still be continued and its branch holds work
+     * no trunk has. `commits` is -1 when git could not count them (the PR/MR is open).
+     */
+    chat: z
+      .object({
+        chat_id: z.string(),
+        state: z.string(),
+        branch: z.string(),
+        commits: z.number().int(),
+        pr: z.object({ label: z.string(), url: z.string() }).optional(),
+      })
+      .nullable(),
     error: z.string(),
   }),
 });
@@ -133,6 +153,8 @@ export const uiStartRpc = defineRpc({
     start_past: z.array(z.string().trim().min(1)).max(20).default([]),
     /** What the person chose for an existing branch the confirmation showed. */
     branch: branchChoice,
+    /** "new": the person chose a new run although the previous run's chat can be continued. */
+    chat: chatChoice,
     /** The hashes of the instruction parts the confirmation showed; a start refuses when they changed since. */
     seen: z.array(hash).max(8),
     /** What the person adds to the instructions; it is kept in the task's `## Clarifications`. */

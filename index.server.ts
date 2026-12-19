@@ -271,8 +271,8 @@ export default function contribute(server: PluginServerContext) {
   server.handle(uiTasksCreateRpc, started((input) => createTask(ctx, input, "dashboard")));
   server.handle(
     uiStartRpc,
-    started(({ task, profile, mode, effort, model, start_past, seen, clarification, shown, branch }) =>
-      startTask(ctx, { task, profile }, { startPast: start_past, seen, mode, effort, model, clarification, shown, branch }),
+    started(({ task, profile, mode, effort, model, start_past, seen, clarification, shown, branch, chat }) =>
+      startTask(ctx, { task, profile }, { startPast: start_past, seen, mode, effort, model, clarification, shown, branch, chat }),
     ),
   );
   server.handle(tasksContinueRpc, started((input) => continueTask(ctx, input)));
