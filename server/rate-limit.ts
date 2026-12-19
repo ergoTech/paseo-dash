@@ -80,6 +80,10 @@ export type UsageReading = { resetsAt: Date; window: string } | { unavailable: s
 
 const USAGE_TIMEOUT_MS = 5_000;
 
+/** Where OpenCode Go's windows can be read when Paseo's usage report does not have them (they share one allowance across Go models). */
+const GO_LIMITS_HINT = (provider: string) =>
+  provider === "opencode" || provider.startsWith("opencode-") ? "; OpenCode Go's five-hour, weekly and monthly limits are shared by its models and shown in its Console: https://opencode.ai/console/go" : "";
+
 /**
  * What Paseo's usage report says of `provider` (the provider part of `claude/claude-opus-5-5`): the
  * latest reset of a window used up, `clear` when the report has the provider with nothing used up,
@@ -97,9 +101,9 @@ export async function readUsage(paseo: PaseoApi | undefined, provider: string, n
       }),
     ])) as { providers?: { providerId?: string; status?: string; error?: string | null; windows?: { label?: string; usedPct?: number | null; resetsAt?: string | null }[] }[] };
     const own = (read.providers ?? []).filter((p) => p.providerId === provider || p.providerId?.split("/")[0] === provider);
-    if (!own.length) return { unavailable: `the usage report has no ${provider || "provider of the agent"}` };
+    if (!own.length) return { unavailable: `the usage report has no ${provider || "provider of the agent"}${GO_LIMITS_HINT(provider)}` };
     const usable = own.filter((p) => p.status === "available");
-    if (!usable.length) return { unavailable: own[0]!.error || `the usage report of ${provider} is ${own[0]!.status ?? "unknown"}` };
+    if (!usable.length) return { unavailable: `${own[0]!.error || `the usage report of ${provider} is ${own[0]!.status ?? "unknown"}`}${GO_LIMITS_HINT(provider)}` };
     let latest: { resetsAt: Date; window: string } | undefined;
     for (const p of usable) {
       for (const w of p.windows ?? []) {
