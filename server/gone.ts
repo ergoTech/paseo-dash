@@ -89,6 +89,8 @@ export interface GoneStep {
   record: boolean;
   /** The delivery stage the step stands at (delivery's `stage`). */
   stage: DeliveryStage;
+  /** The card's own work merged, as the step counts it: PR/MR labels; empty when none is confirmed. */
+  merged: string[];
   links: { label: string; url: string }[];
 }
 
@@ -233,6 +235,7 @@ export function classifyGone(input: GoneInput): GoneStep {
     since: run?.activityAt ?? task.run_started ?? "",
     record: Boolean(run),
     stage: found.stage ?? reading?.stage ?? "in_work",
+    merged: landed,
     links: [...qaLinks, ...forge.filter((link) => !qaLinks.some((qa) => qa.url === link.url))],
   };
 }

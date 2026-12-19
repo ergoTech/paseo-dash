@@ -15,6 +15,7 @@ import type { CommandRunner } from "../tracker/forge.ts";
 import { getTaskWithRuns, listInbox, listTasks, planStart, readRoadmap, releaseCheck, startCheck } from "./reads.ts";
 import { setup } from "./testing.ts";
 import { readProfiles, readTaskText, updateTasks } from "./batch.ts";
+import { readHolds, releaseTasks } from "./holds.ts";
 import { reconcile } from "./reconcile.ts";
 import { startCandidates } from "./candidates.ts";
 import { readyReview } from "./ready-review.ts";
@@ -107,6 +108,8 @@ function client(ctx: WriteContext, forge: CommandRunner = async () => ({ code: 1
     "tasks.ready-review": (i) => readyReview(ctx, i),
     "tasks.profiles": (i) => readProfiles(ctx, i),
     "tasks.update-many": (i) => updateTasks(ctx, i),
+    "tasks.holds": (i) => readHolds(ctx, i),
+    "tasks.release-many": (i) => releaseTasks(ctx, i),
   };
   const contracts = new Map<string, PluginRpcContract>(OPERATIONS.map((op) => [op.contract.name, op.contract]));
   return {
@@ -131,7 +134,9 @@ test("God Mode drives the plugin: reads, a low-risk action twice, task events re
   try {
     const catalog = await pluginReadOn(daemon, {});
     assert.ok(catalog.text.includes(`- ${PLUGIN_NAME} (dashboard): `), catalog.text);
-    assert.equal(catalog.data.plugins[0].reads.length + catalog.data.plugins[0].actions.length, 36);
+    // God Mode keeps at most 40 operations of a plugin: every one of ours reaches its catalog.
+    assert.ok(OPERATIONS.length <= 40, `${OPERATIONS.length} operations`);
+    assert.equal(catalog.data.plugins[0].reads.length + catalog.data.plugins[0].actions.length, OPERATIONS.length);
     assert.equal(catalog.data.plugins[0].skipped, undefined, "nothing dropped");
 
     const overview = await pluginReadOn(daemon, { plugin: "dashboard" });
@@ -689,6 +694,38 @@ test("God Mode reads and acts through JOBBY-YV2QS's operations, refusals include
     assert.equal(reconciled.data.result.error, "", reconciled.text);
     const delivery = await read("delivery", { task: "TST-FX001" });
     assert.equal(delivery.data.result.stage, "in_work", delivery.text);
+  } finally {
+    s.stop();
+  }
+});
+
+test("God Mode reads the holds and asks before release_tasks, with the read-back from holds; the answer says each card", async (t) => {
+  const gm = await godMode();
+  if (!gm.paseo) return t.skip(gm.why);
+  const { pluginReadOn, pluginActionOn } = gm.paseo;
+  const s = await setup();
+  const daemon = client(s.ctx);
+  const secret = "test-secret";
+  try {
+    const catalog = (await pluginReadOn(daemon, {})).data.plugins[0];
+    const action = catalog.actions.find((a: { id: string }) => a.id === "release_tasks");
+    assert.deepEqual([action.risk, action.asks_first], ["disruptive", true], JSON.stringify(action));
+    assert.ok(catalog.reads.some((r: { id: string }) => r.id === "holds"));
+
+    const holds = await pluginReadOn(daemon, { plugin: "dashboard", operation: "holds", args: {} });
+    const row = holds.data.result.holds.find((h: { id: string }) => h.id === "TST-RD002");
+    assert.deepEqual([row.class, row.to, row.automatic], ["other_mac", "", false], holds.text);
+
+    const items = [{ task: "TST-RD002", to: "todo", revision: row.revision }];
+    const release = { plugin: "dashboard", operation: "release_tasks", args: { items, key: "gm-release-0001" }, secret };
+    const asked = await pluginActionOn(daemon, release);
+    assert.equal(asked.data.outcome, "needs_confirmation", asked.text);
+    assert.match(asked.data.confirm_text, /^Release: 1 card: TST-RD002 in_progress → todo\. Refused: none\. Agents: no agent on this Mac is at work in them; those on anna-mbp stop once they sync; chats and workspaces stay\. Release them\?/);
+    assert.equal(s.task("TST-RD002")!.run_ended, undefined, "nothing before the yes");
+    const ran = await pluginActionOn(daemon, { ...release, confirmation: asked.data.confirmation });
+    assert.equal(ran.data.outcome, "done", ran.text);
+    assert.deepEqual(ran.data.result.items.map((i: { result: string }) => i.result), ["applied"]);
+    assert.equal(s.task("TST-RD002")!.status, "todo");
   } finally {
     s.stop();
   }

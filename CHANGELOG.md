@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+### A dry run of the holds and a batch release (JOBBY-5SZHP)
+
+- New God Mode read `holds` (`tasks.holds`) lists every live run, 20 per page, with counts per class:
+  `dangling`, `failed`, `chat_closed`, `gone_merged`, `gone_unmerged`, `other_mac`, `live`. For each run
+  it gives the evidence, the proposed release (`to`), the step, and whether Paseo Dash does it by
+  itself (`automatic`: only a dangling run this Mac has the record of, while Settings → Runs left open
+  is on). It also gives a `revision` of the hold's status, run and class. A
+  hold whose agent is gone takes its class and step from the agent-gone reading (JOBBY-4WBAW). The
+  read writes nothing.
+- New God Mode action `release_tasks` (`tasks.release-many`, `disruptive`, asks first) releases up
+  to 25 runs. Each item carries its task, `to` and the `revision` that holds gave it; the call carries
+  an idempotency key. Each card goes the same way as `release_task`: the agent stops, the chat and
+  workspace stay. Each item answers `applied`, `already`, `refused` or `unknown`. A stale revision is
+  refused and nothing of it is written. A retry with the same key says `already` and writes nothing
+  twice (checkpoint `hold-releases.json`). Its read-back is `holds` with the same `items`.
+- `meta.describe` grows from 26,125 to 27,799 bytes, and its ceiling goes from 25.6 to 27.2 KiB. The
+  plugin now describes 40 operations, God Mode's limit. The `holds` page on the large plan is 8,600
+  bytes and has its own budget.
+
 
 ### Holds whose agent is gone, read by their evidence (JOBBY-4WBAW)
 

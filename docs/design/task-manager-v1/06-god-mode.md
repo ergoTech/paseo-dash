@@ -46,8 +46,9 @@ sequenceDiagram
 
 ## Operations
 
-Thirty-six operations: twenty-one reads, fifteen actions. God Mode keeps at most 40; a small set also keeps the
-catalog ChatGPT reads on every call short.
+Forty operations: twenty-three reads, seventeen actions. God Mode keeps at most 40 and drops the rest
+(`over the limit of 40 operations`), so a new operation now needs another merged into an existing one
+first; a small set also keeps the catalog ChatGPT reads on every call short.
 
 | id | kind | method | risk / asks | target | outcome | untrusted |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -60,6 +61,7 @@ catalog ChatGPT reads on every call short.
 | `start_candidates` | read | `tasks.start-candidates` | | | `error` | yes |
 | `ready_review` | read | `tasks.ready-review` | | | `error` | yes |
 | `tasks_profiles` | read | `tasks.profiles` | | | `error` | yes |
+| `holds` | read | `tasks.holds` | | | `error` | yes |
 | `task_result` | read | `tasks.result` | | | `error` | yes |
 | `roadmap` | read | `roadmap.get` | | | `error` | yes |
 | `inbox` | read | `inbox.list` | | | `error` | yes |
@@ -81,6 +83,7 @@ catalog ChatGPT reads on every call short.
 | `start_tasks` | action | `tasks.start-set` | `outward`, **asks first**; `low`, runs at once, while this machine starts without asking | `start_tasks_check` → start_now, after, not_started, agents, instructions (none while it runs at once) | `ok`, `error` | |
 | `resume_task` | action | `autopilot.resume-task` | `outward`, **asks first**, also while this machine starts without asking ([below](#resuming-a-paused-task)) | `resume_check` → title, paused, then | `ok`, `error` | |
 | `release_task` | action | `tasks.release` | `disruptive`, **asks first** | `release_check` → title, held_by, host, since | `ok`, `error` | |
+| `release_tasks` | action | `tasks.release-many` | `disruptive`, **asks first** ([below](#holds-and-releasing-them-in-a-batch)) | `holds` with `items` → releases, refused, agents | `ok`, `error` | |
 | `accept_task` | action | `tasks.release`, fixed `to: "done"` | `disruptive`, **asks first** | `accept_check` → title, result, held_by, host, since, agent | `ok`, `error` | |
 | `send_back` | action | `tasks.send-back` | `low`, runs at once | | `ok`, `error` | |
 | `create_milestone` | action | `milestones.create` | `low` | | `ok`, `error` | |
@@ -855,6 +858,24 @@ fields: none, the whole answer
 
 A task whose run has no PR/MR answers `pr: ""` with no `error`.
 
+**`holds`**: every live run, its class and evidence and the release it proposes, a dry run
+(`server/api/holds.ts`, [above](#holds-and-releasing-them-in-a-batch)). With `items`, also the
+read-back of `release_tasks`, which is its target.
+
+```ts
+input:  { space?: string; offset?: number;
+          items?: { task: string; to: "todo" | "canceled" | "done"; revision: string }[] }   // 1–25
+output: { counts: Record<"dangling" | "failed" | "chat_closed" | "gone_merged" | "gone_unmerged" | "other_mac" | "live", number>;
+          total: number;
+          holds: { id: string; title: string; status: string; class: string;
+                   host: string; since: string; evidence: string;
+                   to: "" | "todo" | "done" | "canceled"; next: string;
+                   automatic: boolean; revision: string }[];       // 20 a page
+          next_offset: number;                                    // 0 on the last page
+          releases: string; refused: string; agents: string;      // "" without items
+          error: string }
+```
+
 **`release_check`**: who holds a task's live run. The target of `release_task`.
 
 ```ts
@@ -1144,6 +1165,52 @@ time, two after errors, and a brief past 1,200 characters could not be read whol
   characters with `next_cursor`, `truncated` and the file's `revision`; a part asked against another
   revision is refused. `task` stays compact and says `brief_chars` when its brief is cut.
 
+### Holds and releasing them in a batch
+
+Decided 2026-12-18 (JOBBY-5SZHP, P0.3 of the JOBBY-GN666 audit): before any batch write on hung cards
+the user sees what would change, and a release of many cards is idempotent, so a retry makes no
+duplicate and a stale read makes no wrong write.
+
+- `holds` is the dry run. It lists every live run of the spaces (or of `space`), 20 per page from
+  `offset`, with the counts of every class. Each hold has a `class`, in the order the list takes:
+  - `dangling`: a done or canceled card whose run was left open;
+  - `failed`: its agent failed;
+  - `chat_closed`: its agent is gone and its chat can be continued;
+  - `gone_merged` or `gone_unmerged`: its agent is gone, with or without the card's own work merged;
+  - `other_mac`: another machine's run;
+  - `live`: an agent launching, at work or waiting.
+
+  Each hold also has `evidence` (one line, at most 200 characters), `to` (the release it proposes, ""
+  for none) and `next` (the step). `automatic` says whether Paseo Dash applies that release by itself:
+  only a dangling run this Mac has the record of, while its switch (Settings → Runs left open) is on,
+  when `server/dangling-release.ts` ends it. With the switch off, `next` says to turn it on or to
+  release it. `holds` always reads a hold whose agent is gone through `server/gone.ts`, whatever this
+  Mac's agent-gone switch is; `overview`, `task`, `delivery` and `reconcile` say the same step once
+  that switch is on. Nothing is released by itself: `gone_merged` proposes `done` only when
+  nothing else is left. `gone_unmerged` proposes `todo` only once the forge was read and showed no
+  work of it standing. `revision` is the hold's as read: its status, run, run end and class, so work
+  merged after the dry run makes a release planned from it stale. `holds` writes nothing.
+- `release_tasks` releases up to 25 holds. Each item names a task, its `to` and the `revision` holds
+  gave it. The call carries an idempotency `key`. Each card is released the way `release_task` does
+  it (D23): the hold ends, the status becomes `to`, an agent at work on this Mac stops, its chat and
+  workspace stay. An agent on another Mac stops once that Mac syncs, except on a release to done.
+  It is `disruptive` and asks first. Its target is `holds` with the same `items`: `releases` (the
+  number of cards first, then each), `refused` and `agents` are the read-back, each at most 200
+  characters.
+- A paired client can call any RPC, so the guards are in the handler. On the first call with a key
+  every item's revision is read again before anything is written. A stale one is `refused` and
+  nothing of it is written; so are an unknown task, a task with no live run, and a task named twice.
+  Each release then names the run and the status as read (`expect_status`), so the plan refuses it if
+  the card moved meanwhile. The key's checkpoint on this Mac (`hold-releases.json`) holds each item's
+  run, status and result. It is written before the plan is touched and again after. Each item answers
+  `applied`, `already`, `refused` or `unknown`. `already` covers two cases: an earlier call with this
+  key released it, or the run had ended since. `unknown` means the release is queued while the plan
+  syncs. Calling again with the same key and items writes only what is left and says `already` for
+  what was delivered. An item whose queued release landed meanwhile stops its agent then, and `after`
+  is the status the card has. The same key with other items is refused. Spaces are written one after
+  another, each waiting at most 20 seconds, as in `update_tasks`: a batch over several busy spaces can
+  outlast Paseo's 30 seconds, and its retry with the same key finishes it.
+
 ### Reconcile, start candidates and delivery
 
 - `reconcile` lists open tasks whose work a merged PR/MR holds (03-model.md, Merged work). A PR/MR
@@ -1348,6 +1415,21 @@ output: { ok: boolean; id: string; status: string; error: string;
           agent: string }   // "its agent on this Mac is stopped; its chat stays", "… stops once that machine syncs", or why not
 target: { read: "release_check", args: { task: "task" }, show: ["title", "held_by", "host", "since"] }
 confirmText: "Release «{target.title}», held by {target.held_by} on {target.host} since {target.since}, and set it to {to}. Their agent is stopped; its chat stays."
+```
+
+**`release_tasks`** (`disruptive`, asks first): up to 25 releases, each as `release_task`
+([above](#holds-and-releasing-them-in-a-batch)).
+
+```ts
+input:  { items: { task: string; to: "todo" | "canceled" | "done"; revision: string }[];   // 1–25
+          key: string }                                    // idempotency key, 8–80 characters
+output: { ok: boolean; key: string;
+          counts: { applied: number; already: number; refused: number; unknown: number };
+          items: { task: string; id: string; result: "applied" | "already" | "refused" | "unknown";
+                   before: string; after: string; agent: string; error: string }[];
+          error: string }
+target: { read: "holds", args: { items: "items" }, show: ["releases", "refused", "agents"] }
+confirmText: "Release: {target.releases}. Refused: {target.refused}. Agents: {target.agents}. Release them?"
 ```
 
 **`accept_task`** (`disruptive`, asks first): accept the work of a task in review and mark it

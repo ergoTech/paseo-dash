@@ -56,6 +56,8 @@ const EXAMPLES: Record<string, Record<string, unknown>> = {
   resume_task: { task: "LAC-7K3QX" },
   start_tasks: { tasks: ["LAC-7K3QX", "LAC-5RT2M"] },
   release_task: { task: "force 2FA", to: "todo" },
+  holds: { space: "LAC", offset: 20 },
+  release_tasks: { items: [{ task: "LAC-7K3QX", to: "done", revision: "0f3a9c2b1d4e5f60" }, { task: "LAC-5RT2M", to: "todo", revision: "1a2b3c4d5e6f7081" }], key: "release-2026-12-19-1" },
   accept_task: { task: "TOTP contract" },
   send_back: { task: "LAC-5RT2M", comment: "Name the recovery-code endpoint as in the API guide." },
   create_milestone: { title: "Release 2.4", due: "2026-12-15" },
