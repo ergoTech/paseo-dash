@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+### Live in one pass, and the acceptance card (JOBBY-74H8N)
+
+- Live opens with **Needs you**, **Working** and one **Review** section. Review lists the cards in
+  review (each with "Evidence" on request: what covers it, its PR/MRs, open criteria, the next step)
+  and, under "Before starting", the earlier "Review before starting" read of the open cards. A card
+  is listed once: one Needs you lists is left out of the review list, and one the review list shows
+  is left out of "Before starting". Nothing
+  else changed in what it reads or does.
+- Waiting on QA / CI and deploy / Agent work, What can start, the managed queue, the autopilot,
+  Events, Recap and "In Paseo, not on the plan" are folded to one row each, with the status and the
+  counts they already read. "Open" shows the section as it was, with its buttons. History is last.
+- A task in review shows "To accept" under its actions: its PR/MRs, the latest CI/tests and QA as
+  `task.view` and `tasks.delivery` have them, the acceptance lines still open, the one next step
+  `tasks.delivery` gives, and screenshot links only when the agent's handoff or last message
+  carries one. A result no read carries reads `unknown`, never a pass. No server read, rule or
+  RPC changed.
+
 ### A dry run of the holds and a batch release (JOBBY-5SZHP)
 
 - New God Mode read `holds` (`tasks.holds`) lists every live run, 20 per page, with counts per class:

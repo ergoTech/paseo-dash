@@ -5,7 +5,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Text, View } from "react-native";
 import { MAX_QUEUE_STARTS, type QueueAction, queuePreviewRpc, queueReadRpc, queueSetRpc } from "../shared/managed-queue.ts";
-import { Button, Chip, ItemRow, REFRESH_MS, Section, type Styles } from "./common.tsx";
+import { Button, Chip, FoldSection, ItemRow, REFRESH_MS, type Styles } from "./common.tsx";
 import { useShow } from "./nav.ts";
 
 type Theme = PluginScreenProps["theme"];
@@ -79,7 +79,11 @@ export function ManagedQueueSection({ space, styles, theme }: { space?: string; 
       />
     ));
   return (
-    <Section title={`Managed queue · ${picked ? `${picked.space}/${picked.project}` : ""} · ${r?.state ?? "…"}`} styles={styles}>
+    <FoldSection
+      title="Managed queue"
+      summary={[picked ? `${picked.space}/${picked.project}` : "", r?.state ?? "reading…", r ? `${next.length} next` : "", r ? `${owner.length} need you` : "", r?.hold ? `holds: ${r.hold}` : ""].filter(Boolean).join(" · ")}
+      styles={styles}
+    >
       {error ? <Text style={styles.error}>{error}</Text> : null}
       {data.paused ? <Text style={styles.error}>{data.paused}</Text> : null}
       {projects.length > 1 ? (
@@ -115,7 +119,7 @@ export function ManagedQueueSection({ space, styles, theme }: { space?: string; 
       {r?.started.slice(0, 5).map((s) => (
         <ItemRow key={`${s.task}:${s.at}`} glyph="working" title={s.title} note={`started by the queue · ${s.task} · ${new Date(s.at).toLocaleString()}`} onPress={() => show.task(s.task, { title: s.title })} theme={theme} styles={styles} />
       ))}
-    </Section>
+    </FoldSection>
   );
 }
 

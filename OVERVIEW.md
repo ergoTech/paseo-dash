@@ -11,8 +11,8 @@ Starting a task creates a worktree workspace on a task branch and an agent whose
 - A board per plan, the first screen on desktop: drafts, tasks ready to start, blocked, running, in review and done as columns. Drag a draft to accept it or a task back to the drafts, and drag to set the order; on a phone the same moves are buttons.
 - A metro map per plan: each repository a line, each release a column, each cross-repository feature an interchange, each task a station. Features and lines open into their own views.
 - Tasks (on desktop), Inbox, Live (running work, with what needs you first), Roadmap, Projects, and People and labels tabs. With several plans, one Paseo Dash row shows the work of all of them.
-- Live's "Review before starting": per open card of a space or project what is covered already (confirmed by its own merged PR/MR and ticked acceptance, partly, or only a possible match), what remains, and which task holds the most others back. It changes nothing.
-- The task screen with its brief, checklist, run, and a Result block for reviewing the pull or merge request and accepting or sending back the work.
+- Live's Review section, under "Before starting": per open card of a space or project what is covered already (confirmed by its own merged PR/MR and ticked acceptance, partly, or only a possible match), what remains, and which task holds the most others back. It changes nothing.
+- The task screen with its brief, checklist, run, a "To accept" card for work in review (PR/MRs, CI, QA, open criteria, next step) and a Result block for reviewing the pull or merge request and accepting or sending back the work.
 - A sidebar row with the count of what needs you, Command Center items, a panel for the task of the current workspace, and cards in the agent's timeline.
 - Work started directly in Paseo, outside the plan, listed per line, and a workspace can be tracked as a task.
 - Each plan repository also gets a generated `ROADMAP.md` with tables and Mermaid charts, and Obsidian Bases views, for people without Paseo.

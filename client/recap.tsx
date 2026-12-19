@@ -4,7 +4,7 @@ import { useState } from "react";
 import { Text, View } from "react-native";
 import type { Glyph } from "../shared/map.ts";
 import { RECAP_KINDS, RECAP_MAX_LIMIT, type RecapEvent, type RecapKind, recapRpc } from "../shared/recap.ts";
-import { Button, Chip, ItemRow, Section, type Styles } from "./common.tsx";
+import { Button, Chip, FoldSection, ItemRow, type Styles } from "./common.tsx";
 import { clock } from "./events.tsx";
 import { useShow } from "./nav.ts";
 
@@ -81,7 +81,7 @@ export function RecapSection({ space, spaces, theme, styles }: { space: string; 
   const events = all ? (data?.events ?? []) : (data?.events ?? []).slice(0, SHOWN);
   const counts = RECAP_KINDS.filter((kind) => data?.counts[kind]).map((kind) => `${data!.counts[kind]} ${SAID[kind]}`);
   return (
-    <Section title={`Recap · ${data && !data.error ? data.total : "–"}`} styles={styles}>
+    <FoldSection title="Recap" summary={data && !data.error ? [`${data.total} in the last ${PERIODS.find((p) => p.days === days)?.label ?? `${days} days`}`, ...counts].join(" · ") : "reading…"} styles={styles}>
       <View style={[styles.row, { flexWrap: "wrap", gap: 6 }]}>
         {PERIODS.map((period) => (
           <Chip
@@ -120,6 +120,6 @@ export function RecapSection({ space, spaces, theme, styles }: { space: string; 
       {data?.more && (all || data.events.length <= SHOWN) ? (
         <Text style={styles.muted}>{`${data.total - data.events.length} more not listed: pick a shorter period.`}</Text>
       ) : null}
-    </Section>
+    </FoldSection>
   );
 }
