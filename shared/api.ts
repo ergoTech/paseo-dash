@@ -999,6 +999,112 @@ export const updateTasksRpc = defineRpc({
   }),
 });
 
+// ---------------------------------------------------------------- holds: a dry run and a batch release (JOBBY-5SZHP)
+
+/**
+ * What a live run stands as, for `tasks.holds` (server/api/holds.ts), in the order the read lists them:
+ * a run left open on a done or canceled task; the agent failed; its chat closed and can go on; its
+ * agent gone with work of the card merged, or without; another machine's run; an agent at work.
+ */
+export const HOLD_CLASSES = ["dangling", "failed", "chat_closed", "gone_merged", "gone_unmerged", "other_mac", "live"] as const;
+export type HoldClass = (typeof HOLD_CLASSES)[number];
+
+/** Holds one page of `tasks.holds` lists; the counts cover them all. */
+export const HOLDS_PAGE = 20;
+
+const releaseItem = z.object({
+  task: name(),
+  to: z.enum(["todo", "canceled", "done"]),
+  revision: z.string().trim().min(1).max(40),
+});
+const releaseItems = z.array(releaseItem).min(1).max(BATCH_MAX);
+
+export const tasksHoldsInput = z.object({
+  space,
+  offset: z.number().int().min(0).max(100_000).optional(),
+  /** release_tasks' items: the answer also reads them back (`releases`, `refused`, `agents`). */
+  items: releaseItems.optional(),
+});
+
+const holdCounts = z.object(Object.fromEntries(HOLD_CLASSES.map((c) => [c, z.number().int()])) as Record<HoldClass, z.ZodNumber>);
+
+/**
+ * Every live run of the spaces, with its class, the evidence, the release it proposes (`to`, "" for
+ * none) and whether Paseo Dash applies that release by itself (`automatic`: only a run of this Mac
+ * left open on a done or canceled task, under its switch). `revision`: of the hold as read, for
+ * release_tasks. With `items`, also the read-back of release_tasks: each release, each refusal (each
+ * at most 200 characters) and what becomes of the agents; empty without them. Writes nothing.
+ */
+export const tasksHoldsRpc = defineRpc({
+  name: "tasks.holds",
+  input: tasksHoldsInput,
+  output: z.object({
+    counts: holdCounts,
+    total: z.number().int(),
+    holds: z.array(
+      z.object({
+        id: z.string(),
+        title: z.string(),
+        status: z.string(),
+        class: z.enum(HOLD_CLASSES),
+        /** The machine that holds it, and since when. */
+        host: z.string(),
+        since: z.string(),
+        /** One line: what became of the agent and what the card shows. */
+        evidence: z.string(),
+        to: z.enum(["", "todo", "done", "canceled"]),
+        /** The step, also when nothing is to be released. */
+        next: z.string(),
+        automatic: z.boolean(),
+        revision: z.string(),
+      }),
+    ),
+    /** The offset of the next page; 0 on the last. */
+    next_offset: z.number().int(),
+    /** "ERG-1 in_progress → todo; ERG-2 stays done, its run ends"; "none" when no item would be released. */
+    releases: z.string(),
+    refused: z.string(),
+    agents: z.string(),
+    error: z.string(),
+  }),
+});
+
+export const releaseTasksInput = z.object({
+  items: releaseItems,
+  key: z.string().trim().min(8).max(80).describe("Idempotency key"),
+});
+
+/**
+ * Releases up to BATCH_MAX live runs, each as release_task does: the hold ends, the status becomes
+ * `to`, the agent of this Mac stops, its chat and workspace stay (D23). Each item answers applied,
+ * already (an earlier call with this key, or someone, ended that run), refused (unknown task, no live
+ * run, named twice, or changed since its revision was read: nothing written) or unknown (queued while
+ * the plan syncs: call again with the same key). A checkpoint per key on this Mac keeps a retry from
+ * writing anything twice.
+ */
+export const releaseTasksRpc = defineRpc({
+  name: "tasks.release-many",
+  input: releaseTasksInput,
+  output: z.object({
+    ok: z.boolean(),
+    key: z.string(),
+    counts: z.object({ applied: z.number().int(), already: z.number().int(), refused: z.number().int(), unknown: z.number().int() }),
+    items: z.array(
+      z.object({
+        task: z.string(),
+        id: z.string(),
+        result: z.enum(["applied", "already", "refused", "unknown"]),
+        before: z.string(),
+        after: z.string(),
+        /** What became of the run's agent, as release_task says it. */
+        agent: z.string(),
+        error: z.string(),
+      }),
+    ),
+    error: z.string(),
+  }),
+});
+
 export const TEXT_SECTIONS = ["brief", "acceptance", "handoff", "clarifications", "notes"] as const;
 
 export const taskTextInput = taskRef.extend({

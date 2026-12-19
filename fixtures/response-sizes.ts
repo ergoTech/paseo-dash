@@ -7,7 +7,7 @@ import { writeLargePlan } from "./large-plan.ts";
 
 /**
  * What ChatGPT reads from this plugin on the large plan, in UTF-8 bytes of the JSON a handler returns
- * (`tasks_query`: a search, its rows with quotes and what else it names),
+ * (`tasks_query`: a search, its rows with quotes and what else it names; `holds`: the first page of the dry run of every live run),
  * and what any agent's plan tools cost it: `plan_tools` is the JSON of their MCP tool list, `plan_find`
  * the text of a search that fills a whole page (server/agent-tools/plan.ts).
  * The code measured comes from `codeRoot`, so the same plan goes through another checkout too
@@ -19,7 +19,7 @@ import { writeLargePlan } from "./large-plan.ts";
  * prints the sizes as JSON, for the checkout given or this one.
  */
 
-export const RESPONSES = ["meta.describe", "overview", "tasks", "tasks_query", "task", "plan_tools", "plan_find"] as const;
+export const RESPONSES = ["meta.describe", "overview", "tasks", "tasks_query", "task", "holds", "plan_tools", "plan_find"] as const;
 export type ResponseName = (typeof RESPONSES)[number];
 export type ResponseSizes = Record<ResponseName, number>;
 
@@ -85,6 +85,15 @@ export async function measureResponseSizes(codeRoot: string = THIS_CHECKOUT): Pr
     const task = await getTaskWithRuns(ctx, { task: largest.id });
     if (task.error || task.runs_error) throw new Error(`task ${largest.id} did not read: ${task.error || task.runs_error}`);
 
+    // A checkout from before tasks.holds has none: 0, which the table shows as new.
+    const holdsApi = (await load("server/api/holds.ts").catch(() => undefined)) as typeof import("../server/api/holds.ts") | undefined;
+    let holds = 0;
+    if (holdsApi) {
+      const page = holdsApi.readHolds(ctx, {});
+      if (page.error || page.holds.length === 0) throw new Error(`holds did not read the plan: ${page.error || "no holds"}`);
+      holds = bytes(page);
+    }
+
     // A checkout from before the plan tools has none: 0, which the table shows as new.
     const plan = await load("server/agent-tools/plan.ts").catch(() => undefined) as typeof import("../server/agent-tools/plan.ts") | undefined;
     let planTools = 0;
@@ -105,6 +114,7 @@ export async function measureResponseSizes(codeRoot: string = THIS_CHECKOUT): Pr
       tasks: bytes(tasks),
       tasks_query: bytes(tasksQuery),
       task: bytes(task),
+      holds,
       plan_tools: planTools,
       plan_find: planFind,
     };

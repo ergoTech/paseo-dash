@@ -44,6 +44,7 @@ import { type CreatedBy, startNew } from "../auto-start.ts";
 import { localHost, localRun, PRIORITY_ORDER, priorityRank, spokenTime, tasksOf } from "./view.ts";
 import { rankOps, type RankPosition } from "./rank.ts";
 import { mergeReadings, readingsRefusal, withKnownEvidence } from "../qa-cards.ts";
+import type { RunRecord } from "../runner/runs.ts";
 
 /**
  * The plan's writes (06-god-mode.md, Actions). Each validates what it names, turns the request into
@@ -943,20 +944,28 @@ export async function releaseTask(ctx: WriteContext, input: RpcInput<typeof task
   const outcomes = await record(ctx, space, [op]);
   const reason = refusal(outcomes.get(op.op_id));
   if (reason) return fail(reason, task);
-  // The run is over: its agent stops (D23); its chat and workspace stay, archived by a separate button.
-  let agent = "";
+  const agent = await stopReleased(ctx, task, run, input.to);
+  return { ok: true, id: task.id, status: input.to, agent, error: "" };
+}
+
+/**
+ * After a release was written: the run is over, so its agent stops (D23); its chat and workspace stay,
+ * archived by a separate button. What became of the agent, said; release_task and release_tasks alike.
+ */
+export async function stopReleased(ctx: WriteContext, task: Pick<Task, "run_host">, run: RunRecord | undefined, to: "todo" | "canceled" | "done"): Promise<string> {
   if (run?.agentId && run.activity !== "stopped") {
     // Bounded, so the answer stays inside Paseo's 30 s with the write before it; a slower stop goes on.
     const stopping = ctx.dashboard.stopAgentOf(run);
     let timer: ReturnType<typeof setTimeout> | undefined;
     const failed = await Promise.race([stopping, new Promise<undefined>((resolve) => (timer = setTimeout(resolve, STOP_WAIT_MS, undefined)))]);
     clearTimeout(timer);
-    agent = failed === undefined ? "its agent on this Mac is being stopped; its chat stays" : failed ? `its agent could not be stopped: ${failed}` : "its agent on this Mac is stopped; its chat stays";
-  } else if (!run && task.run_host && task.run_host !== localHost()) {
-    // Another machine cannot tell a release to done from a merge, so it stops only todo and canceled.
-    agent = input.to === "done" ? `its agent on ${task.run_host} keeps running; stop it in its chat if it should` : `its agent on ${task.run_host} stops once that machine syncs`;
+    return failed === undefined ? "its agent on this Mac is being stopped; its chat stays" : failed ? `its agent could not be stopped: ${failed}` : "its agent on this Mac is stopped; its chat stays";
   }
-  return { ok: true, id: task.id, status: input.to, agent, error: "" };
+  if (!run && task.run_host && task.run_host !== localHost()) {
+    // Another machine cannot tell a release to done from a merge, so it stops only todo and canceled.
+    return to === "done" ? `its agent on ${task.run_host} keeps running; stop it in its chat if it should` : `its agent on ${task.run_host} stops once that machine syncs`;
+  }
+  return "";
 }
 
 // ---------------------------------------------------------------- tasks.archive-workspace

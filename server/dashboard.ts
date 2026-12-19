@@ -33,6 +33,7 @@ import { MergedTracker, type MergedTrackerOptions } from "./tracker/merged.ts";
 import { type CardPrOptions, type CardPrReading, CardPrTracker, notAllMerged } from "./tracker/card-prs.ts";
 import { WebHosts } from "./tracker/web-host.ts";
 import { BatchStore } from "./api/batch.ts";
+import { HoldReleaseStore } from "./api/holds.ts";
 import { WaitProbe } from "./wait.ts";
 import { ChatProbe } from "./chats.ts";
 import { OutsideChats, type OutsideChatsOptions } from "./outside-chats.ts";
@@ -205,6 +206,8 @@ export class Dashboard {
   seen: SeenStore | undefined;
   /** update_tasks' checkpoints per idempotency key (server/api/batch.ts); owner only. */
   batches: BatchStore | undefined;
+  /** release_tasks' checkpoints per idempotency key (server/api/holds.ts); owner only. */
+  holdReleases: HoldReleaseStore | undefined;
   /** Task events of this machine's runs (server/events.ts). */
   events: EventStore | undefined;
   /** This machine's Laconote URLs, key and imports; owner only. */
@@ -573,6 +576,7 @@ export class Dashboard {
     }
     this.seen = new SeenStore(join(this.dataDir, "seen.json"));
     this.batches = new BatchStore(this.dataDir);
+    this.holdReleases = new HoldReleaseStore(this.dataDir);
     if (this.seen.movedAside) this.warnings.push(`the record of seen instructions could not be read and was moved to ${this.seen.movedAside}`);
     this.laconote = new LaconoteStore(this.dataDir);
     for (const aside of this.laconote.movedAside) this.warnings.push(`a Laconote settings file could not be read and was moved to ${aside}`);

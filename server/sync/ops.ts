@@ -571,7 +571,7 @@ function apply(ws: Workspace, plan: Plan, op: Operation, now: string): Outcome {
       if (task.run_id !== op.run_id || !hasLiveRun(task)) {
         return { status: "refused", reason: `the run of ${op.id} you meant to release is no longer its live run` };
       }
-      // An automatic release of a run left open on a done or canceled task names the status it saw: a card moved since is not overwritten.
+      // A release that names the status it saw (a run left open on a done or canceled task, release_tasks): a card moved since is not overwritten.
       if (op.expect_status && task.status !== op.expect_status) return { status: "refused", reason: `${op.id} is now ${task.status}, not ${op.expect_status}` };
       return edit(ws, loaded, now, (document) => {
         setField(document, "run_ended", op.at);

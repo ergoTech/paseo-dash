@@ -52,6 +52,10 @@ import {
   tasksProfilesRpc,
   updateTasksInput,
   updateTasksRpc,
+  releaseTasksInput,
+  releaseTasksRpc,
+  tasksHoldsInput,
+  tasksHoldsRpc,
 } from "../shared/api.ts";
 import { projectsCreateCheckRpc, projectsCreateInput, projectsCreateRpc } from "../shared/new-project.ts";
 import { overviewInput, overviewRpc } from "../shared/overview.ts";
@@ -237,6 +241,17 @@ export const OPERATIONS: OperationSpec[] = [
     title: "Profiles and models of tasks",
     description: "Next start's profile, model, effort per task, apart from the running agent's; revision for update_tasks.",
     input: tasksProfilesInput,
+    outcome: READ_OUTCOME,
+    untrusted: true,
+  },
+  {
+    id: "holds",
+    kind: "read",
+    contract: tasksHoldsRpc,
+    title: "Live runs and what releasing them would do",
+    description:
+      "Dry run, writes nothing. Per live run: class (dangling: done/canceled, run open; failed; chat_closed; gone_merged, gone_unmerged: agent gone; other_mac; live), evidence, to: proposed release (empty: none), next, automatic: Paseo Dash does it itself, revision for release_tasks. items: release_tasks' read-back.",
+    input: tasksHoldsInput,
     outcome: READ_OUTCOME,
     untrusted: true,
   },
@@ -494,6 +509,19 @@ export const OPERATIONS: OperationSpec[] = [
     confirmText:
       "Release «{target.title}», held by {target.held_by} on {target.host} since {target.since}, and set it to {to}. Their agent is stopped; its chat stays.",
     target: { read: "release_check", args: { task: "task" }, show: ["title", "held_by", "host", "since"] },
+    outcome: ACTION_OUTCOME,
+  },
+  {
+    id: "release_tasks",
+    kind: "action",
+    contract: releaseTasksRpc,
+    title: "Release a set of tasks",
+    description:
+      "Up to 25 live runs, each as release_task. Per item task, to, revision from holds; a new key. Say confirm_text; the user's yes in this chat confirms it. Say each result; unknown: call again with the same key.",
+    input: releaseTasksInput,
+    risk: "disruptive",
+    confirmText: "Release: {target.releases}. Refused: {target.refused}. Agents: {target.agents}. Release them?",
+    target: { read: "holds", args: { items: "items" }, show: ["releases", "refused", "agents"] },
     outcome: ACTION_OUTCOME,
   },
   {
