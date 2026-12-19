@@ -1,5 +1,5 @@
 import type { RpcInput, RpcOutput } from "@getpaseo/plugin";
-import type { PluginHostProps } from "@getpaseo/plugin/client";
+import type { PluginHostProps, PluginScreenProps } from "@getpaseo/plugin/client";
 import { useRpc } from "@getpaseo/plugin/client";
 import { ExternalLink, Modal, useToast } from "@getpaseo/plugin/client/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -90,6 +90,46 @@ export function WaitsFor({ rows, onOpen, busy, styles, theme }: { rows: WaitRow[
 type StartCheck = (input: RpcInput<typeof uiStartCheckRpc>) => Promise<RpcOutput<typeof uiStartCheckRpc>>;
 type BranchChoice = "continue" | "fresh";
 type Existing = NonNullable<RpcOutput<typeof uiStartCheckRpc>["existing"]>;
+type ContinuableChat = NonNullable<RpcOutput<typeof uiStartCheckRpc>["chat"]>;
+
+/**
+ * The previous run's chat can still be continued and its branch holds work no trunk has (JOBBY-8DE2P):
+ * a new run would redo it, so the start offers the chat first. "Start a new run anyway" is the
+ * person's explicit choice.
+ */
+function ContinueChatChoice({ chat, error, busy, onOpenChat, onNewRun, styles, theme }: {
+  chat: ContinuableChat;
+  error: string;
+  busy: boolean;
+  onOpenChat?: () => void;
+  onNewRun: () => void;
+  styles: Styles;
+  theme: Theme;
+}) {
+  const pr = chat.pr;
+  return (
+    <View style={{ gap: 6 }}>
+      <Text style={styles.error}>{error}</Text>
+      <Text style={styles.muted}>{`Chat ${chat.chat_id} is ${chat.state}; ${chat.branch} has ${chat.commits < 0 ? "work" : `${chat.commits} commit${chat.commits === 1 ? "" : "s"}`} no trunk has.`}</Text>
+      {pr ? (
+        <View style={[styles.row, { flexWrap: "wrap", gap: 4 }]}>
+          <Text style={styles.muted}>Open:</Text>
+          {isWebUrl(pr.url) ? (
+            <ExternalLink href={pr.url}>
+              <Text style={[styles.text, { color: theme.colors.accent }]}>{pr.label}</Text>
+            </ExternalLink>
+          ) : (
+            <Text style={styles.text}>{pr.label}</Text>
+          )}
+        </View>
+      ) : null}
+      <View style={[styles.row, { flexWrap: "wrap" }]}>
+        {onOpenChat ? <Button label="Open the chat" disabled={busy} onPress={onOpenChat} styles={styles} /> : null}
+        <Button label="Start a new run anyway" ghost disabled={busy} onPress={onNewRun} styles={styles} />
+      </View>
+    </View>
+  );
+}
 
 /**
  * The planned branch exists and no run of the task made it (03-model.md, Branch names): where it is,
@@ -146,9 +186,9 @@ const START_GC_MS = 60_000;
  * refreshes both (`useRefresh`). The start sends, or checks against its own decision, every row of
  * the facts the dialog showed.
  */
-const startFacts = (check: StartCheck, task: string, branch?: BranchChoice, agent: { profile?: string; model?: string } = {}) => ({
-  queryKey: ["dashboard-start", task, branch ?? "", agent.profile ?? "", agent.model ?? ""],
-  queryFn: () => check({ task, anyway: true, ...(branch ? { branch } : {}), ...(agent.profile ? { profile: agent.profile } : {}), ...(agent.model ? { model: agent.model } : {}) }),
+const startFacts = (check: StartCheck, task: string, branch?: BranchChoice, agent: { profile?: string; model?: string } = {}, chat?: "new") => ({
+  queryKey: ["dashboard-start", task, branch ?? "", agent.profile ?? "", agent.model ?? "", chat ?? ""],
+  queryFn: () => check({ task, anyway: true, ...(branch ? { branch } : {}), ...(chat ? { chat } : {}), ...(agent.profile ? { profile: agent.profile } : {}), ...(agent.model ? { model: agent.model } : {}) }),
   staleTime: START_STALE_MS,
   gcTime: START_GC_MS,
 });
@@ -192,10 +232,13 @@ export function StartDialog({
   onClose,
   onStarted,
   onOpenTask,
+  navigation,
   styles,
   theme,
 }: {
   task: string;
+  /** Opens a chat in Paseo; without it the chat is named but not opened from here. */
+  navigation?: PluginScreenProps["navigation"];
   /** The task's title, shown while its facts are read. */
   title?: string;
   open: boolean;
@@ -215,6 +258,8 @@ export function StartDialog({
   const [anyway, setAnyway] = useState(false);
   /** What the person chose for an existing branch no run of the task made; undefined until asked. */
   const [branch, setBranch] = useState<BranchChoice | undefined>();
+  /** "new": the person chose a new run although the previous run's chat can be continued. */
+  const [chat, setChat] = useState<"new" | undefined>();
   /** A mode picked here; undefined keeps the one the profile, the space or the provider gives. */
   const [mode, setMode] = useState<string | undefined>();
   /** An effort picked here; undefined keeps the profile's, the task's pick or the model's default. */
@@ -228,11 +273,12 @@ export function StartDialog({
   const [clarification, setClarification] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const facts = useQuery({ ...startFacts(check, current, branch, { profile, model }), enabled: open });
+  const facts = useQuery({ ...startFacts(check, current, branch, { profile, model }, chat), enabled: open });
   const switchTo = (id: string) => {
     setCurrent(id);
     setAnyway(false);
     setBranch(undefined);
+    setChat(undefined);
     setMode(undefined);
     setEffort(undefined);
     setProfile(undefined);
@@ -270,6 +316,7 @@ export function StartDialog({
         ...(shownEffort ? { effort: shownEffort } : {}),
         start_past: anyway ? f.blocked_ids : [],
         ...(branch ? { branch } : {}),
+        ...(chat ? { chat } : {}),
         seen: f.parts.map((p) => p.hash),
         clarification,
         // The facts may be up to a minute old: the start refuses if its own decision differs from them.
@@ -343,6 +390,16 @@ export function StartDialog({
             {f.error && !(blocked && !anyway) ? (
               f.existing ? (
                 <ExistingBranchChoice existing={f.existing} error={f.error} busy={busy} onChoose={setBranch} onMarkDone={() => void markDone()} styles={styles} theme={theme} />
+              ) : f.chat ? (
+                <ContinueChatChoice
+                  chat={f.chat}
+                  error={f.error}
+                  busy={busy}
+                  onOpenChat={navigation ? () => (onClose(), navigation.openAgent({ agentId: f.chat!.chat_id })) : undefined}
+                  onNewRun={() => setChat("new")}
+                  styles={styles}
+                  theme={theme}
+                />
               ) : (
                 <Text style={styles.error}>{f.error}</Text>
               )
@@ -351,6 +408,12 @@ export function StartDialog({
               <View style={[styles.row, { flexWrap: "wrap" }]}>
                 <Text style={[styles.muted, { flex: 1 }]}>{branch === "continue" ? "Continuing on the existing branch, as you chose." : "On a fresh branch, as you chose."}</Text>
                 <Button label="Choose again" ghost disabled={busy} onPress={() => setBranch(undefined)} styles={styles} />
+              </View>
+            ) : null}
+            {chat && !f.error ? (
+              <View style={[styles.row, { flexWrap: "wrap" }]}>
+                <Text style={[styles.muted, { flex: 1 }]}>A new run, as you chose; the previous run's chat stays open.</Text>
+                <Button label="Choose again" ghost disabled={busy} onPress={() => setChat(undefined)} styles={styles} />
               </View>
             ) : null}
             {!f.error && !(blocked && !anyway) ? (

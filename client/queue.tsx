@@ -122,6 +122,7 @@ export function AutopilotSection({ styles, theme }: { styles: Styles; theme: The
 
 /** How Live names each group of start_candidates. */
 const GROUP_TITLES: Record<(typeof CANDIDATE_GROUPS)[number], string> = {
+  outside_chat: "A chat outside the dashboard works on it",
   agent: "For an agent now",
   check: "A person says first (label reads like a person's)",
   decision: "Waits for a decision",

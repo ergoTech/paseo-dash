@@ -396,6 +396,37 @@ the person chooses:
 God Mode's `start_check` and `start_task` carry no such choice: they refuse with what the branch
 holds and what the person can do (mark the task done, or start it in Paseo Dash).
 
+### Work the plan does not know of (JOBBY-8DE2P, 2026-12-18)
+
+The plan's claim records only runs the dashboard started. JOBBY-GN666 was done by a session started
+outside it: the card stayed `todo`, `start_candidates` called it ready, and Start next, `start_tasks`
+or the autopilot could have started a second run of the same work. A start therefore also asks Paseo
+on this Mac (nothing is stored; a listing is reused for 2 s at most). Two checks, both before anything
+is claimed, both made by every start path (`planStart`: `start_check`, `start_task`, `start_plan`,
+`start_tasks`, the dashboard's confirmation, Start next, Start ready tasks, the autopilot and the
+managed queue):
+
+- **A chat outside the dashboard works on the card.** An agent of this Mac's Paseo that is not
+  archived, whose title, whose workspace's name or whose branch names the card's id (either case, a
+  whole word; a branch slug like `task/lac-7k3qx-fix-x` counts; `_` reads as `-`), and that the
+  dashboard did not start: no `dashboard` label, no run in `runs.json`, and no sub-agent of either.
+  The card is no candidate (`start_candidates` group `outside_chat`, the chat named in `reason`) and
+  every start refuses it, naming the chat. There is no override: continue in that chat, or archive it
+  (or rename it, if it only mentions the card), and the card starts. Only this Mac's daemon is asked,
+  so another Mac's chat is not seen; the claim stays the last barrier between Macs (D24 is unchanged).
+  When Paseo's agents cannot be listed the start is refused ("cannot tell"), never guessed; the
+  candidates then say they did not check chats.
+- **The previous run left a chat that can be continued, and unmerged work.** A task whose released run
+  was on this Mac, whose agent is not archived and not working (idle, closed or in error), and whose
+  branch has commits that no trunk has (`git rev-list --count origin/<trunk>..<tip>` over the local
+  and origin's tips; or its latest PR/MR is open when git cannot count) is not started anew: the start
+  offers that chat (`chat_id`, `commits`, PR/MR) and creates no run. The dashboard's confirmation shows
+  **Open the chat** and **Start a new run anyway**; the latter sends `chat: "new"` and the start goes
+  on as it always did, in the previous run's workspace. God Mode, the autopilot and the queue have no
+  such choice. An archived or gone chat, a merged branch, a branch with nothing new, or a run of
+  another Mac's changes nothing. `start_candidates` reads only the plan and Paseo's list, not git, so
+  it does not show this one: `start_check` does.
+
 ## Statuses
 
 ### Task
@@ -467,8 +498,14 @@ Four rules keep a live run's status from flapping or getting stuck:
 - **Activity is not status.** Working, waiting and needs-input change only the run's activity; an
   agent's `working` report never moves the status.
 - **Backwards is a person.** Only a person moves a live run back (`review` → `in_progress`), or ends it
-  early with a confirmed release. The one exception is a start that failed before Paseo was asked for
-  its agent: it releases itself back to `todo`, since nothing runs under it.
+  early with a confirmed release. The exceptions are starts that
+  failed before an agent existed under the run: one that failed before Paseo was asked for its agent,
+  and one where Paseo refused the agent and none of the run's label exists (a plugin's open hook
+  failing, say; JOBBY-C8RMX). Each releases itself back to `todo` through the run's ordinary release,
+  since nothing runs under it; the failure event keeps the error text and the autopilot pauses its
+  flag so it does not start again in a loop. An agent that exists and then fails keeps its claim, as
+  does a usage limit (D24): the first turn starts before the run knows its agent, so a failure there
+  cannot be told from one during work.
 
 **In progress with no run (unheld).** A task in `in_progress` with no live run (no `run_id`, or a
 `run_ended` already written) is held by nothing: a session outside the dashboard, a hub merging the
@@ -479,8 +516,7 @@ is no run to end. Its status does not change by itself either; a person decides 
 **Start**, which claims it for a new run exactly as a `todo` task is claimed, with the same branch
 check (a task without `run_id` meets an existing branch of its planned name as one that never ran
 does, see [Branch names](#branch-names); one with an ended run continues as after a release). The
-autopilot never starts it. A start that fails before Paseo is asked for its agent releases it to
-`todo`, not back to `in_progress`. Review with no live run stays what it was: work up for the owner's
+autopilot never starts it. A start that fails before Paseo is asked for its agent, or where Paseo refuses the agent and none exists, releases it to `todo`, not back to `in_progress`. Review with no live run stays what it was: work up for the owner's
 test, closed by accepting it.
 
 **Done or canceled with a run left open (dangling).** A hub that set `done` by hand left `run_id` with no

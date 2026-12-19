@@ -47,3 +47,25 @@ export type OtherChat = z.output<typeof otherChat>;
 
 /** How many sub-agents of one run, and chats naming one task, a read lists. */
 export const CHATS_LISTED = 5;
+
+/**
+ * A chat of this Mac's Paseo the dashboard did not start that works on a task (JOBBY-8DE2P): it is not
+ * archived and its title, its workspace's name or its branch names the task. `matched` says which.
+ * Such a chat holds the task like a run does, though the plan records nothing of it.
+ */
+export const OUTSIDE_MATCHES = ["title", "workspace", "branch"] as const;
+export const outsideChat = z.object({
+  chat_id: z.string(),
+  title: z.string(),
+  state: z.enum(SUB_AGENT_STATES),
+  workspace: z.string(),
+  branch: z.string(),
+  matched: z.array(z.enum(OUTSIDE_MATCHES)),
+});
+export type OutsideChat = z.output<typeof outsideChat>;
+
+/** A chat as a sentence names it: `«title» (working; named by its branch task/x-1)`. */
+export function outsideChatText(chat: OutsideChat): string {
+  const by = chat.matched.map((m) => (m === "title" ? "its title" : m === "workspace" ? `its workspace «${chat.workspace}»` : `its branch ${chat.branch}`)).join(" and ");
+  return `chat «${chat.title || "untitled"}» (${chat.state.replace("_", " ")}; the task is named by ${by})`;
+}
