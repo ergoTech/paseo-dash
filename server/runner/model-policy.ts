@@ -8,7 +8,7 @@ import { openQuestion } from "../auto-start.ts";
  * - localized: more lines or a longer brief, nothing uncertain or risky → Sonnet 5.5, effort high;
  * - complex: no acceptance criteria, an open question in the brief, many acceptance lines, or a title
  *   or label naming uncertain or risky work (architecture, more than one repository, migration,
- *   security, research or a spike, audit, rewrite, concurrency) → Opus 5.5, effort high.
+ *   security, authentication, research or a spike, audit, rewrite, concurrency) → Opus 5.5, effort high.
  *
  * Risk words count only in the title and labels: briefs cite their sources ("per the research of
  * ERG-X", `05-architecture.md`, "no DB migrations"), which a word search cannot tell from the work
@@ -67,6 +67,8 @@ const RISKY: [RegExp, string][] = [
   [/migrat|міграц|миграц/i, "a migration"],
   [/security|vulnerab|безпек|вразлив|безопасн|уязвим/i, "security"],
   [/research|investigat|\bspike|дослід|исследов|спайк/i, "research"],
+  // Authentication work (the owner's rule, 2026-12-19). Not "authorization": it also names file and API access.
+  [/authenticat|\boauth\b|автентифікац|аутентифікац|аутентификац/i, "authentication"],
   [/audit|аудит/i, "an audit"],
   [/\brewrite|redesign|переписа|перепроєкт|перепроект/i, "a rewrite"],
   [/race condition|concurren|deadlock|конкурентн/i, "concurrency"],

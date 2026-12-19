@@ -203,7 +203,7 @@ test("a space's start template is used, with unknown placeholders left as writte
 });
 
 test("a profile without a model, and this Mac's default, run with the provider's default model", async () => {
-  const s = await setup({ profiles: [{ id: "p2", name: "Free", provider: "codex", modeId: "auto-review" }], providers: ["claude-work"] });
+  const s = await setup({ profiles: [{ id: "p2", name: "Free", provider: "codex", modeId: "auto-review" }], providers: ["claude-work", "codex"] });
   try {
     await startTask(s.ctx, { task: "TST-FX001", profile: "free" });
     const run = s.dashboard.runs!.byTask("TST-FX001")!;
@@ -233,7 +233,7 @@ test("without a profile mode a start passes the provider's declared default mode
   // Claude declares auto, Codex auto-review (the fake's snapshot); Codex's own "auto" is another mode.
   // This Mac's default mode (auto, Claude's) comes before the provider's default.
   assert.deepEqual(await modeOf({ providers: ["claude"] }), { provider: "claude/claude-default", modeId: "auto", said: "Auto mode (auto, this Mac's default)" });
-  assert.deepEqual(await modeOf({ profiles: [{ id: "p2", name: "Free", provider: "codex" }], providers: ["claude"] }, "Free"), {
+  assert.deepEqual(await modeOf({ profiles: [{ id: "p2", name: "Free", provider: "codex" }], providers: ["claude", "codex"] }, "Free"), {
     provider: "codex/codex-default",
     modeId: "auto-review",
     said: "Auto-review (auto-review, the provider's default)",
@@ -257,7 +257,7 @@ test("without a profile mode a start passes the provider's declared default mode
 });
 
 test("the mode a person picks wins, then the profile's, then the space's where the provider has it, then this Mac's, then the provider's", async () => {
-  const s = await setup({ profiles: [{ id: "p2", name: "Free", provider: "codex" }], providers: ["claude"] });
+  const s = await setup({ profiles: [{ id: "p2", name: "Free", provider: "codex" }], providers: ["claude", "codex"] });
   try {
     const space = s.sync().plan.space!;
     const offered = await uiStartCheck(s.ctx, { task: "TST-FX001", anyway: false });

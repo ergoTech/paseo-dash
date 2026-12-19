@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+### OpenCode in the model routing (pilot, off unless a profile names it)
+
+- A start on a profile whose provider is off or unavailable in Paseo (the OpenCode provider is off on
+  this Mac) is refused with the reason and "Settings → Providers"; before, `start_check` read as fine.
+  No other provider or model is used instead.
+- OpenCode's `google/*` models (billed to a Gemini API key, the paid API) are never offered, and a
+  profile, a pick or a default that names one is refused.
+- OpenCode Go models say in the confirmation that their quota is unknown here and shared; free
+  `opencode/*` models say they are for public or synthetic material. A limit hold names the Console for
+  the Go windows.
+- The Claude pick treats a title or label naming authentication as a complex task (Opus 5.5 high).
+- `node scripts/opencode-preflight.ts`: a read-only check of OpenCode on this Mac that fails on an
+  environment credential or a `google/*` model and prints no account or key.
+- New `docs/model-routing.md`: the routing rules, the Go profile candidates, LM Studio and Google
+  limits, the smoke state and the comparison plan. The Claude auto-pick and every default are unchanged.
+
 ### Live in one pass, and the acceptance card (JOBBY-74H8N)
 
 - Live opens with **Needs you**, **Working** and one **Review** section. Review lists the cards in
