@@ -1,6 +1,7 @@
 import type { RpcOutput } from "@getpaseo/plugin";
 import type { PluginScreenProps } from "@getpaseo/plugin/client";
 import { useRpc } from "@getpaseo/plugin/client";
+import { AcceptanceBrief } from "./acceptance.tsx";
 import { DeliverySection } from "./delivery.tsx";
 import { ExternalLink, Markdown, useToast } from "@getpaseo/plugin/client/ui";
 import { useQuery } from "@tanstack/react-query";
@@ -146,6 +147,7 @@ export function TaskDetail({
           </View>
           <Chats view={t} navigation={navigation} styles={styles} />
           <TaskActions view={t} action={action} onCover={setCovered} onOpenTask={(task) => show.task(task)} navigation={navigation} styles={styles} theme={theme} />
+          {t.status === "review" ? <AcceptanceBrief view={t} styles={styles} theme={theme} /> : null}
           {t.run ? (
             <Section title="Run" styles={styles}>
               <Text style={styles.text}>{t.run.activity || `held by ${t.run.by} on ${t.run.host}`}</Text>

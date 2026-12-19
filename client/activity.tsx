@@ -5,7 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { type ActiveWorkspace, activityRpc, activityTrackRpc, type PastWorkspace } from "../shared/activity.ts";
-import { Button, REFRESH_MS, SpaceTag, type Styles } from "./common.tsx";
+import { Button, FoldSection, REFRESH_MS, SpaceTag, type Styles } from "./common.tsx";
 import { Field, useRefresh } from "./forms.tsx";
 import { useShow } from "./nav.ts";
 
@@ -257,5 +257,18 @@ export function SpaceActivity({ space, navigation, theme, styles }: { space: str
         </View>
       ))}
     </View>
+  );
+}
+
+/** Live's "In Paseo, not on the plan", folded to its count of open workspaces. */
+export function SpaceActivityFold({ space, navigation, theme, styles }: { space: string; navigation: Navigation; theme: Theme; styles: Styles }) {
+  const read = useRpc(activityRpc);
+  // The same query as SpaceActivity's: one read for both.
+  const query = useQuery({ queryKey: ["dashboard", "activity", space, ""], queryFn: () => read({ space: space || undefined }), refetchInterval: REFRESH_MS });
+  const open = (query.data?.projects ?? []).reduce((sum, p) => sum + p.active.length, 0);
+  return (
+    <FoldSection title="In Paseo, not on the plan" summary={query.data ? `${open} open workspace${open === 1 ? "" : "s"} outside the plan` : "reading…"} styles={styles}>
+      <SpaceActivity space={space} navigation={navigation} theme={theme} styles={styles} />
+    </FoldSection>
   );
 }

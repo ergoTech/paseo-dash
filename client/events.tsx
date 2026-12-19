@@ -6,7 +6,7 @@ import { Text, View } from "react-native";
 import { spaceOfId } from "../shared/across.ts";
 import { eventsListRpc, eventsSeenRpc, type TaskEvent } from "../shared/events.ts";
 import type { Glyph } from "../shared/map.ts";
-import { Button, ItemRow, REFRESH_MS, Section, type Styles } from "./common.tsx";
+import { Button, FoldSection, ItemRow, REFRESH_MS, type Styles } from "./common.tsx";
 import { useRefresh } from "./forms.tsx";
 import { useShow } from "./nav.ts";
 import { PLUGIN_NAME } from "../shared/edition.ts";
@@ -59,8 +59,9 @@ export function EventsSection({ space, spaces, theme, styles, navigation }: {
   const events = (data?.events ?? []).filter((event) => history || event.unread);
   const unseen = history ? 0 : (data?.unread ?? 0) - events.length;
   return (
-    <Section
-      title={`Events · ${data ? `${data.unread} unread` : "–"}`}
+    <FoldSection
+      title="Events"
+      summary={data ? `${data.unread} unread` : "reading…"}
       styles={styles}
       trailing={
         <View style={[styles.row, { gap: 4 }]}>
@@ -90,7 +91,7 @@ export function EventsSection({ space, spaces, theme, styles, navigation }: {
         </View>
       ))}
       {unseen > 0 ? <Text style={styles.muted}>{`${unseen} older unread not shown; "Mark read" marks them read too.`}</Text> : null}
-    </Section>
+    </FoldSection>
   );
 }
 

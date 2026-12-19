@@ -1,7 +1,7 @@
 import type { PluginHostProps } from "@getpaseo/plugin/client";
 import { useRpc } from "@getpaseo/plugin/client";
 import { useQuery } from "@tanstack/react-query";
-import { type ReactNode, useMemo } from "react";
+import { type ReactNode, useMemo, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import type { Glyph } from "../shared/map.ts";
 import { overviewRpc } from "../shared/overview.ts";
@@ -229,6 +229,33 @@ export function Section({ title, styles, children, trailing }: { title: string; 
         {trailing}
       </View>
       {children}
+    </View>
+  );
+}
+
+/**
+ * A section folded to one compact row: its title, then `summary` (the status and counts the section
+ * already reads), and a button that opens it. The body is what the section shows unfolded, with all
+ * its actions; `trailing` goes with the body. The fold is the screen's, not remembered: Live opens
+ * with its queues, autopilot and history folded.
+ */
+export function FoldSection({ title, summary, styles, children, trailing, open: initial = false }: { title: string; summary: string; styles: Styles; children: ReactNode; trailing?: ReactNode; open?: boolean }) {
+  const [open, setOpen] = useState(initial);
+  return (
+    <View style={{ gap: 8 }}>
+      <View style={[styles.row, { justifyContent: "space-between" }]}>
+        <View style={{ flex: 1, gap: 2 }}>
+          <Text accessibilityRole="header" style={styles.heading}>
+            {title}
+          </Text>
+          {summary ? <Text style={styles.muted}>{summary}</Text> : null}
+        </View>
+        <View style={[styles.row, { gap: 4 }]}>
+          {open ? trailing : null}
+          <Button label={open ? "Fold" : "Open"} accessibilityLabel={`${open ? "Fold" : "Open"} ${title}`} ghost onPress={() => setOpen(!open)} styles={styles} />
+        </View>
+      </View>
+      {open ? children : null}
     </View>
   );
 }

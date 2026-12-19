@@ -11,7 +11,7 @@ import { type Glyph, mapRpc, type MetroMap } from "../shared/map.ts";
 import { tasksSendBackRpc, uiRoadmapRpc } from "../shared/ui.ts";
 import { type NeedsKind, overviewRpc, workingMark } from "../shared/overview.ts";
 import { useChanges } from "./changes.ts";
-import { Button, Chip, ItemRow, LineBadge, LiveStrip, Mark, REFRESH_MS, Section, SpaceTag, type Styles, Tabs, Toggle, useStyles } from "./common.tsx";
+import { Button, Chip, FoldSection, ItemRow, LineBadge, LiveStrip, Mark, REFRESH_MS, Section, SpaceTag, type Styles, Tabs, Toggle, useStyles } from "./common.tsx";
 import { GLYPH_CHAR } from "./glyphs.ts";
 import { glyphStrip, MetroLegend, MetroView } from "./metro.tsx";
 import { MergeDialog, StatusDialog } from "./actions.tsx";
@@ -21,7 +21,7 @@ import { Here, type Inspector as InspectorContext, PeekHere, useArrival, useInsp
 import { CLOSED, current as onView, decode, encode, open, type Peek, type PeekState } from "./peek.ts";
 import { Inspector } from "./inspector.tsx";
 import { forTheme, isDark } from "./roadmap-theme.ts";
-import { ActivitySheet, SpaceActivity } from "./activity.tsx";
+import { ActivitySheet, SpaceActivityFold } from "./activity.tsx";
 import { Onboarding } from "./onboarding.tsx";
 import { ProjectsTab } from "./projects.tsx";
 import { LaconoteImport } from "./laconote.tsx";
@@ -34,7 +34,7 @@ import { PLUGIN_NAME } from "../shared/edition.ts";
 import { RankButtons } from "./rank.tsx";
 import { NeedCards } from "./reconcile.tsx";
 import { AutopilotSection, StartCandidatesSection, StartNextButton } from "./queue.tsx";
-import { ReadyReviewSection } from "./ready-review.tsx";
+import { ReviewSection } from "./ready-review.tsx";
 import { ManagedQueueSection } from "./managed-queue.tsx";
 import { BoardTab } from "./board.tsx";
 import { SyncControl } from "./sync.tsx";
@@ -556,30 +556,6 @@ function LiveTab({ space, spaces, theme, styles, navigation }: { space: string; 
         ))}
         {more(data?.needs_you.length ?? 0, data?.counts.needs_you)}
       </Section>
-      {QUEUES.map(({ title, count, of }) => {
-        const total = data?.counts[count] ?? 0;
-        if (!total) return null;
-        const items = data!.queue.filter((n) => (of as readonly string[]).includes(n.by));
-        return (
-          <Section key={count} title={`${title} · ${total}`} styles={styles}>
-            {items.map((n) => (
-              <NeedsRow
-                key={`${n.kind}:${n.task}`}
-                item={n}
-                who={n.who}
-                spaces={Boolean(spaces)}
-                active={shows(n.task)}
-                onOpen={() => openTask(n.task, n.title)}
-                onOpenCard={openTask}
-                navigation={navigation}
-                theme={theme}
-                styles={styles}
-              />
-            ))}
-            {more(items.length, total)}
-          </Section>
-        );
-      })}
       <Section title={`Working · ${data?.counts.running ?? "–"}`} styles={styles}>
         {data?.running.map((r) => (
           <View key={r.task} style={styles.row}>
@@ -600,34 +576,62 @@ function LiveTab({ space, spaces, theme, styles, navigation }: { space: string; 
         ))}
         {more(data?.running.length ?? 0, data?.counts.running)}
       </Section>
-      <Section title={`Review · ${data?.counts.review ?? "–"}`} styles={styles}>
-        {data?.review.map((r) => (
-          <ItemRow
-            key={r.task}
-            glyph="review"
-            space={tag(r.task)}
-            title={r.title}
-            note={[r.pr, r.since ? `in review ${ago(r.since)}` : ""].filter(Boolean).join(" · ")}
-            active={shows(r.task)}
-            onPress={() => openTask(r.task, r.title)}
-            theme={theme}
-            styles={styles}
-          />
-        ))}
-        {more(data?.review.length ?? 0, data?.counts.review)}
-      </Section>
+      {/* One section for review and acceptance: a card is listed once (04-ux.md, Live). */}
+      <ReviewSection
+        key={asked ?? ""}
+        space={asked}
+        inReview={data?.review ?? []}
+        total={data?.counts.review}
+        listedAbove={new Set((data?.needs_you ?? []).flatMap((n) => (n.task ? [n.task] : [])))}
+        tag={tag}
+        shows={shows}
+        onOpen={openTask}
+        ago={ago}
+        styles={styles}
+        theme={theme}
+      />
       <View style={styles.row}>
         <StartNextButton space={asked} styles={styles} theme={theme} />
       </View>
+      {/* What others do next, what could start, the queue and the autopilot: one folded row each, with its status. */}
+      <FoldSection
+        title="Waiting on others"
+        summary={data ? QUEUES.map(({ title, count }) => `${title} ${data.counts[count] ?? 0}`).join(" · ") : "reading…"}
+        styles={styles}
+      >
+        {QUEUES.map(({ title, count, of }) => {
+          const total = data?.counts[count] ?? 0;
+          if (!total) return null;
+          const items = data!.queue.filter((n) => (of as readonly string[]).includes(n.by));
+          return (
+            <Section key={count} title={`${title} · ${total}`} styles={styles}>
+              {items.map((n) => (
+                <NeedsRow
+                  key={`${n.kind}:${n.task}`}
+                  item={n}
+                  who={n.who}
+                  spaces={Boolean(spaces)}
+                  active={shows(n.task)}
+                  onOpen={() => openTask(n.task, n.title)}
+                  onOpenCard={openTask}
+                  navigation={navigation}
+                  theme={theme}
+                  styles={styles}
+                />
+              ))}
+              {more(items.length, total)}
+            </Section>
+          );
+        })}
+        {data && QUEUES.every(({ count }) => !data.counts[count]) ? <Text style={styles.muted}>Nobody else has a step to take.</Text> : null}
+      </FoldSection>
       <StartCandidatesSection space={asked} styles={styles} theme={theme} />
-      <ReadyReviewSection key={asked ?? ""} space={asked} styles={styles} theme={theme} />
       <ManagedQueueSection key={asked ?? ""} space={asked} styles={styles} theme={theme} />
       <AutopilotSection styles={styles} theme={theme} />
+      {/* History last. */}
       <EventsSection space={asked} spaces={Boolean(spaces)} theme={theme} styles={styles} navigation={navigation} />
       <RecapSection space={asked} spaces={Boolean(spaces)} theme={theme} styles={styles} />
-      <Section title="In Paseo, not on the plan" styles={styles}>
-        <SpaceActivity space={asked} navigation={navigation} theme={theme} styles={styles} />
-      </Section>
+      <SpaceActivityFold space={asked} navigation={navigation} theme={theme} styles={styles} />
     </ScrollView>
   );
 }

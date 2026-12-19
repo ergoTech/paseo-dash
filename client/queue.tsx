@@ -7,7 +7,7 @@ import { Text, View } from "react-native";
 import { autopilotReadRpc, autopilotSetRpc, tasksNextRpc, tasksStartReadyRpc } from "../shared/ui.ts";
 import { CANDIDATE_GROUPS, startCandidatesRpc } from "../shared/api.ts";
 import { Actions, StartDialog } from "./actions.tsx";
-import { Button, ItemRow, REFRESH_MS, Section, type Styles, Toggle } from "./common.tsx";
+import { Button, FoldSection, ItemRow, REFRESH_MS, type Styles, Toggle } from "./common.tsx";
 import { useRefresh } from "./forms.tsx";
 import { useShow } from "./nav.ts";
 
@@ -94,7 +94,11 @@ export function AutopilotSection({ styles, theme }: { styles: Styles; theme: The
   // A live run with no agent at work takes no place; its task still waits for the person (Needs you).
   const idle = a.runs.filter((r) => !r.holds_place).length;
   return (
-    <Section title={`Autopilot · ${a.running}/${a.max_running} runs at work here${idle ? ` · ${idle} more held with no agent at work` : ""}`} styles={styles}>
+    <FoldSection
+      title="Autopilot"
+      summary={[`${a.running}/${a.max_running} runs at work here`, idle ? `${idle} more held with no agent at work` : "", `${a.flags.length} switched on`, a.flags.some((f) => f.paused) ? "paused" : "", a.limit.until ? "waits for a usage limit" : ""].filter(Boolean).join(" · ")}
+      styles={styles}
+    >
       {a.error ? <Text style={styles.error}>{a.error}</Text> : null}
       {a.limit.until ? <Text style={styles.muted}>{`Starts wait for a usage limit until ${new Date(a.limit.until).toLocaleString()}: ${a.limit.source}`}</Text> : null}
       {a.flags.map((f) => (
@@ -116,7 +120,7 @@ export function AutopilotSection({ styles, theme }: { styles: Styles; theme: The
       {a.started.slice(0, 5).map((s) => (
         <ItemRow key={`${s.task}:${s.at}`} glyph="working" title={s.title} note={`started by the autopilot · ${s.task} · ${new Date(s.at).toLocaleString()}`} onPress={() => show.task(s.task, { title: s.title })} theme={theme} styles={styles} />
       ))}
-    </Section>
+    </FoldSection>
   );
 }
 
@@ -150,7 +154,7 @@ export function StartCandidatesSection({ space, styles, theme }: { space?: strin
     ? `${s.active} of ${s.max} places at work${s.launching ? ` (${s.launching} launching)` : ""} · ${s.free} free${s.stopped ? ` · ${s.stopped} stopped, holding none` : ""}${s.review ? ` · ${s.review} in review, holding none` : ""}`
     : "";
   return (
-    <Section title={`What can start · ${c.counts.agent ?? 0} for an agent`} styles={styles}>
+    <FoldSection title="What can start" summary={[`${c.counts.agent ?? 0} for an agent`, places, s.hold ? "start held" : ""].filter(Boolean).join(" · ")} styles={styles}>
       {c.error ? <Text style={styles.error}>{c.error}</Text> : null}
       {places ? <Text style={styles.muted}>{places}</Text> : null}
       {s.hold ? <Text style={styles.error}>{s.hold}</Text> : null}
@@ -173,7 +177,7 @@ export function StartCandidatesSection({ space, styles, theme }: { space?: strin
           />
         ))}
       <Text style={styles.muted}>{c.note}</Text>
-    </Section>
+    </FoldSection>
   );
 }
 
