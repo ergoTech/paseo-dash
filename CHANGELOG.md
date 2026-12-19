@@ -7,7 +7,8 @@
 - Live opens with **Needs you**, **Working** and one **Review** section. Review lists the cards in
   review (each with "Evidence" on request: what covers it, its PR/MRs, open criteria, the next step)
   and, under "Before starting", the earlier "Review before starting" read of the open cards. A card
-  is listed once: one Needs you lists, or the review list does, is left out of the rest. Nothing
+  is listed once: one Needs you lists is left out of the review list, and one the review list shows
+  is left out of "Before starting". Nothing
   else changed in what it reads or does.
 - Waiting on QA / CI and deploy / Agent work, What can start, the managed queue, the autopilot,
   Events, Recap and "In Paseo, not on the plan" are folded to one row each, with the status and the
