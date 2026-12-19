@@ -1,6 +1,7 @@
 # Model routing: who picks the model, and the OpenCode Go pilot
 
 Status of 2026-12-19. What is checked is marked as such; what is a hypothesis or not yet checked says so.
+Section 10 is the short summary of the first real benchmark: read it first.
 
 ## 1. Where each rule lives
 
@@ -142,3 +143,76 @@ model and case is a signal, not a verdict: say that in the table.
 Only as an option, off by default, and only for a task class where a Go model matched the control on
 several cases. It would be a second tier in `model-policy.ts` with its own reasons, never a silent
 replacement of the Claude pick, never a fallback when a quota is out. Not built.
+
+## 10. Summary of the first benchmark (2026-12-19) and what to do with it
+
+One run per model and case, on closed tasks of public Paseo Dash (base `5c5bbdd`, same brief, no git
+history of the solution, reference tests laid over the result afterwards), plus the owner's Pocket
+Router string task. Raw numbers: the benchmark report in the chat of that day; the table is here.
+
+| Case × model | Own tests | Reference tests | Time | Go meters (rolling / weekly / monthly) |
+|---|---|---|---|---|
+| PR #19 (behaviour removal) × GLM-5.3 | 887 tests, 0 failures | 25 of 29; the 4 failures are message wording the brief did not set; 29 of 29 with that suffix left out | 20 min | +36 / +14 / +7 (upper bound: another Go run overlapped) |
+| PR #19 × Qwen3.8 Max | not finished | — | stopped by us at 170 s | +15 / +6 / +3 in those 3 min (no other Go run) |
+| PR #21 (small fix) × GLM-5.3 Flash | 891 tests, 0 failures | 36 of 36 | 11 min | +8 / +3 / +1 |
+
+**What we can take into work**
+
+- GLM-5.3 Flash for small, clearly specified server fixes with tests, always with a review: it passed
+  every reference test but spread over 12 files where the reference touched 7.
+- GLM-5.3 for medium work where reading the code matters, knowing a run takes about 20 minutes and a
+  visible share of the weekly allowance.
+- Kimi K3.1 Pro as a candidate: it did the Pocket Router task in 18.5 min with 475 tests green, and
+  stopped to ask when the instructions did not allow a way out. Two of its wording changes were
+  rejected in review (see the next list), so it needs the review too. Not enough data for more.
+
+**What we cannot take**
+
+- Qwen3.8 Max as a default or for a long run: it burned the 5-hour window at about 5% a minute in
+  this agent loop (an extrapolation from 3 minutes: a 20-minute run is more than the whole window).
+  Only a short, single task after reading the meters.
+- Any automatic routing to Go models: no cell has more than one run, and none was checked on a task
+  where a model must stop and ask.
+- The Pocket Router head-to-head of Kimi against Sonnet: both agents worked in one directory, so
+  the diff is a mix and nothing can be attributed. Run such a comparison in one `git worktree` per
+  agent, from the same base, builds one after another.
+- Anything that needs "Use balance": the API does not show that switch, so the guard was the Go
+  meters (start only below 60%, stop at 85%). Keep it off in the Console.
+
+**Limits that surprised us (so we do not repeat the mistake)**
+
+- All Go sessions of one account share the same five-hour window, so a second session's run changes
+  the first one's numbers. Read the meters before and after, and never attribute a number to a model
+  when another Go run overlapped it.
+- Each window has its own `resetsAt` in the meters; read it instead of guessing when a window frees up.
+- A model's cost per minute differs several times between models: measure on a short slice first.
+
+**Haiku 5.5 medium on the task Sonnet 5.5 high did (Pocket Router strings, 2026-12-19)**
+
+Same prompt, same base `518208a`, a clean copy with history only up to the base and no remote, no
+branch with the solution. The reference is Sonnet's final result after the independent review.
+
+- Result: 45 new `app_` resources and one reused (reference: 44), 22 Kotlin files, 23 files
+  +97/−51 (reference 23 files +101/−53). 35 of the 45 texts are word for word the reference's, 6 differ
+  in capitalisation or a few words, 4 differ in key name or wording of the NFC line.
+- Checks (re-run by us without Gradle): the converter check and its tests pass, no `pr_` key with an iOS
+  word is used in main except the deliberate `pr_iphone_and_ipad`, no new text matches the iOS words, the
+  Kotlin diff changes only `R.string` lines. The agent reports `assembleDebug check` green with 475 unit
+  tests; we could not re-run Gradle (the machine's heavy-guard hook was blocking builds).
+- Time: 14.5 min including a wait for a free Gradle slot. Sonnet high took about an hour, of which about
+  50 min was waiting for the same slot, so the two times are not comparable.
+- Judgment: it left `pr_iphone_and_ipad` alone and asked the owner about the three decisions, but it
+  changed `pr_app_stores` to "App markets", the kind of meaning change the reviewer rejected in the
+  other agents' version. Its closing line used an obscene word: tone must be checked in a report.
+- Reading: for a mechanical, well specified swap Haiku medium comes close to Sonnet high for a fraction
+  of the cost; where a string's meaning has to be judged, a reviewer is still needed. One run, one task.
+
+**The month's decision and the next**
+
+- This month the paid OpenCode Go allowance is used for the candidates above, under the guard.
+- Next: the Claude side may need a cheaper tier. Haiku 5.5 is listed with efforts from `off` to
+  `max` (default medium). The idea is a tier below "clear" in `server/runner/model-policy.ts` for
+  tasks that need no thinking (a rename, a copy edit, a string swap with a test), with Sonnet staying
+  the floor for anything the policy calls clear today. It is not built: first the test below, then
+  a decision.
+
