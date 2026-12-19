@@ -240,7 +240,9 @@ export default function contribute(server: PluginServerContext) {
   server.handle(updateTasksRpc, started((input) => updateTasks(ctx, input)));
   // The dry run of the holds (also release_tasks' read-back) and a batch release of them (server/api/holds.ts).
   server.handle(tasksHoldsRpc, withChats((input) => readHolds(ctx, input)));
-  server.handle(releaseTasksRpc, started((input) => releaseTasks(ctx, input)));
+  // It classifies each item again, as holds did: it waits for the chats the same way, but briefly, to
+  // leave the writes and the agents' stops their time inside Paseo's 30 s.
+  server.handle(releaseTasksRpc, withChats((input) => releaseTasks(ctx, input), SHORT_WAIT_MS));
   server.handle(taskTextRpc, started((input) => readTaskText(ctx, input)));
   server.handle(startCandidatesRpc, started((input) => startCandidates(ctx, input)));
   server.handle(readyReviewRpc, withChats((input) => readyReview(ctx, input), SHORT_WAIT_MS));
