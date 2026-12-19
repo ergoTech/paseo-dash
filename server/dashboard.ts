@@ -49,6 +49,8 @@ import { ReleasePusher, type ReleasePusherOptions, ReleaseStore } from "./lacono
 import { UiPrefsStore } from "./ui-prefs.ts";
 import { checkGodModeFile } from "./godmode-settings.ts";
 import { checkDanglingReleaseFile, releaseDangling } from "./dangling-release.ts";
+import { checkGoneFile } from "./gone.ts";
+import { goneStartPass, shadowGone } from "./gone-pass.ts";
 import { checkPlanToolsFile, planToolsOn } from "./plan-tools-settings.ts";
 import { Reconciler, type ReconcilerOptions } from "./reconcile/reconciler.ts";
 import { checkRulesFile } from "./reconcile/rules.ts";
@@ -157,6 +159,8 @@ export class Dashboard {
   private timer: ReturnType<typeof setInterval> | undefined;
   private started: Promise<void> | undefined;
   private syncing = false;
+  /** Whether the agent-gone pass after the start ran (server/gone-pass.ts). */
+  private goneLooked = false;
   /** Spaces being disconnected: gone from `spaces`, and not connected again until that is over. */
   private readonly disconnecting = new Set<string>();
   /** Paseo's API, which arrives with the first RPC or hook (05-architecture.md, Lifecycle). */
@@ -580,6 +584,8 @@ export class Dashboard {
     if (godMode) this.warnings.push(`the ChatGPT settings could not be read and were moved to ${godMode}; starting without asking is off`);
     const danglingRelease = checkDanglingReleaseFile(this.dataDir);
     if (danglingRelease) this.warnings.push(`the switch for ending runs left open could not be read and was moved to ${danglingRelease}; it is off`);
+    const gone = checkGoneFile(this.dataDir);
+    if (gone) this.warnings.push(`the switch for holds whose agent is gone could not be read and was moved to ${gone}; it reads as shadow`);
     const planTools = checkPlanToolsFile(this.dataDir);
     if (planTools) this.warnings.push(`the plan tools' switch could not be read and was moved to ${planTools}; the plan tools are off`);
     const rules = checkRulesFile(this.dataDir);
@@ -674,6 +680,18 @@ export class Dashboard {
       }
       // With the plans fresh: the runs a hand edit left open on done tasks of this Mac end (only under its switch).
       await releaseDangling(this).catch((error: unknown) => console.error(`dashboard: ending left-open runs failed: ${String(error)}`));
+      // With the plans fresh: once after the start, this Mac's runs are looked over; then, in shadow, what the
+      // agent-gone switch would change is logged when it changes (server/gone-pass.ts). Runtime only.
+      if (this.paseo && !this.goneLooked) {
+        this.goneLooked = true;
+        void goneStartPass(this).catch((error: unknown) => console.error(`dashboard: agent-gone start pass failed: ${String(error)}`));
+      } else {
+        try {
+          shadowGone(this);
+        } catch (error) {
+          console.error(`dashboard: agent-gone shadow pass failed: ${String(error)}`);
+        }
+      }
       // With the plans fresh: what the autopilot may start now (server/autopilot.ts).
       await this.autopilot?.pass().catch((error: unknown) => console.error(`dashboard: autopilot pass failed: ${String(error)}`));
       // Not waited for: it asks the forges, and the next sync must not wait on them.

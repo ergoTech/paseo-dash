@@ -8,13 +8,17 @@ import { blockers, localHost, localRun, milestoneOf, prText, tasksOf } from "./a
 import type { SpaceSync } from "./sync/space-sync.ts";
 import { planProblems } from "./plan/load.ts";
 import { unreadCount } from "./events.ts";
-import { flat, needOf, partialNext, prLinks, runActivity, SYNC_NEXT, waitState } from "./needs.ts";
+import { flat, needOf, partialNext, prLinks, runActivity, shownActor, SYNC_NEXT, waitState } from "./needs.ts";
 import { cardLabel, pendingRuns, qaNeed, type QaRun } from "./qa-cards.ts";
 import { runStep } from "./reconcile/steps.ts";
 import { reconcileNeeds } from "./reconcile/needs.ts";
 import { stoppedReading } from "./reconcile/stopped.ts";
+import { goneMode } from "./gone.ts";
 
 type Overview = RpcOutput<typeof overviewRpc>;
+
+/** The activities Working lists with this Mac's agent-gone switch on (server/gone.ts). */
+const AT_WORK: readonly string[] = ["launching", "working", "waiting"];
 
 /** Lists are excerpts unless a screen asks for more; `counts` carries the totals. */
 const LIST_LIMIT = 10;
@@ -120,6 +124,8 @@ export function readOverview(dashboard: Dashboard, { space, limit }: RpcInput<ty
   }
 
   const result = empty;
+  // This Mac's switch, read once for the whole read: every item below says the same.
+  const mode = goneMode(dashboard.dataDir);
   /** When each item started to wait, to order items of one kind; empty sorts first. */
   const since = new Map<Overview["needs_you"][number], string>();
   const put = (item: Item, by: Actor, tasks: (Task | undefined)[]) => {
@@ -149,7 +155,7 @@ export function readOverview(dashboard: Dashboard, { space, limit }: RpcInput<ty
     }
     for (const task of tasks.filter(holdsTask)) {
       const run = localRun(dashboard.runs, task);
-      const needed = needOf(dashboard, task, host);
+      const needed = needOf(dashboard, task, host, Date.now(), mode);
       const chat = dashboard.chats.of(run);
       // A chat that is gone has nothing to open.
       const own = chat?.state === "gone" ? "" : (run?.agentId ?? "");
@@ -160,15 +166,21 @@ export function readOverview(dashboard: Dashboard, { space, limit }: RpcInput<ty
         // A `qa` wait names its QA cards, in a reconciled project and outside one.
         const source = needed.kind === "qa" ? "Trello, as last recorded" : "the forges, as last read";
         const cards = needed.links ? [{ task: task.id, title: task.title, note: needed.why, source, links: needed.links }] : held?.cards;
-        const mine = gone && needed.next === gone.next;
+        // A hold read by its evidence (server/gone.ts) says its own step and actor, like a gone run's own step.
+        const mine = Boolean(needed.gone) || (gone && needed.next === gone.next);
         const by = (mine ? undefined : held?.by) ?? needed.by ?? "owner";
-        const item = { task: task.id, title: task.title, why: needed.why, next: mine ? needed.next : (held?.next ?? needed.next), chat_id: needed.chatId ?? own, kind: needed.kind, space: key, ...(cards ? { cards } : {}), ...(chat ? { chat } : {}) };
+        const item = { task: task.id, title: task.title, why: needed.why, next: mine ? needed.next : (held?.next ?? needed.next), chat_id: needed.chatId ?? own, kind: needed.kind, space: key, ...(cards ? { cards } : {}), ...(chat ? { chat } : {}), ...(needed.gone ? { gone: needed.gone } : {}) };
         // No agent can take a card a run holds: what is an agent's to do there, the user starts.
-        need(item, needed.since, by === "agent" ? "owner" : by);
+        need(item, needed.since, shownActor(by));
       }
       if (task.status !== "in_progress") continue;
-      const wait = waitState(dashboard, task, host);
-      result.running.push({ task: task.id, title: task.title, activity: runActivity(dashboard, task, host), state: wait.state, host: task.run_host ?? "", chat_id: own, since: task.run_started ?? "" });
+      const wait = waitState(dashboard, task, host, Date.now(), mode);
+      const activity = runActivity(dashboard, task, host);
+      // With the switch on, Working lists agents at work or waiting only: a stopped or failed one, and one
+      // this Mac has no record of, is in Needs you.
+      if (mode !== "on" || AT_WORK.includes(activity)) {
+        result.running.push({ task: task.id, title: task.title, activity, state: wait.state, host: task.run_host ?? "", chat_id: own, since: task.run_started ?? "" });
+      }
       if (!needed && wait.state === "waiting_for_ci") {
         // A manual job runs when a person starts it: waiting for it changes nothing.
         const manual = run && dashboard.waits.facts.get(run.run_id)?.checks === "waiting";

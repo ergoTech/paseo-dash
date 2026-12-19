@@ -13,6 +13,7 @@ import { mergeBlockers } from "./reconcile/merge.ts";
 import { cardLabel, OWNERS_STATUSES, type QaRun, type QaRunStatus, readAt } from "./qa-cards.ts";
 import { type AppFacts, afterMerge, type DeliveryStage, type MergeFact, qaState, runStep, type StageHolds, short, stageHolds, trelloCard } from "./reconcile/steps.ts";
 import { followUp, goneCode, stoppedReading } from "./reconcile/stopped.ts";
+import { goneMode, goneStep } from "./gone.ts";
 import { type CardPr, type CardPrReading, inOrder, isOpenPr, names, partialText, split, spreads } from "./tracker/card-prs.ts";
 
 export { DELIVERY_STAGES, stageHolds, trelloCard } from "./reconcile/steps.ts";
@@ -329,6 +330,10 @@ export async function readDelivery(dashboard: Dashboard, plan: Plan, mapping: Re
     const steps = view.steps.map((step) => (step.step === "MR" && (said.length || gone.pending.length) ? { ...step, fact: [step.fact, ...said, ...gone.pending.map((p) => p.text)].join("; ") } : step));
     view = { ...view, steps, stage: gone.stage, next_by: gone.next_by, next: gone.next };
   }
+  // With this Mac's switch on, a hold whose agent is gone says the step of its evidence, as its other reads
+  // do (server/gone.ts): never "the work goes on" by an agent that is not there.
+  const step = goneMode(dashboard.dataDir) === "on" ? goneStep(dashboard, task, host) : undefined;
+  if (step) view = { ...view, stage: step.stage, next_by: step.by, next: step.next };
   // A PR/MR that only mentions the card is said with the code's step, and changes no stage.
   // An app card's follow-up listed with its code is said there already.
   const listed = new Set(app?.prs.filter((pr) => pr.followUp).map((pr) => pr.url));

@@ -608,6 +608,20 @@ Activity never changes the committed status by itself, with two exceptions that 
 than guesses: the run's PR/MR seen ready (open, not a draft) for the first time moves `in_progress`
 to `review`, and the run's own merge moves the task to `done` once its acceptance is ticked.
 
+A run is this Mac's when `runs.json` has its record, whatever `run_host` the plan says: the host name
+of one Mac drifts (one Mac carried three of them by 2026-12-18), so a stopped run with its record here
+is drawn "stopped · this Mac", never as another machine's, whatever the switch below says. Only a run with no record here whose `run_host`
+is another name reads as another machine's, at work as far as this Mac knows.
+
+With this Mac's agent-gone switch on (`agent-gone.json`, Settings → Holds whose agent is gone; the
+default is `shadow`), overview's Working lists only `launching`, `working` and `waiting` (needs input
+included): a run that is `stopped` or `failed`, or one this Mac started and has no record of, is in
+Needs you instead ([A hold whose agent is gone](#a-hold-whose-agent-is-gone)). In `shadow` the lists,
+kinds and steps stay as before (`tasks.get` says `next_by` in both modes) and every sync pass logs, when it changes, how many holds would move and where. Once
+after the plugin starts, a pass reads what became of this Mac's stopped runs' chats and logs how its
+held runs stand (at work, gone, under an older host name). Both are runtime only: they write nothing
+to the plan.
+
 ### Issue state (runtime, per machine)
 
 The state of a task's `issue` (open, closed, closed by which PR/MR) is read from the forge by each
@@ -962,6 +976,29 @@ automatic closing verifies, and changes none of them. A run of another machine i
 - Otherwise the step follows the plan and Delivery: an open decision or manual step, QA's result, the
   stage build or app builds, setup, the open acceptance lines, and last the release to done
   (`release_task`). Nothing here closes a card, releases or starts a run.
+
+**Read by its evidence (JOBBY-4WBAW, under this Mac's agent-gone switch).** The hold stays: Paseo Dash
+releases nothing by itself. The card leaves Working, and where its step is the owner's it is in Needs
+you as `gone` (the Live tab's group «Agent gone», with the time since the agent stopped, else since the
+run started). Where the step is QA's or a deploy's it stays in the queue as before (`qa`, `merged`). The
+agent is gone, so the owner acts on every other step (`next_by: owner`, never `agent`). One classifier
+(`server/gone.ts`) gives the step to overview, `tasks.get` (`next_by`), `delivery`, `reconcile`
+(`next_by`) and the task screen, and its evidence is the first of:
+
+1. the agent's `blocked:` report (its handoff's open questions said beside it), else the `Open
+   questions:` line of this run's handoff: the agent's own words, quoted, never instructions;
+2. work not merged: a PR/MR still open or a draft, commits on its branch, anything held back above;
+   before the forge is read, the run's own PR/MR as last seen;
+3. the tasks it depends on that are not done;
+4. a deploy, then QA (with the age of the QA card's last reading), then a recorded QA result or setup;
+5. the first acceptance line still open, quoted, once its work is merged;
+6. the release: to done once merged and every line is ticked; else, with no merge of its own
+   confirmed, to done if finished or to todo to start again.
+
+A closed chat that can go on comes first: "continue its closed chat first" opens the owner's step. A
+run with a sub-agent still open is no hold whose agent is gone ([Stopped runs and their
+chats](06-god-mode.md#stopped-runs-and-their-chats)): it stays `subagent`. A review whose own PR/MR
+waits for its merge, or that has none, stays in Review or `accept` as before.
 
 ### Projects' web hosts (runtime, per machine)
 

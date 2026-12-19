@@ -9,6 +9,7 @@ import { type MergedPr, mergedCandidates } from "../tracker/merged.ts";
 import { webHostProblem } from "../tracker/web-host.ts";
 import { type CardPr, type CardPrReading, inOrder, isOpenPr, isPartial, partialText } from "../tracker/card-prs.ts";
 import { partialNext, prLinks } from "../needs.ts";
+import { type GoneStep, goneMode, goneStep } from "../gone.ts";
 import type { Dashboard } from "../dashboard.ts";
 import type { Verdict } from "../reconcile/verdict.ts";
 import { cut, localHost, localRun } from "./view.ts";
@@ -63,22 +64,27 @@ function row(task: Task, loaded: LoadedEntity, merged: MergedPr[], held?: Verdic
   };
 }
 
-/** A card whose agent is gone with merged work: what is merged, what is left and the one next step. */
-function goneRow(task: Task, loaded: LoadedEntity, gone: StoppedReading, rule: string): Row {
+/**
+ * A card whose agent is gone with merged work: what is merged, what is left and the one next step. With
+ * this Mac's switch on, the step and its actor are those of the card's evidence (server/gone.ts), with or
+ * without merged work, before the forge is read too.
+ */
+function goneRow(task: Task, loaded: LoadedEntity, gone: StoppedReading | undefined, rule: string, step?: GoneStep): Row {
   const open = loaded.acceptance.filter((a) => !a.done).map((a) => cut(a.text, 200));
   return {
     id: task.id,
     title: task.title,
     status: task.status,
     project: task.project ?? "",
-    merged: gone.landed.map((pr) => ({ pr: pr.label, url: pr.url, sha: pr.mergeSha, branch: pr.head, merged_at: pr.mergedAt, by: pr.ways.join(", ") })),
+    merged: (gone?.landed ?? []).map((pr) => ({ pr: pr.label, url: pr.url, sha: pr.mergeSha, branch: pr.head, merged_at: pr.mergedAt, by: pr.ways.join(", ") })),
     left: open.slice(0, RECONCILE_LEFT),
     left_count: open.length,
-    ...openOf(gone.open),
-    next: gone.next,
+    ...openOf(gone?.open ?? []),
+    next: step?.next ?? gone?.next ?? "",
+    ...(step ? { next_by: step.by } : {}),
     verdict: "held",
-    diagnosis: cut(gone.why, 300),
-    sources: gone.sources,
+    diagnosis: cut(step?.why ?? gone?.why ?? "", 300),
+    sources: step?.links ?? gone?.sources ?? [],
     rule,
   };
 }
@@ -174,6 +180,8 @@ export async function reconcile(ctx: ReadContext, input: RpcInput<typeof reconci
       await spreading;
       const gone = stoppedReading(dashboard, task, host);
       const late = read ? "" : "No new reading of the forge was made in time; this is the last one: read again in a few minutes.";
+      const step = goneMode(dashboard.dataDir) === "on" ? goneStep(dashboard, task, host) : undefined;
+      if (step) return { tasks: [goneRow(task, loaded, gone, dashboard.reconciler.rule(space, task)?.mode ?? "", step)], projects, note: noted(late), error: "" };
       const said = chatSaid(dashboard.chats.of(localRun(dashboard.runs, task))?.state);
       if (!gone) return { tasks: [], projects, note: late || `${task.id}: ${said}, and its forge could not be read.`, error: "" };
       if (gone.landed.length) return { tasks: [goneRow(task, loaded, gone, dashboard.reconciler.rule(space, task)?.mode ?? "")], projects, note: noted(late), error: "" };
@@ -212,6 +220,7 @@ export async function reconcile(ctx: ReadContext, input: RpcInput<typeof reconci
   const heldRows: Row[] = [];
   let total = 0;
   let held = 0;
+  const on = goneMode(dashboard.dataDir) === "on";
   for (const space of spaces.value) {
     for (const loaded of space.sync.plan.entities.values()) {
       const task = loaded.entity;
@@ -219,7 +228,7 @@ export async function reconcile(ctx: ReadContext, input: RpcInput<typeof reconci
       const gone = stoppedReading(dashboard, task, ctx.host ?? localHost());
       const reading = task.status === "done" || task.status === "canceled" ? undefined : dashboard.cards.latest(space, task);
       const watched = gone?.landed.length
-        ? goneRow(task, loaded, gone, dashboard.reconciler.rule(space, task)?.mode ?? "")
+        ? goneRow(task, loaded, gone, dashboard.reconciler.rule(space, task)?.mode ?? "", on ? goneStep(dashboard, task, ctx.host ?? localHost()) : undefined)
         : reading && isPartial(reading)
           ? partialRow(task, loaded, reading, dashboard.reconciler.rule(space, task)?.mode ?? "")
           : watchedRow(dashboard, space, task, loaded);

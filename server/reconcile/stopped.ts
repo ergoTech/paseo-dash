@@ -68,10 +68,10 @@ export interface StoppedReading {
 
 /** The clock difference allowed between the forge and the claiming machine when a merge is compared with a run's start. */
 const MARGIN_MS = 10 * 60_000;
-const finish = "release it to done (release_task)";
-const again = "do not release it to todo or start it again for the merged code";
+export const finish = "release it to done (release_task)";
+export const again = "do not release it to todo or start it again for the merged code";
 /** The same warning while nothing of the card is merged yet: a second start would redo what the open work holds. */
-const notTwice = "do not start the same work again before that";
+export const notTwice = "do not start the same work again before that";
 
 const label = (pr: Pick<PrFact, "label" | "mergeSha">) => `${pr.label}${pr.mergeSha ? ` (${short(pr.mergeSha)})` : ""}`;
 const cut = (text: string, max: number) => (text.length <= max ? text : `${text.slice(0, max - 1)}…`);
@@ -323,7 +323,7 @@ export function judgeStopped(input: JudgeInput): StoppedReading {
 }
 
 /** The space whose plan holds the task. */
-function spaceOf(dashboard: Dashboard, task: Task): SpaceEntry | undefined {
+export function spaceOf(dashboard: Dashboard, task: Task): SpaceEntry | undefined {
   for (const entry of dashboard.spaces.values()) if (entry.sync.plan.entities.get(task.id)?.entity.type === "task") return entry;
   return undefined;
 }

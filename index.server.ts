@@ -38,7 +38,9 @@ import { addRecent, readPrefs, readRecent, writePrefs } from "./server/ui-prefs.
 import { readGodModeSettings, startWithoutAsking, writeGodModeSettings } from "./server/godmode-settings.ts";
 import { godModeSettingsRpc, godModeSettingsSetRpc } from "./shared/godmode.ts";
 import { readDanglingReleaseSettings, writeDanglingReleaseSettings } from "./server/dangling-release.ts";
+import { readGoneSettings, writeGoneSettings } from "./server/gone.ts";
 import { danglingReleaseSettingsRpc, danglingReleaseSettingsSetRpc } from "./shared/dangling-release.ts";
+import { goneSettingsRpc, goneSettingsSetRpc } from "./shared/gone.ts";
 import { readPlanToolsSettings, writePlanToolsSettings } from "./server/plan-tools-settings.ts";
 import { planToolsSettingsRpc, planToolsSettingsSetRpc } from "./shared/plan-tools.ts";
 import { reconcileRulesRpc, reconcileRulesSetRpc } from "./shared/reconcile.ts";
@@ -305,6 +307,9 @@ export default function contribute(server: PluginServerContext) {
   // This Mac's switch for ending runs left open on done tasks (shared/dangling-release.ts), only on the dashboard's screens.
   server.handle(danglingReleaseSettingsRpc, started(() => readDanglingReleaseSettings(dashboard)));
   server.handle(danglingReleaseSettingsSetRpc, started((input) => writeDanglingReleaseSettings(dashboard, input)));
+  // This Mac's switch for holds whose agent is gone (shared/gone.ts), only on the dashboard's screens.
+  server.handle(goneSettingsRpc, started(() => readGoneSettings(dashboard)));
+  server.handle(goneSettingsSetRpc, started((input) => writeGoneSettings(dashboard, input)));
   // The owner's rule for automatic closing (shared/reconcile.ts), only on the dashboard's screens: ChatGPT cannot switch it on.
   server.handle(reconcileRulesRpc, started(() => readRules(dashboard)));
   server.handle(reconcileRulesSetRpc, started((input) => writeRules(dashboard, input)));
