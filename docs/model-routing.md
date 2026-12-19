@@ -209,54 +209,75 @@ branch with the solution. The reference is Sonnet's final result after the indep
   string's meaning has to be judged, a reviewer is still needed. One run, one task. The cost was not
   measured (see the token numbers in the next block).
 
-**Haiku 5.5 on the two Paseo Dash cases of section 8 (2026-12-19), medium and high**
+**The two Paseo Dash cases of section 8 on Haiku 5.5 (medium, high, xhigh) and the crossed Go cells (2026-12-19/20)**
 
-Cases A (PR #19) and B (PR #21), the same briefs and base `5c5bbdd`, the same checks as the Go runs
-(own typecheck and suite, then the reference tests laid over the result). Haiku 5.5 through Paseo, mode
-auto, one run per effort and case; the four ran at the same time, so the wall times are not exact.
-The Go rows are from the table above. The reference diffs are A: 8 files +56/−113, B: 7 files +38/−16.
+Cases A (PR #19) and B (PR #21), the same briefs and base `5c5bbdd`, the same checks for every run
+(own typecheck and suite, then the reference tests laid over the result). Haiku 5.5 runs through Paseo,
+mode auto, one run per effort and case, on the owner's Claude account; the Go runs were GLM-5.3 on B and
+Flash on A, one after the other, so that every case now has a Go model and Haiku. The reference diffs
+are A: 8 files +56/−113, B: 7 files +38/−16. One run per cell is a signal, not a verdict.
 
-| Run | Own suite | Reference tests | Typecheck with reference tests | Patch | Wall |
+| Run | Own suite | Reference tests | Typecheck with them | Patch | Wall |
 |---|---|---|---|---|---|
-| A × Haiku medium | 889 tests, 0 fail | 25 of 29 (29 of 29 without the message suffix) | ok | 9 files +84/−117 | 14.0 min |
-| A × Haiku high | 889 tests, 0 fail | 25 of 29 (same 4) | **fails** | 11 files +89/−122 | 13.1 min |
-| A × GLM-5.3 (Go) | 887 tests, 0 fail | 25 of 29 (same 4) | not recorded | 11 files +77/−131 | 20.2 min |
-| B × Haiku medium | 893 tests, 0 fail | 36 of 36 | ok | 7 files +98/−22 | 13.8 min |
-| B × Haiku high | 890 tests, 0 fail | 36 of 36 | ok | 7 files +95/−19 | 13.1 min |
-| B × GLM-5.3 Flash (Go) | 891 tests, 0 fail | 36 of 36 | not recorded | 12 files +131/−25 | 11.3 min |
+| A × Haiku medium | 889, 0 fail | 25 of 29 | ok | 9 files +84/−117 | 14.0 min |
+| A × Haiku high | 889, 0 fail | 25 of 29 | fails | 11 files +89/−122 | 13.1 min |
+| A × Haiku xhigh | 889, 0 fail | 25 of 29 | fails | 10 files +106/−125 | 14.1 min |
+| A × GLM-5.3 (Go) | 887, 0 fail | 25 of 29 | not recorded | 11 files +77/−131 | 20.2 min |
+| A × GLM-5.3 Flash (Go) | 888, 0 fail | 25 of 29 | fails | 9 files +73/−117 | 15.9 min |
+| B × Haiku medium | 893, 0 fail | 36 of 36 | ok | 7 files +98/−22 | 13.8 min |
+| B × Haiku high | 890, 0 fail | 36 of 36 | ok | 7 files +95/−19 | 13.1 min |
+| B × Haiku xhigh | 891, 0 fail | 36 of 36 | ok | 11 files +104/−38 | 16.3 min |
+| B × GLM-5.3 (Go) | 891, 0 fail | 36 of 36 | ok | 12 files +151/−40 | 16.0 min |
+| B × GLM-5.3 Flash (Go) | 891, 0 fail | 36 of 36 | not recorded | 12 files +131/−25 | 11.3 min |
 
-- Correctness is a tie: on A all three models fail the same 4 reference assertions, which wait for a
-  message suffix the brief never gave; on B all pass. Nothing here shows Haiku better or worse than
-  the Go models on correctness. Qwen3.8 Max never finished, so it has no row.
-- Scope: Haiku medium stayed closest to the reference (A: its 8 files plus one extra test file; B: its
-  files without the one-line comment change in `runs.ts`, plus a test helper). GLM-5.3 on A touched 11
-  files (README, a comment in `shared/model.ts`, an unrelated test), Flash on B touched 12.
-- Haiku high bought nothing: the same test result, on A it also added README and `shared/model.ts`
-  and removed `archived` from the op type, so the reference test (which still passes it for older
-  versions) no longer typechecks. Tokens, high against medium: A −17% total but +31% output, B +16%
-  total and +23% output; wall time −6% and −5%.
-- Time: Haiku medium was faster than GLM-5.3 on A (14.0 against 20.2 min) and slower than Flash on B
-  (13.8 against 11.3 min).
-- Tokens (from the Claude session logs, de-duplicated per message; peak context is the largest single
-  request):
+- Correctness is a tie across all ten runs. On A every run fails the same 4 reference assertions and
+  writes the same message ("...; mark the task done when the work is complete"), because the reference
+  changed that wording and the brief never gave it; with the suffix left out all of them pass 29 of 29.
+  So case A cannot tell the models apart. On B every run passes 36 of 36.
+- "Typecheck with the reference tests fails" means the model removed `archived` from the op type, while
+  the reference test still passes it (older versions send it). Haiku medium kept it; high, xhigh and
+  Flash did not.
+- Scope: Haiku medium and high on B touched exactly the reference's files (and a test helper), Haiku xhigh
+  11 files, both Go models 12 (CHANGELOG, extra tests, docs). On A Haiku medium and Flash touched 9.
+- More effort bought nothing: high and xhigh give the same test result as medium, and xhigh widens the
+  patch on B and costs two to three times the tokens (next table). Medium is the setting to use.
+- Go meters (rolling / weekly / monthly, upper bound: other Go sessions can overlap): GLM-5.3 on B
+  +14 / +6 / +3, Flash on A +3 / +1 / +1. Flash did the same class of result for about a fifth of the
+  quota GLM-5.3 spent.
 
-| Run | Calls | Total tokens | Cache read | Cache write | Output | Fresh input | Peak context |
-|---|---|---|---|---|---|---|---|
-| A × Haiku medium | 54 | 7.27 M | 97.2% | 2.2% | 0.58% | <0.01% | 173 K |
-| A × Haiku high | 44 | 6.00 M | 96.2% | 2.8% | 0.92% | <0.01% | 183 K |
-| B × Haiku medium | 37 | 4.06 M | 96.3% | 3.0% | 0.76% | <0.01% | 134 K |
-| B × Haiku high | 36 | 4.70 M | 96.0% | 3.2% | 0.81% | <0.01% | 165 K |
+Tokens, from the Claude session logs (de-duplicated per message). "New text" is fresh input, cache
+write and output; the rest is cache read. Peak context is the largest single request. The price is the
+same tokens at API prices (https://platform.claude.com/docs/en/about-claude/pricing, read 2026-12-20:
+Haiku 5.5 $0.10 input, $0.125 cache write 5 min, $0.01 cache read, $0.50 output per million tokens for a
+prompt up to 100,000 tokens, and $0.50 / $0.625 / $0.05 / $2.50 above it, priced per request; Sonnet 5.5
+$2 / $2.50 / $0.10 / $10). A subscription is not billed per token, so this is a yardstick, not an invoice.
 
-  What is new is only the written and generated part: 202 K and 225 K tokens on A, 152 K and 190 K on B
-  (fresh input, cache write and output). Go sessions, with OpenCode's own accounting, were 247 K
-  input/output/reasoning with 20.5 M cache read (GLM-5.3, A) and 248 K with 8.1 M (Flash, B); the
-  two counts are close but not identical in definition. The Sonnet sessions that wrote PR #19 and PR #21
-  (a different brief, with commits, review and PR work) used 3.57 M and 8.27 M tokens in total, so Haiku
-  is not cheaper in tokens by itself: 204% of Sonnet's on A and 49% on B. Account limit percentages
-  were not measured: Paseo's usage report is off on this machine.
-- Reading: on these two closed tasks Haiku medium matched the Go models on correctness, kept a tighter
-  scope and was not slower, but it is one run per cell, and the Go side lacks the crossed cells
-  (GLM-5.3 on B, Flash on A). "Better than Go" is not shown; "as good, and cleaner in scope" is.
+| Run | Calls | Total | Cache read | Cache write | Output | New text | Peak context | Calls over 100 K | API-equivalent |
+|---|---|---|---|---|---|---|---|---|---|
+| A × Haiku medium | 54 | 7.27 M | 97.2% | 2.2% | 0.58% | 202 K | 173 K | 42 | $0.50 |
+| A × Haiku high | 44 | 6.00 M | 96.2% | 2.8% | 0.92% | 225 K | 183 K | 34 | $0.49 |
+| A × Haiku xhigh | 75 | 14.90 M | 97.6% | 1.7% | 0.73% | 356 K | 261 K | 70 | $1.15 |
+| B × Haiku medium | 37 | 4.06 M | 96.3% | 3.0% | 0.76% | 152 K | 134 K | 26 | $0.28 |
+| B × Haiku high | 36 | 4.70 M | 96.0% | 3.2% | 0.81% | 190 K | 165 K | 28 | $0.38 |
+| B × Haiku xhigh | 71 | 13.74 M | 97.5% | 1.8% | 0.74% | 350 K | 262 K | 65 | $1.07 |
+
+- The six Haiku runs of this block used 50.7 M tokens, about $3.87 at API prices; the earlier Pocket
+  Router run (medium) 3.1 M tokens, about $0.32. Most Haiku requests cross 100 K tokens of prompt and so
+  pay the higher tier: that is why xhigh (peak 261 K) costs more than twice medium per token.
+- Go sessions (OpenCode's accounting: input, output and reasoning; cache read): GLM-5.3 on A 247 K and
+  20.5 M, on B 253 K and 19.6 M; Flash on B 248 K and 8.1 M, on A 373 K and 9.8 M. Cost to the account:
+  none beyond the prepaid allowance, which is the meter above.
+- The Sonnet sessions that wrote PR #19 and PR #21 (a different brief, with commits and review, so not
+  a pair) used 3.57 M tokens / about $1.04 on A and 8.27 M / about $3.62 on B (that session also used
+  Opus). Haiku medium on A is 204% of Sonnet's tokens but 48% of its API-equivalent price.
+- What was not measured: the share of the owner's Claude subscription limits. Paseo's usage report is off
+  on this machine and the subscription's own meter is not exposed to us, so the dollar figures are only
+  the API-price equivalent. To measure it: read the meter (`/usage` in Claude Code) before and after a
+  run with no other Claude session working, or turn the Paseo usage report on.
+- Reading: on these two closed tasks Haiku medium matched both Go models on correctness, stayed closest
+  to the reference's scope and cost about $0.3 to $0.5 at API prices; high and xhigh add cost, not
+  quality. "Better than Go" is not shown (it is a tie on correctness); "as good, cleaner and cheap on
+  Claude" is.
 
 **The month's decision and the next**
 
