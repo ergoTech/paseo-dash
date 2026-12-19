@@ -198,14 +198,65 @@ branch with the solution. The reference is Sonnet's final result after the indep
 - Checks (re-run by us without Gradle): the converter check and its tests pass, no `pr_` key with an iOS
   word is used in main except the deliberate `pr_iphone_and_ipad`, no new text matches the iOS words, the
   Kotlin diff changes only `R.string` lines. The agent reports `assembleDebug check` green with 475 unit
-  tests; we could not re-run Gradle (the machine's heavy-guard hook was blocking builds).
+  tests. We re-ran `./gradlew --no-daemon assembleDebug check` later: it succeeded, with Gradle finding
+  almost every task up to date (the agent's own build), and 0 failures in the 1348 test results on disk.
 - Time: 14.5 min including a wait for a free Gradle slot. Sonnet high took about an hour, of which about
   50 min was waiting for the same slot, so the two times are not comparable.
 - Judgment: it left `pr_iphone_and_ipad` alone and asked the owner about the three decisions, but it
   changed `pr_app_stores` to "App markets", the kind of meaning change the reviewer rejected in the
   other agents' version. Its closing line used an obscene word: tone must be checked in a report.
-- Reading: for a mechanical, well specified swap Haiku medium comes close to Sonnet high for a fraction
-  of the cost; where a string's meaning has to be judged, a reviewer is still needed. One run, one task.
+- Reading: for a mechanical, well specified swap Haiku medium comes close to Sonnet high; where a
+  string's meaning has to be judged, a reviewer is still needed. One run, one task. The cost was not
+  measured (see the token numbers in the next block).
+
+**Haiku 5.5 on the two Paseo Dash cases of section 8 (2026-12-19), medium and high**
+
+Cases A (PR #19) and B (PR #21), the same briefs and base `5c5bbdd`, the same checks as the Go runs
+(own typecheck and suite, then the reference tests laid over the result). Haiku 5.5 through Paseo, mode
+auto, one run per effort and case; the four ran at the same time, so the wall times are not exact.
+The Go rows are from the table above. The reference diffs are A: 8 files +56/−113, B: 7 files +38/−16.
+
+| Run | Own suite | Reference tests | Typecheck with reference tests | Patch | Wall |
+|---|---|---|---|---|---|
+| A × Haiku medium | 889 tests, 0 fail | 25 of 29 (29 of 29 without the message suffix) | ok | 9 files +84/−117 | 14.0 min |
+| A × Haiku high | 889 tests, 0 fail | 25 of 29 (same 4) | **fails** | 11 files +89/−122 | 13.1 min |
+| A × GLM-5.3 (Go) | 887 tests, 0 fail | 25 of 29 (same 4) | not recorded | 11 files +77/−131 | 20.2 min |
+| B × Haiku medium | 893 tests, 0 fail | 36 of 36 | ok | 7 files +98/−22 | 13.8 min |
+| B × Haiku high | 890 tests, 0 fail | 36 of 36 | ok | 7 files +95/−19 | 13.1 min |
+| B × GLM-5.3 Flash (Go) | 891 tests, 0 fail | 36 of 36 | not recorded | 12 files +131/−25 | 11.3 min |
+
+- Correctness is a tie: on A all three models fail the same 4 reference assertions, which wait for a
+  message suffix the brief never gave; on B all pass. Nothing here shows Haiku better or worse than
+  the Go models on correctness. Qwen3.8 Max never finished, so it has no row.
+- Scope: Haiku medium stayed closest to the reference (A: its 8 files plus one extra test file; B: its
+  files without the one-line comment change in `runs.ts`, plus a test helper). GLM-5.3 on A touched 11
+  files (README, a comment in `shared/model.ts`, an unrelated test), Flash on B touched 12.
+- Haiku high bought nothing: the same test result, on A it also added README and `shared/model.ts`
+  and removed `archived` from the op type, so the reference test (which still passes it for older
+  versions) no longer typechecks. Tokens, high against medium: A −17% total but +31% output, B +16%
+  total and +23% output; wall time −6% and −5%.
+- Time: Haiku medium was faster than GLM-5.3 on A (14.0 against 20.2 min) and slower than Flash on B
+  (13.8 against 11.3 min).
+- Tokens (from the Claude session logs, de-duplicated per message; peak context is the largest single
+  request):
+
+| Run | Calls | Total tokens | Cache read | Cache write | Output | Fresh input | Peak context |
+|---|---|---|---|---|---|---|---|
+| A × Haiku medium | 54 | 7.27 M | 97.2% | 2.2% | 0.58% | <0.01% | 173 K |
+| A × Haiku high | 44 | 6.00 M | 96.2% | 2.8% | 0.92% | <0.01% | 183 K |
+| B × Haiku medium | 37 | 4.06 M | 96.3% | 3.0% | 0.76% | <0.01% | 134 K |
+| B × Haiku high | 36 | 4.70 M | 96.0% | 3.2% | 0.81% | <0.01% | 165 K |
+
+  What is new is only the written and generated part: 202 K and 225 K tokens on A, 152 K and 190 K on B
+  (fresh input, cache write and output). Go sessions, with OpenCode's own accounting, were 247 K
+  input/output/reasoning with 20.5 M cache read (GLM-5.3, A) and 248 K with 8.1 M (Flash, B); the
+  two counts are close but not identical in definition. The Sonnet sessions that wrote PR #19 and PR #21
+  (a different brief, with commits, review and PR work) used 3.57 M and 8.27 M tokens in total, so Haiku
+  is not cheaper in tokens by itself: 204% of Sonnet's on A and 49% on B. Account limit percentages
+  were not measured: Paseo's usage report is off on this machine.
+- Reading: on these two closed tasks Haiku medium matched the Go models on correctness, kept a tighter
+  scope and was not slower, but it is one run per cell, and the Go side lacks the crossed cells
+  (GLM-5.3 on B, Flash on A). "Better than Go" is not shown; "as good, and cleaner in scope" is.
 
 **The month's decision and the next**
 
