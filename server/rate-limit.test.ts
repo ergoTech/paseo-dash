@@ -73,11 +73,15 @@ test("the usage floor: a window past its reset since the reading has started ove
   assert.match(verdict([account([left("Session", 5, "2026-11-15T09:00:00Z")])]).hold, /Session 5% left/, "a reading made after that reset is what is left now");
 });
 
-test("the usage floor: every account of the provider counts, named when there are several", () => {
-  const personal = account([left("Weekly", 90)], { name: "Claude (home)" });
-  assert.match(verdict([personal, account([left("Weekly", 18)], { name: "Claude (team)" })]).hold, /: Claude \(team\): Weekly 18% left, no reset time given$/);
-  assert.match(verdict([personal, account([left("Weekly", 18)], { name: "Claude (anna@example.com)" })]).hold, /: Claude \(a…@example\.com\): Weekly 18% left/, "a login's address is not spelled out");
-  assert.match(verdict([personal, account([], { name: "Claude (team)", error: "Login expired" })]).hold, /unknown: Claude \(team\): Login expired\. Check that login/);
+test("the usage floor: only the default account counts, the first one listed, and it is named when there are several", () => {
+  const home = account([left("Weekly", 90)], { name: "Claude (anna@example.com)" });
+  const spent = account([left("Weekly", 18)], { name: "Claude (team)" });
+  assert.deepEqual(verdict([home, spent]), { hold: "", left: "claude: Claude (a…@example.com): Weekly 90% left, no reset time given" }, "another account short of it holds nothing; the address is not spelled out");
+  assert.equal(verdict([home, account([], { name: "Claude (team)", error: "Login expired" })]).hold, "", "nor does one that cannot be read");
+  assert.match(verdict([spent, home]).hold, /: Claude \(team\): Weekly 18% left, no reset time given$/, "what another account has left lets nothing go");
+  assert.match(verdict([account([], { name: "Claude (team)", error: "Login expired" }), home]).hold, /unknown: Claude \(team\): Login expired\. Check that login/);
+  assert.equal(verdict([account([left("Weekly", 95)], { name: "Claude (team)" })]).left, "claude: Claude (team): Weekly 95% left, no reset time given", "named when alone too: the own login may have dropped out of the report");
+  assert.match(verdict([]).hold, /unknown: the usage report lists no account\./);
 });
 
 test("the usage floor: what is left being unknown holds the start, and the text says what to do", () => {

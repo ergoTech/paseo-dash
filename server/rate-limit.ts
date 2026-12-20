@@ -207,15 +207,18 @@ const masked = (name: string): string => name.replace(/([^\s(@])[^\s(@]*@/g, "$1
 export interface FloorVerdict {
   /** Why an automatic start waits; "" when it may go. */
   hold: string;
-  /** What every window has left, for Settings; "" when that is unknown. */
+  /** What every window has left, for Settings; "" when that is unknown, so `hold` with `left` is a limit known to be short. */
   left: string;
 }
 
 /**
  * Whether the usage floor (JOBBY-JF114: an automatic start goes only while at least `floor` percent of
- * the provider's limit is left) lets a start on `provider` go. Every window of every account the report
- * lists counts: nothing Paseo offers plugins says which account a start will run on. What is left being
- * unknown holds too, as the owner asked for the floor; the text says what is missing and what to do.
+ * the provider's limit is left) lets a start on `provider` go. Every window of the default account counts
+ * (the owner's choice, 2026-12-20), and of no other one: the report's first entry of the provider, as
+ * Paseo lists the login its own `claude` uses before those of providers the user added and of open chats.
+ * A default another plugin picks for new chats (Claude Accounts) is in nothing Paseo offers plugins, so
+ * the text names the login that counted. What is left being unknown holds too, as the
+ * owner asked for the floor; the text says what is missing and what to do.
  * A window past its reset since the reading has started over and holds nothing. 0 turns it off.
  */
 export function floorVerdict(usage: ProviderUsage, provider: string, floor: number, now: Date): FloorVerdict {
@@ -232,29 +235,29 @@ export function floorVerdict(usage: ProviderUsage, provider: string, floor: numb
         ? "Check Plan usage in Paseo; a provider you added yourself is not listed there, so give such a task a profile of a built-in one"
         : "Check Plan usage in Paseo");
   }
-  const several = usage.accounts.length > 1;
+  const [account] = usage.accounts;
+  if (!account) return unknown("the usage report lists no account", "Check Plan usage in Paseo");
+  // Named also when it is the only one labeled: Paseo leaves out a login it cannot read, and the next one is then first.
+  const of = usage.accounts.length > 1 || account.name.includes("(") ? `${masked(account.name)}: ` : "";
+  if (account.error) return unknown(`${of}${account.error}`, "Check that login in Paseo's Plan usage");
+  const { readAt } = account;
+  if (!readAt) return unknown(`${of}the usage report does not say when it was read`, "Press Refresh in Paseo's Plan usage");
+  if (now.getTime() - readAt.getTime() > USAGE_FRESH_MS) return unknown(`the oldest reading in Paseo's usage report is from ${readAt.toISOString()}, over ${USAGE_FRESH_MS / 60_000} min ago, and Paseo does not say which provider's it is`, "Press Refresh in Paseo's Plan usage");
+  if (!account.windows.length) return unknown(`${of}the usage report has no window with a limit`, "Check Plan usage in Paseo");
   const low: string[] = [];
   const left: string[] = [];
-  for (const account of usage.accounts) {
-    const of = several ? `${masked(account.name)}: ` : "";
-    if (account.error) return unknown(`${of}${account.error}`, "Check that login in Paseo's Plan usage");
-    const { readAt } = account;
-    if (!readAt) return unknown(`${of}the usage report does not say when it was read`, "Press Refresh in Paseo's Plan usage");
-    if (now.getTime() - readAt.getTime() > USAGE_FRESH_MS) return unknown(`the oldest reading in Paseo's usage report is from ${readAt.toISOString()}, over ${USAGE_FRESH_MS / 60_000} min ago, and Paseo does not say which provider's it is`, "Press Refresh in Paseo's Plan usage");
-    if (!account.windows.length) return unknown(`${of}the usage report has no window with a limit`, "Check Plan usage in Paseo");
-    for (const w of account.windows) {
-      if (w.resetsAt && w.resetsAt > readAt && w.resetsAt <= now) {
-        left.push(`${of}${w.label} started over at ${w.resetsAt.toISOString()}`);
-        continue;
-      }
-      if (w.remainingPct === undefined) return unknown(`${of}the usage report gives no percent for ${w.label}`, "Check Plan usage in Paseo");
-      const said = `${of}${w.label} ${pct(w.remainingPct)} left, ${w.resetsAt ? `resets ${w.resetsAt.toISOString()}` : "no reset time given"}`;
-      left.push(said);
-      if (w.remainingPct < floor) low.push(said);
+  for (const w of account.windows) {
+    if (w.resetsAt && w.resetsAt > readAt && w.resetsAt <= now) {
+      left.push(`${w.label} started over at ${w.resetsAt.toISOString()}`);
+      continue;
     }
+    if (w.remainingPct === undefined) return unknown(`${of}the usage report gives no percent for ${w.label}`, "Check Plan usage in Paseo");
+    const said = `${w.label} ${pct(w.remainingPct)} left, ${w.resetsAt ? `resets ${w.resetsAt.toISOString()}` : "no reset time given"}`;
+    left.push(said);
+    if (w.remainingPct < floor) low.push(said);
   }
   return {
-    hold: low.length ? `${provider} has less of its usage limit left than the ${floor}% automatic starts need (Settings → Autopilot): ${low.join("; ")}` : "",
-    left: `${provider}: ${left.join("; ")}`,
+    hold: low.length ? `${provider} has less of its usage limit left than the ${floor}% automatic starts need (Settings → Autopilot): ${of}${low.join("; ")}` : "",
+    left: `${provider}: ${of}${left.join("; ")}`,
   };
 }

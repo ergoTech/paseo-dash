@@ -404,7 +404,8 @@ should start at once, in Auto mode with effort High, without anyone pressing Sta
   or line, also "Відкриті питання"; "none" does not count) gets an autopilot task flag: `queued`. The
   autopilot starts it once, under its limit of runs at work; while the limit is full the flag waits in
   Live with its state, and a pass after each sync, or when a run of this Mac stops working, starts it once
-  a slot is free. `todo_only`: asked so, or the switch is off; `waits`: a blocker, an open question, a
+  a slot is free. `todo_only`: asked so, the switch is off, or less
+  is left than the usage floor (below, "Usage floor"); `waits`: a blocker, an open question, a
   person's work, an unmapped project (`start_note` says which); `""`: a draft. A task that waits gets
   no flag, so it is not started later either: a blocked task starts when a person starts it.
 - **Who may start.** Nothing here widens who may start. The dashboard's form calls `ui.tasks.create`
@@ -1023,7 +1024,7 @@ spent; the floor (`min_left_pct`, 0–95, 0 = off) keeps a share of it. Before e
 (a task flag, a line's flag, a card of the managed queue) `floorVerdict` in `server/rate-limit.ts` reads
 the windows of the provider that task would run on from the same `providers.listUsage`. One window
 with less than the floor left holds the start; a window whose reset passed since the reading holds
-nothing. Unknown holds too (fail closed, the owner's choice): usage off, an error on any listed account,
+nothing. Unknown holds too (fail closed, the owner's choice): usage off, an error on the default account,
 no window, no percent, or a report older than 30 minutes. The report's one time is its oldest reading's,
 whichever provider's that is, so another provider's old reading holds starts too, and the text says so.
 Paseo caches Claude's report for 15 minutes, Paseo Dash for one more; while Claude answers 429 to the
@@ -1032,9 +1033,17 @@ which nothing in `listUsage` shows. A start the user asks for by name is not hel
 `start_tasks` member that could start at once but was left to the autopilot for the call's time
 (`asked` on its flag); a member queued behind a prerequisite is.
 
-The report lists every login it finds under the provider's id, and the plugin SDK says neither which
-login a start will use nor what a custom provider extends. So all listed accounts of the provider
-count, and a custom provider's tasks wait, as the report has no entry under its id.
+Only the default account counts (the owner, 2026-12-20), and a task created while less than
+the floor is left is only added to To Do (`todo_only`, no flag); while what is left is unknown it is
+flagged and waits, so one failed read costs no task its start. The report lists every login it finds under the provider's id
+and marks none as the default; Paseo 0.21.4 lists the login of its own provider first, before those of
+custom providers and of open chats, so the first entry is taken. Limits: when Paseo cannot read that login (signed out, an
+API key in the daemon's environment, the Keychain silent for 2 s) the first entry is another one; it is
+the login of the daemon's own environment, also when the built-in provider is configured with another
+config directory; and the default an account plugin picks (claude-accounts) is not in the report. That plugin does tell it in its `accounts` read, but the plugin SDK gives a server entry no way to
+call another plugin's RPC; God Mode does it as a client of the daemon, with the daemon's local credential,
+which this plugin does not read. The text names the login that counted. A custom
+provider's tasks wait, as the report has no entry under its id.
 
 The read wakes Paseo Dash like any other: after a daemon or plugin restart the plugin does nothing,
 the autopilot included, until an RPC or an agent's lifecycle event hands it Paseo's API (the plugin

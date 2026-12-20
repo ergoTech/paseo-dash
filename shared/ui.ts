@@ -507,8 +507,8 @@ export const autopilotReadRpc = defineRpc({
     /** A usage limit holding every start: until when (ISO) and how that is known; both "" when none holds. */
     limit: z.object({ until: z.string(), source: z.string() }),
     /**
-     * The usage floor: automatic starts wait while less than `min_left` percent of the provider's limit
-     * is left (0: off). `hold`: why they wait now; `left`: what each window has left, "" when not known.
+     * The usage floor: automatic starts wait while less than `min_left` percent of the limit of the
+     * provider's default account is left (0: off). `hold`: why they wait now; `left`: what each window has left, "" when not known.
      * Both for this Mac's default provider, as of this read; a flag's `state` speaks of the provider its own task runs on.
      */
     floor: z.object({ min_left: z.number().int(), hold: z.string(), left: z.string() }).optional(),

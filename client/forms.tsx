@@ -436,7 +436,7 @@ export function TaskForm({
             <Text style={styles.muted}>
               {startChoice === "todo" || (startChoice === "" && macStart && !macStart.new_tasks)
                 ? "Saved in To Do; nothing starts it until you do."
-                : `Once a slot of the autopilot is free, it starts once${macStart ? ` in mode ${macStart.mode}, effort ${macStart.effort} unless its agent profile or the space names others` : ""}. Not when it waits for other tasks, its brief lists open questions or a label marks it as a person's work: start such a task yourself when it is ready.`}
+                : `Once a slot of the autopilot is free, it starts once${macStart ? ` in mode ${macStart.mode}, effort ${macStart.effort} unless its agent profile or the space names others` : ""}. Not when it waits for other tasks, its brief lists open questions, a label marks it as a person's work or less of the limit is left than the usage floor: start such a task yourself when it is ready.`}
             </Text>
           </View>
         )}

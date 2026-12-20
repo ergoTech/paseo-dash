@@ -92,7 +92,7 @@ function UsageFloor() {
     <SettingsCard>
       <SettingsSelect
         label="Usage floor for automatic starts"
-        hint="The autopilot and the managed queue start a task only while at least this much of its provider's limit is left in every window Paseo reports (Session, Weekly and the rest). Needs Plan usage turned on in Paseo: while what is left is unknown, nothing starts by itself. Every account listed there for the provider counts, as Paseo does not say which one a start will run on. Your own starts are not held: Start here, or a task you ask ChatGPT to start."
+        hint="The autopilot and the managed queue start a task only while at least this much of its provider's limit is left on the default account, in every window Paseo reports (Session, Weekly and the rest). While less is left, a new task is only added to To Do. Needs Plan usage turned on in Paseo: while what is left is unknown, nothing starts by itself. The default account is the one Paseo's own provider is signed in to; a default picked in another plugin, such as Claude Accounts, is not visible here. Your own starts are not held: Start here, or a task you ask ChatGPT to start."
         value={value === undefined ? "" : String(value)}
         options={[{ label: "Off", value: "0" }, ...steps.map((n) => ({ label: `At least ${n}% left`, value: String(n) }))]}
         disabled={!floor || saving.isPending}
@@ -142,7 +142,7 @@ function StartDefaults() {
     <SettingsCard>
       <SettingsSwitch
         label="Start new ready tasks"
-        hint="A task created in To Do, with nothing to wait for and its project on this Mac, goes to the autopilot and starts once, as soon as a slot is free. Not a task created as To Do only, a blocked one, one whose brief lists open questions, or one labeled as a person's work. A task ChatGPT creates starts so only while ChatGPT may start without asking; otherwise it asks you through the start's read-back."
+        hint="A task created in To Do, with nothing to wait for and its project on this Mac, goes to the autopilot and starts once, as soon as a slot is free. Not a task created as To Do only, a blocked one, one whose brief lists open questions, one labeled as a person's work, or one created while less of the limit is left than the usage floor. A task ChatGPT creates starts so only while ChatGPT may start without asking; otherwise it asks you through the start's read-back."
         value={start?.new_tasks === true}
         disabled={disabled}
         onValueChange={(value) => saving.mutate({ start_new_tasks: value })}

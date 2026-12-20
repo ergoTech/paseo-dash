@@ -30,9 +30,10 @@ import { backoffMs, type FloorVerdict, floorVerdict, isRateLimit, type ProviderU
  * - no start while a provider's usage limit holds (server/rate-limit.ts): after an agent's turn fails
  *   on it, until its reset, or a bounded backoff when nothing says when that is;
  * - with a usage floor set (`min_left_pct`, JOBBY-JF114), no start while the provider it would run on has
- *   less than that share of its limit left in any window Paseo's usage report has, or while what is left
- *   is unknown. Only these automatic starts: Start in the UI, and a task the user asked for by name
- *   through start_task or start_tasks (`asked`), go as they always did;
+ *   less than that share of its limit left in any window of its default account in Paseo's usage report,
+ *   or while what is left is unknown; a new task is not flagged at all while it is
+ *   known to be short (server/auto-start.ts). Only these automatic starts: Start in the UI, and a task the user asked for by name through start_task or
+ *   start_tasks (`asked`), go as they always did;
  * - only instructions the person has seen as they are now: a brief someone else changed since waits
  *   until it is opened once, so another person's text never runs with this person's rights unseen;
  * - a start that fails, an agent it started that fails (other than on a usage limit), or a person's
@@ -340,7 +341,7 @@ export class Autopilot {
   }
 
   /** The usage floor's verdict for a start of `task`, or of any task on this Mac's default provider. */
-  private async floorFor(space?: string, task?: Task): Promise<FloorVerdict> {
+  async floorFor(space?: string, task?: Task): Promise<FloorVerdict> {
     const floor = this.file.min_left_pct ?? 0;
     const paseo = this.dashboard.paseo;
     if (!floor || !paseo) return { hold: "", left: "" };

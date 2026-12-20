@@ -98,6 +98,69 @@ test("To Do only, a blocker, an open question or a person's work start no agent 
   }
 });
 
+test("while the usage floor holds, a new task is only added to To Do: no flag, so it does not start once the limit is back (JOBBY-JF114)", async () => {
+  const s = await setup(PASEO);
+  try {
+    let usedPct = 60;
+    let reads = 0;
+    let failing = false;
+    (s.dashboard.paseo!.providers as unknown as { listUsage: () => Promise<unknown> }).listUsage = async () => {
+      reads += 1;
+      if (failing) throw new Error("no answer");
+      return { fetchedAt: autopilot.now().toISOString(), providers: [{ providerId: "claude", status: "available", windows: [{ label: "Weekly", usedPct }] }] };
+    };
+    const autopilot = s.dashboard.autopilot!;
+    let clock = new Date();
+    autopilot.now = () => clock;
+    autopilot.setFloor(80);
+    const low = "claude has less of its usage limit left than the 80% automatic starts need (Settings → Autopilot): Weekly 40% left, no reset time given";
+    const kept = await ready(s);
+    assert.deepEqual([kept.ok, kept.status, kept.start, kept.start_note], [true, "todo", "todo_only", `only added to To Do, not started: ${low}. Start it when you want`]);
+    const asked = await ready(s, { title: "Asked to start", start: true });
+    assert.equal(asked.start, "todo_only", "also when its start was asked for with the create");
+    // Through ChatGPT too, whether or not this Mac lets it start without asking: no start_task is proposed.
+    const chat = await createTask(s.ctx, { space: "TST", title: "From a chat", project: "core", brief: "Write it." }, "chatgpt");
+    assert.equal(chat.start, "todo_only");
+    writeGodModeSettings(s.dashboard, { start_without_asking: true });
+    const free = await createTask(s.ctx, { space: "TST", title: "From a chat again", project: "core", brief: "Write it." }, "chatgpt");
+    assert.equal(free.start, "todo_only");
+    const ids = [kept.id, asked.id, chat.id, free.id];
+    assert.deepEqual(readAutopilot(s.ctx).flags, []);
+
+    // Enough is left again: those stay where they are, and only a task created now is queued.
+    usedPct = 5;
+    clock = new Date(clock.getTime() + 5 * 60_000);
+    const next = await ready(s, { title: "Created later" });
+    assert.equal(next.start, "queued", next.start_note);
+    await launched(s, next.id);
+    await s.dashboard.autopilot!.pass(s.ctx);
+    for (const id of ids) assert.equal(s.task(id)?.status, "todo", id);
+    assert.equal(s.fake.agents.size, 1);
+
+    // One failed read is no short limit: the task is flagged, waits with the reason, and starts once it is known.
+    clock = new Date(clock.getTime() + 5 * 60_000);
+    failing = true;
+    const unsure = await ready(s, { title: "Nobody knows" });
+    assert.equal(unsure.start, "queued");
+    assert.match(unsure.start_note, /; not yet: automatic starts need at least 80% of claude's usage limit left, and what is left is unknown: no answer/);
+    await s.dashboard.autopilot!.pass(s.ctx);
+    assert.equal(s.task(unsure.id)?.status, "todo");
+    failing = false;
+    clock = new Date(clock.getTime() + 5 * 60_000);
+    await s.dashboard.autopilot!.pass(s.ctx);
+    await launched(s, unsure.id);
+    assert.equal(s.task(unsure.id)?.status, "in_progress");
+
+    // Off: the report is not read.
+    autopilot.setFloor(0);
+    const before = reads;
+    assert.equal((await ready(s, { title: "No floor" })).start, "queued");
+    assert.equal(reads, before);
+  } finally {
+    s.stop();
+  }
+});
+
 test("a full limit queues the new task with its state shown; it starts once a slot is free", async () => {
   const s = await setup(PASEO);
   // The run's state is set by hand; the tracker's own pass would read it from Paseo.
