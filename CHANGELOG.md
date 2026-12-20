@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+### The owner queue bell (JOBBY-QWT94)
+
+- New Settings row "Черга власника": the absolute path of the owner's queue JSON file (empty, the
+  default, is off). The plugin only reads it, every 30 seconds, and sooner when a file watcher sees a
+  change. A missing, broken or oversized file (over 256 KB or 200 items, a version other than 1)
+  leaves the last good snapshot in place with the reason in the popover, and one log line per reason.
+- A bell button in each open workspace's header, badge = unseen `ready` items. Its popover lists the
+  ready items (title, why, task, the command as text with Copy), a folded `waiting` list with
+  `ready_when`, and the empty state. "Переглянуто" and "Усе переглянуто" keep the mark in the plugin's
+  data per `id` and `ready_at`.
+- One toast "На тобі: N" per read that brings a new unseen ready item, and at most one at start.
+- New RPCs `owner_queue.read`, `owner_queue.seen`, `owner_queue.settings`, `owner_queue.settings.set`:
+  registered, not described to God Mode. Nothing from the file is run, opened or written.
+
 ### Live in one pass, and the acceptance card (JOBBY-74H8N)
 
 - Live opens with **Needs you**, **Working** and one **Review** section. Review lists the cards in
