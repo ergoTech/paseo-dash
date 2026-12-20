@@ -2,6 +2,7 @@ import type { PluginClientContext } from "@getpaseo/plugin/client";
 import { FeatureScreen } from "./client/feature.tsx";
 import { LineScreen } from "./client/line.tsx";
 import { setClient } from "./client/nav.ts";
+import { registerOwnerQueueBell } from "./client/owner-queue.tsx";
 import { SpacesSettings } from "./client/settings.tsx";
 import { DashboardSidebarItem } from "./client/sidebar.tsx";
 import { SpaceScreen } from "./client/space.tsx";
@@ -19,6 +20,7 @@ export default function contribute(client: PluginClientContext) {
     client.addSidebarHeaderItem({ id: "dashboard", title: PLUGIN_NAME, Component: DashboardSidebarItem }),
     client.addSettingsScreen({ id: "spaces", title: PLUGIN_NAME, icon: "Map", Component: SpacesSettings }),
     registerSurfaces(client),
+    registerOwnerQueueBell(client),
   ];
   return () => {
     for (const cleanup of cleanups) cleanup();
