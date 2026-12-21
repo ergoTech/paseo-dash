@@ -36,6 +36,8 @@ export type StartResult = { ok: true } | { ok: false; kind: "skip"; reason: stri
 export interface Starter {
   /** Why no start may be made now (a usage limit, every place at work); "" when one may. */
   hold(): Promise<string>;
+  /** Why the usage floor holds this card's start now; "" when it does not. Another card may run on another provider. */
+  floor(space: string, task: Task): Promise<string>;
   start(ctx: ReadContext & { dashboard: Dashboard }, space: string, task: Task, guard: (fresh: Plan) => string | undefined): Promise<StartResult>;
 }
 
@@ -79,8 +81,10 @@ export class ManagedQueue {
       let tried = 0;
       for (const card of planQueue(ctx, space, scope, this.notesOf(policy.space)).filter((c) => startable(c) && !c.busy)) {
         if (tried >= ATTEMPTS) break;
-        tried += 1;
         const task = space.sync.plan.entities.get(card.id)?.entity as Task | undefined;
+        // Asked before the card counts as tried and before the forge is: a card the floor holds costs nothing.
+        if (task?.type === "task" && (await host.floor(policy.space, task))) continue;
+        tried += 1;
         if (task?.type !== "task" || hasLiveRun(task)) continue;
         // The forge is asked about this card now, so merged work the last reading missed counts.
         await readyReview(ctx, { task: card.id, limit: 1 }).catch(() => undefined);
@@ -114,6 +118,7 @@ export class ManagedQueue {
     const before = this.current(spaceKey, project);
     if (typeof before === "string" || (await host.hold())) return "stop";
     if (this.store.used(spaceKey, project).length >= before.max) return "stop";
+    if (await host.floor(spaceKey, task)) return "skip";
     const expected = instructionHash(space.sync.root, loaded);
     const guard = (fresh: Plan): string | undefined => {
       // The owner's queue is read again on the plan the claim fetched: its switch, pause, limit and

@@ -112,13 +112,13 @@ export function resumeCheck(ctx: WriteContext, input: RpcInput<typeof resumeChec
   const found = find(ctx, input.task);
   if (!found.ok) return { ...found.refusal, paused: "", then: "" };
   const { space, task, paused } = found.value;
-  const max = ctx.dashboard.autopilot!.read().max_running;
+  const { max_running: max, floor } = ctx.dashboard.autopilot!.read();
   return {
     task: task.id,
     title: task.title,
     space,
     paused,
-    then: `Once resumed, this Mac's autopilot may start it on its own, with no further question: at a check of the plans, while fewer than ${max} of this Mac's runs are at work and no usage limit holds starts.`,
+    then: `Once resumed, this Mac's autopilot may start it on its own, with no further question: at a check of the plans, while fewer than ${max} of this Mac's runs are at work and no usage limit holds starts${floor.min_left ? `, with at least ${floor.min_left}% of the limit left` : ""}.`,
     state: "paused",
     next: "",
     error: "",

@@ -24,7 +24,10 @@ export { openQuestion };
  *
  * Nothing here widens who may start: a task ChatGPT creates through God Mode is flagged only while this
  * Mac lets ChatGPT start without asking (06-god-mode.md, Starting without asking); otherwise its answer
- * names the one step left, start_task of that task, whose read-back the user answers.
+ * names the one step left, start_task of that task, whose read-back the user answers. And while the
+ * provider's limit is short of the usage floor (server/rate-limit.ts floorVerdict), the task is only added
+ * to To Do: no flag, so nothing here starts it once the limit is back (the owner's choice, 2026-12-20).
+ * What is left being unknown only keeps the flag waiting: a read that failed once costs no task its start.
  */
 
 export type NewStartState = (typeof NEW_START_STATES)[number];
@@ -32,8 +35,8 @@ export type NewStartState = (typeof NEW_START_STATES)[number];
 export interface NewStart {
   /**
    * "": not a todo task, nothing to start. queued: flagged; the autopilot starts it once a slot is free.
-   * todo_only: kept in To Do (asked so, or this Mac's setting is off). waits: not started, `note` says
-   * why (blocked, open questions, a person's work, not mapped here). asks_first: ChatGPT may start it
+   * todo_only: kept in To Do (asked so, this Mac's setting is off, or the limit is short of the usage
+   * floor). waits: not started, `note` says why (blocked, open questions, a person's work, not mapped here). asks_first: ChatGPT may start it
    * only through start_task's read-back.
    */
   start: NewStartState;
@@ -61,6 +64,8 @@ export async function startNew(ctx: WriteContext, space: SpaceEntry, id: string,
   const why = waitReason(ctx.dashboard, space, task, loaded!.brief);
   if (why) return { start: "waits", note: why };
   const key = space.record.key;
+  const floor = await autopilot.floorFor(key, task);
+  if (floor.hold && floor.left) return { start: "todo_only", note: `only added to To Do, not started: ${floor.hold}. Start it when you want` };
   if (by === "chatgpt" && !startWithoutAsking(ctx.dashboard.dataDir)) {
     return { start: "asks_first", note: `not started: on this Mac a start through ChatGPT is read back first. Call start_task with task ${id} now: its read-back is the one question` };
   }
@@ -76,7 +81,7 @@ export async function startNew(ctx: WriteContext, space: SpaceEntry, id: string,
   }
   autopilot.queue(key, [{ task: id, accepted }]);
   void autopilot.pass(ctx, true).catch(() => undefined);
-  return { start: "queued", note: await queuedNote(ctx, space, task, loaded!) };
+  return { start: "queued", note: await queuedNote(ctx, space, task, loaded!, floor.hold) };
 }
 
 /** Why a new todo task is not given to the autopilot; "" when nothing holds it back. */
@@ -94,7 +99,7 @@ function waitReason(dashboard: Dashboard, space: SpaceEntry, task: Task, brief: 
 }
 
 /** What the queued flag will start with and what it waits for now, as Live shows it. */
-async function queuedNote(ctx: WriteContext, space: SpaceEntry, task: Task, loaded: LoadedEntity): Promise<string> {
+async function queuedNote(ctx: WriteContext, space: SpaceEntry, task: Task, loaded: LoadedEntity, unknown: string): Promise<string> {
   const read = ctx.dashboard.autopilot!.read();
   const slots = read.running >= read.max_running ? `; all ${read.max_running} slots are in use, so it waits in the queue and starts once one is free` : "";
   const paseo = ctx.dashboard.paseo;
@@ -112,5 +117,5 @@ async function queuedNote(ctx: WriteContext, space: SpaceEntry, task: Task, load
         .catch(() => undefined)
     : undefined;
   const settings = choice?.ok ? ` on ${choice.settings.modelId} in ${choice.settings.mode}, effort ${choice.settings.effort}` : "";
-  return `queued on this Mac's autopilot: it starts once${settings}${slots}`;
+  return `queued on this Mac's autopilot: it starts once${settings}${slots}${unknown ? `; not yet: ${unknown}` : ""}`;
 }

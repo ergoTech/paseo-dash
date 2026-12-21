@@ -878,8 +878,8 @@ The owner of a machine turns on the autopilot for one project's ready cards, wit
   came from: a meeting import, a forge issue, a coordinator under delegation). Incomplete data is
   `read_first`: the queue asks the forge before any start, and only a person's check lets data that
   stayed incomplete through. The first startable card in the board's order is `next`.
-- **What starts.** After the autopilot's own flags, one card per pass, under the same places and
-  usage limit (`ManagedQueue.pass`): the forge is asked about the card now (`readyReview` of that
+- **What starts.** After the autopilot's own flags, one card per pass, under the same places,
+  usage limit and usage floor (`ManagedQueue.pass`): the forge is asked about the card now (`readyReview` of that
   card), its plan is checked again, the start's own checks (`planStart`, instructions seen as they are)
   run, the start is counted before it is made and given back when it did not happen, and the claim
   runs `queueObjection` on the plan it fetched: the queue's switch, pause and limit, the card still

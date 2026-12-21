@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { closed, hasLiveRun, type Task } from "../shared/model.ts";
-import { MAX_RUNNING_CAP } from "../shared/ui.ts";
+import { MAX_RUNNING_CAP, MAX_USAGE_FLOOR } from "../shared/ui.ts";
 import type { Dashboard } from "./dashboard.ts";
 import { readJsonFile, writeJsonFile } from "./json-file.ts";
 import { planStart } from "./api/reads.ts";
@@ -11,7 +11,7 @@ import type { Plan } from "./plan/load.ts";
 import type { StartResult } from "./managed/queue.ts";
 import { flat, type RunActivity, runActivity } from "./needs.ts";
 import type { RunRecord } from "./runner/runs.ts";
-import { backoffMs, isRateLimit, readUsage, resetFrom } from "./rate-limit.ts";
+import { backoffMs, type FloorVerdict, floorVerdict, isRateLimit, type ProviderUsage, readProviderUsage, readUsage, resetFrom } from "./rate-limit.ts";
 
 /**
  * The cautious autopilot (D24): a person lets this Mac start one task as soon as it is ready, or the
@@ -29,6 +29,11 @@ import { backoffMs, isRateLimit, readUsage, resetFrom } from "./rate-limit.ts";
  *   review whose agent waits for the person's acceptance do not (JOBBY-AH5Z0, 2026-11-15);
  * - no start while a provider's usage limit holds (server/rate-limit.ts): after an agent's turn fails
  *   on it, until its reset, or a bounded backoff when nothing says when that is;
+ * - with a usage floor set (`min_left_pct`, JOBBY-JF114), no start while the provider it would run on has
+ *   less than that share of its limit left in any window of its default account in Paseo's usage report,
+ *   or while what is left is unknown; a new task is not flagged at all while it is
+ *   known to be short (server/auto-start.ts). Only these automatic starts: Start in the UI, and a task the user asked for by name through start_task or
+ *   start_tasks (`asked`), go as they always did;
  * - only instructions the person has seen as they are now: a brief someone else changed since waits
  *   until it is opened once, so another person's text never runs with this person's rights unseen;
  * - a start that fails, an agent it started that fails (other than on a usage limit), or a person's
@@ -52,10 +57,14 @@ const fileSchema = z.object({
       task: z.string(),
       /** The instruction hashes a read-back through ChatGPT covered; a start of this flag records none of them as seen. */
       accepted: z.array(z.string()).optional(),
+      /** The user asked for this start now and only the call's time left it to the autopilot (start_tasks): no usage floor. */
+      asked: z.boolean().optional(),
     }),
   ),
   projects: z.array(flagSchema.extend({ project: z.string() })),
   max_running: z.number().int().min(1).max(MAX_RUNNING_CAP),
+  /** The usage floor: the percent of a provider's limit that must be left for an automatic start; absent or 0: off. */
+  min_left_pct: z.number().int().min(0).max(MAX_USAGE_FLOOR).optional(),
   /** Runs this autopilot started, for pausing a project whose agent then fails. */
   started: z.array(
     z.object({
@@ -126,6 +135,8 @@ export const NOT_REACHED = "waits: the autopilot acts on one task per check; thi
 const KEEP_STARTED = 20;
 /** A limit met again this soon after the last hold ended is the same limit still there: the next hold is longer. */
 const STRIKES_FOR_MS = 6 * 3_600_000;
+/** How long one reading of the usage report serves the usage floor; Paseo keeps its own for longer. */
+const USAGE_CACHE_MS = 60_000;
 
 /** The provider of the run's agent, as `agents.create` was asked for it (`claude/claude-opus-5-5`: claude). */
 function providerOf(run: RunRecord | undefined): string {
@@ -193,9 +204,14 @@ export class Autopilot {
    */
   private shown = new Map<string, string>();
 
+  /** The usage report per provider, read only while a usage floor is set. */
+  private readonly usage = new Map<string, { at: number; reading: Promise<ProviderUsage> }>();
+  /** The floor's verdict for this Mac's default provider at the last look, for `read`. */
+  private floorSeen: FloorVerdict & { floor: number } = { hold: "", left: "", floor: 0 };
+
   private readonly dashboard: Dashboard;
   private readonly path: string;
-  /** The clock of the usage-limit hold; a test sets its own. */
+  /** The clock of the usage-limit hold and the usage floor; a test sets its own. */
   now: () => Date = () => new Date();
 
   constructor(dashboard: Dashboard, path: string) {
@@ -241,16 +257,26 @@ export class Autopilot {
     this.save();
   }
 
+  /** The usage floor of this Mac's automatic starts, in percent left; 0 turns it off. */
+  setFloor(minLeftPct: number): void {
+    this.file.min_left_pct = minLeftPct;
+    this.save();
+  }
+
   /**
    * Flags the tasks of a set the user confirmed, in the order given, each with the instructions the
    * confirmation covered. A task already flagged keeps its place; its accepted instructions are replaced.
+   * `asked`: the user asked for it to start now, so the usage floor does not hold it.
    */
-  queue(space: string, tasks: { task: string; accepted: string[] }[]): void {
+  queue(space: string, tasks: { task: string; accepted: string[]; asked?: boolean }[]): void {
     const key = space.trim().toUpperCase();
-    for (const { task, accepted } of tasks) {
+    for (const { task, accepted, asked } of tasks) {
       const flag = this.file.tasks.find((f) => f.space === key && f.task === task);
-      if (flag) flag.accepted = accepted;
-      else this.file.tasks.push({ space: key, task, accepted });
+      if (flag) {
+        flag.accepted = accepted;
+        if (asked) flag.asked = true;
+        else delete flag.asked;
+      } else this.file.tasks.push({ space: key, task, accepted, ...(asked ? { asked } : {}) });
     }
     this.save();
   }
@@ -284,7 +310,7 @@ export class Autopilot {
     return live;
   }
 
-  read(): { flags: AutopilotFlag[]; max_running: number; running: number; runs: CountedRun[]; started: AutopilotFile["started"]; limit: { until: string; source: string } } {
+  read(): { flags: AutopilotFlag[]; max_running: number; running: number; runs: CountedRun[]; started: AutopilotFile["started"]; limit: { until: string; source: string }; floor: { min_left: number; hold: string; left: string } } {
     const flags: AutopilotFlag[] = [
       // A flag whose task finished or started some other way waits for nothing; the next pass drops it.
       ...this.file.tasks.flatMap((f) => {
@@ -296,7 +322,53 @@ export class Autopilot {
     ];
     const runs = this.live();
     const limit = this.file.limit && Date.parse(this.file.limit.until) > this.now().getTime() ? { until: this.file.limit.until, source: this.file.limit.source } : { until: "", source: "" };
-    return { flags, max_running: this.file.max_running, running: runs.filter((r) => r.holds_place).length, runs, started: [...this.file.started].reverse(), limit };
+    return { flags, max_running: this.file.max_running, running: runs.filter((r) => r.holds_place).length, runs, started: [...this.file.started].reverse(), limit, floor: this.floorNow() };
+  }
+
+  /**
+   * Looks at the floor for this Mac's default provider now, for the `read` that follows: that one
+   * answers at once and so says only what the last look found. Nothing is read while the floor is off.
+   */
+  async lookAtFloor(): Promise<void> {
+    const floor = this.file.min_left_pct ?? 0;
+    this.floorSeen = { ...(await this.floorFor()), floor };
+  }
+
+  private floorNow(): { min_left: number; hold: string; left: string } {
+    const floor = this.file.min_left_pct ?? 0;
+    const { hold, left } = this.floorSeen.floor === floor ? this.floorSeen : { hold: "", left: "" };
+    return { min_left: floor, hold, left };
+  }
+
+  /** The usage floor's verdict for a start of `task`, or of any task on this Mac's default provider. */
+  async floorFor(space?: string, task?: Task): Promise<FloorVerdict> {
+    const floor = this.file.min_left_pct ?? 0;
+    const paseo = this.dashboard.paseo;
+    if (!floor || !paseo) return { hold: "", left: "" };
+    const levels = { task: task?.agent_profile, space: space ? this.dashboard.spaces.get(space)?.sync.plan.space?.defaults.agent_profile : undefined };
+    let provider: string | undefined;
+    try {
+      provider = await this.dashboard.profiles.providerOf(paseo, levels);
+    } catch (error) {
+      return floorVerdict({ unavailable: `Paseo's providers could not be read (${String((error as Error)?.message ?? error)})` }, "the provider", floor, this.now());
+    }
+    // No provider at all: the start's own check says so.
+    if (!provider) return { hold: "", left: "" };
+    return floorVerdict(await this.usageOf(provider), provider, floor, this.now());
+  }
+
+  /** Why the usage floor holds an automatic start of `task` now; "" when it does not, or is off. */
+  async floorHold(space: string, task: Task): Promise<string> {
+    return (await this.floorFor(space, task)).hold;
+  }
+
+  private usageOf(provider: string): Promise<ProviderUsage> {
+    const at = this.now().getTime();
+    const known = this.usage.get(provider);
+    if (known && at - known.at < USAGE_CACHE_MS) return known.reading;
+    const reading = readProviderUsage(this.dashboard.paseo, provider);
+    this.usage.set(provider, { at, reading });
+    return reading;
   }
 
   /** Clears a pause: the next pass may start again. */
@@ -393,7 +465,7 @@ export class Autopilot {
         this.waits.set(key, "waits: the task is not in the plan");
         continue;
       }
-      if (await this.tryStart(ctx, flag.space, task, key, "task", flag.accepted)) return true;
+      if (await this.tryStart(ctx, flag.space, task, key, "task", flag.accepted, flag.asked)) return true;
     }
     for (const flag of [...this.file.projects]) {
       if (flag.paused) continue;
@@ -428,7 +500,7 @@ export class Autopilot {
       if (passed) this.waits.set(key, people.length === ready.length ? `waits: only a person's work is ready: ${passed}` : `${this.waits.get(key)}; passed over ${passed}`);
     }
     // The owner's managed queue goes last: a flag a person set comes first.
-    return (await this.dashboard.queue?.pass(ctx, { hold: () => this.startHold(), start: (c, space, task, guard) => this.startQueued(c, space, task, guard) })) ?? false;
+    return (await this.dashboard.queue?.pass(ctx, { hold: () => this.startHold(), floor: (space, task) => this.floorHold(space, task), start: (c, space, task, guard) => this.startQueued(c, space, task, guard) })) ?? false;
   }
 
   /** Why no start may be made now, asked again right before a queue's start: a usage limit, or every place at work. */
@@ -528,7 +600,7 @@ export class Autopilot {
   }
 
   /** Starts `task` when an ordinary start would and its instructions are seen as they are; true when it started. */
-  private async tryStart(ctx: WriteContext, space: string, task: Task, key: string, by: "task" | "project", accepted: string[] = []): Promise<boolean> {
+  private async tryStart(ctx: WriteContext, space: string, task: Task, key: string, by: "task" | "project", accepted: string[] = [], asked = false): Promise<boolean> {
     if (taskSection(this.dashboard.spaces.get(space)!.sync.plan, task) !== "ready") {
       this.waits.set(key, `waits: ${task.id} is ${taskSection(this.dashboard.spaces.get(space)!.sync.plan, task)}`);
       return false;
@@ -536,6 +608,11 @@ export class Autopilot {
     const human = agentHold(this.dashboard, this.dashboard.spaces.get(space)!.sync.plan, task);
     if (human) {
       this.waits.set(key, `waits: ${task.id}: ${human}; start it from its own screen to give it to an agent`);
+      return false;
+    }
+    const low = asked ? "" : await this.floorHold(space, task);
+    if (low) {
+      this.waits.set(key, `waits: ${low}`);
       return false;
     }
     const plan = await planStart(ctx, { task: task.id });

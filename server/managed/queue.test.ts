@@ -549,3 +549,38 @@ test("a lowered limit or narrowed labels count for a start that is already waiti
     s.stop();
   }
 });
+
+test("the usage floor holds the queue and its preview says why; the next start follows once enough is left (JOBBY-JF114)", async () => {
+  const s = await world({ "TST-Q0001": { title: "Quota export" } });
+  try {
+    see(s, "TST-Q0001");
+    on(s);
+    const a = s.dashboard.autopilot!;
+    let clock = new Date();
+    a.now = () => clock;
+    let usedPct = 29;
+    (s.dashboard.paseo!.providers as unknown as { listUsage: () => Promise<unknown> }).listUsage = async () => ({ fetchedAt: clock.toISOString(), providers: [{ providerId: "claude", status: "available", windows: [{ label: "Weekly", usedPct, resetsAt: "2999-01-01T00:00:00.000Z" }] }] });
+    a.setFloor(80);
+    await pass(s);
+    assert.equal(s.task("TST-Q0001")?.status, "todo");
+    const held = await preview(s);
+    assert.match(held.hold, /^claude has less of its usage limit left than the 80% automatic starts need .*: Weekly 71% left, resets 2999-01-01T00:00:00\.000Z$/);
+    assert.equal(held.next, "TST-Q0001", "the card keeps its place");
+    assert.equal(s.dashboard.queue!.store.used("TST", "core").length, 0, "a held card counts no start");
+    // Enough was left when the card was picked and no longer is once the forge has answered: asked again, it waits.
+    const asked = a.floorHold.bind(a);
+    let calls = 0;
+    a.floorHold = async () => (++calls > 1 ? "less is left now" : "");
+    await pass(s);
+    a.floorHold = asked;
+    assert.deepEqual([calls, s.task("TST-Q0001")?.status, s.dashboard.queue!.store.used("TST", "core").length], [2, "todo", 0]);
+    usedPct = 10;
+    clock = new Date(clock.getTime() + 61_000);
+    assert.equal((await preview(s)).hold, "");
+    await pass(s);
+    await settled(() => s.task("TST-Q0001")?.status === "in_progress");
+    assert.equal(s.task("TST-Q0001")?.status, "in_progress");
+  } finally {
+    s.stop();
+  }
+});

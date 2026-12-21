@@ -119,7 +119,7 @@ export async function startReady(ctx: WriteContext, input: RpcInput<typeof tasks
 export function readAutopilot(ctx: WriteContext): RpcOutput<typeof autopilotReadRpc> {
   const autopilot = ctx.dashboard.autopilot;
   const owner = notOwner(ctx);
-  if (owner || !autopilot) return { flags: [], max_running: 0, running: 0, runs: [], started: [], limit: { until: "", source: "" }, start: { ...DEFAULT_START }, error: owner || "Paseo Dash has not started" };
+  if (owner || !autopilot) return { flags: [], max_running: 0, running: 0, runs: [], started: [], limit: { until: "", source: "" }, floor: { min_left: 0, hold: "", left: "" }, start: { ...DEFAULT_START }, error: owner || "Paseo Dash has not started" };
   const read = autopilot.read();
   return {
     flags: read.flags.map((f) => ({ space: f.space, task: f.task ?? "", project: f.project ?? "", title: f.title, state: f.state, paused: f.paused })),
@@ -128,9 +128,16 @@ export function readAutopilot(ctx: WriteContext): RpcOutput<typeof autopilotRead
     runs: read.runs,
     started: read.started.map(({ space, task, title, project, at }) => ({ space, task, title, project, at })),
     limit: read.limit,
+    floor: read.floor,
     start: autopilot.startDefaults(),
     error: "",
   };
+}
+
+/** The read as the RPC answers it: with the usage floor as it stands now, not as some earlier read found it. */
+export async function readAutopilotNow(ctx: WriteContext): Promise<RpcOutput<typeof autopilotReadRpc>> {
+  if (!notOwner(ctx)) await ctx.dashboard.autopilot?.lookAtFloor();
+  return readAutopilot(ctx);
 }
 
 export function setAutopilot(ctx: WriteContext, input: RpcInput<typeof autopilotSetRpc>): RpcOutput<typeof autopilotSetRpc> {
@@ -159,6 +166,7 @@ export function setAutopilot(ctx: WriteContext, input: RpcInput<typeof autopilot
   const key = { task: input.task?.trim().toUpperCase(), project: input.project };
   // A flag changes only when `on` is given; the limit alone changes nothing else.
   if (input.on !== undefined || input.max_running) autopilot.set({ space, ...(input.on !== undefined ? key : {}), on: input.on ?? false, max_running: input.max_running });
+  if (input.min_left_pct !== undefined) autopilot.setFloor(input.min_left_pct);
   if (input.resume) autopilot.resume(space, key);
   if (input.start_new_tasks !== undefined || input.start_mode || input.start_effort || input.start_auto_model !== undefined) {
     autopilot.setStartDefaults({
