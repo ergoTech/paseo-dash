@@ -161,7 +161,7 @@ is in [06-god-mode.md](docs/design/task-manager-v1/06-god-mode.md).
 For one hard local task you can ask ChatGPT to start it with `consult: manual`: «запусти TST-1 з
 консультацією». It is off unless asked, and only `start_check` and `start_task` take it.
 
-- **What it does.** The start is pinned to Claude Sonnet 5.5 at medium or high, as the task's pick
+- **What it does.** The start is pinned to Claude Sonnet 5.6 at medium or high, as the task's pick
   gives. Anything else (another model or provider, a pick Paseo's list does not confirm, an effort
   that is not medium or high, a task the policy sends to Opus) stops it before anything is created,
   and no other model is used instead. `start_check` reads it back (`consult`, and its first sentence

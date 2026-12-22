@@ -234,7 +234,7 @@ start with advice on hard decisions. The code is `server/runner/pilot.ts`.
   and the task needs the user (`server/needs.ts`). Nothing in the plugin sends to an agent but the
   user's own feedback, so nothing resumes it. The user answers in the same chat. That the agent obeys
   the section is an instruction, not a guarantee; the pin is the guarantee.
-- **The pin.** `checkPilot` accepts only provider `claude`, model `claude-sonnet-5-5`, effort `medium`
+- **The pin.** `checkPilot` accepts only provider `claude`, model `claude-sonnet-5-6`, effort `medium`
   or `high`, each present in Paseo's list read just now (the provider's lists are read again, not
   from the one-minute cache). Both `start_check` and `tasks.start` run it on the settings they
   resolved, so the read-back and the start agree by one code path, and a change between them stops
@@ -439,9 +439,9 @@ and the model follows the task however it is started.
 
   | Work | `model` | `thinking` |
   |---|---|---|
-  | A clear local fix | `claude-sonnet-5-5` | `medium` |
-  | Harder local work | `claude-sonnet-5-5` | `high` |
-  | Unclear, architecture, more than one repository, or high risk | `claude-opus-5-5` | `high` |
+  | A clear local fix | `claude-sonnet-5-6` | `medium` |
+  | Harder local work | `claude-sonnet-5-6` | `high` |
+  | Unclear, architecture, more than one repository, or high risk | `claude-opus-5-6` | `high` |
 
   This is guidance in a description, not a check, with these limits. No handler of this plugin sees a
   direct chat. ChatGPT reads the sentence only once it has read this plugin, so a chat asked first

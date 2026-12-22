@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### The model pick moves to Claude 5.6
+
+- Where no profile, model or effort says otherwise, a start now picks `claude-sonnet-5-6` (medium or
+  high) and `claude-opus-5-6` (high). The tiers and efforts are unchanged.
+- The consult pilot pins `claude-sonnet-5-6`, and the guidance for God Mode's `start_chat` names the
+  5.6 ids. `meta.describe` keeps its size.
+- On a Mac whose Paseo does not list the 5.6 models, a start keeps the provider's default model and
+  says so, and `consult: manual` is refused.
+
 ### A usage floor for automatic starts (JOBBY-JF114)
 
 - New setting, Settings → Autopilot → "Usage floor for automatic starts": off by default (0), up to 95% left.

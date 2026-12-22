@@ -731,7 +731,7 @@ export interface StartOptions {
   chat?: "new";
   /**
    * The consult pilot for this one task (server/runner/pilot.ts), only from God Mode's start_check and
-   * start_task: `manual` pins Claude Sonnet 5.5 and tells the agent to ask the user for advice; `native`
+   * start_task: `manual` pins Claude Sonnet 5.6 and tells the agent to ask the user for advice; `native`
    * is refused. The check reads Paseo's lists again, uncached, so a start decides on the same facts it showed.
    */
   consult?: ConsultMode;
