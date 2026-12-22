@@ -18,8 +18,8 @@ const EFFORTS = [
   { id: "high", label: "High" },
 ];
 const CLAUDE = [
-  { id: "claude-opus-5-5", label: "Opus 5.5", isDefault: true, thinkingOptions: EFFORTS, defaultThinkingOptionId: "high" },
-  { id: "claude-sonnet-5-5", label: "Sonnet 5.5", thinkingOptions: EFFORTS, defaultThinkingOptionId: "medium" },
+  { id: "claude-opus-5-6", label: "Opus 5.6", isDefault: true, thinkingOptions: EFFORTS, defaultThinkingOptionId: "high" },
+  { id: "claude-sonnet-5-6", label: "Sonnet 5.6", thinkingOptions: EFFORTS, defaultThinkingOptionId: "medium" },
 ];
 const PASEO = { profiles: [], providers: ["claude"], models: { claude: CLAUDE } };
 type Setup = Awaited<ReturnType<typeof setup>>;
@@ -37,13 +37,13 @@ test("the pilot's pins are the policy's Sonnet at medium or high", () => {
   assert.deepEqual([PILOT_PROVIDER, PILOT_MODEL, [...PILOT_EFFORTS]], ["claude", TIER_SETTINGS.clear.model, [TIER_SETTINGS.clear.effort, TIER_SETTINGS.localized.effort]]);
 });
 
-test("consult manual: the read-back, the start and the agent agree on Claude Sonnet 5.5, and the agent is told to ask and wait", async () => {
+test("consult manual: the read-back, the start and the agent agree on Claude Sonnet 5.6, and the agent is told to ask and wait", async () => {
   const s = await setup(PASEO);
   try {
     const check = await startCheck(s.ctx, { task: "TST-FX001", consult: "manual" });
     assert.equal(check.error, "");
-    assert.match(check.profile, /model Sonnet 5\.5 \(claude-sonnet-5-5, picked for the task/);
-    assert.match(check.consult, /^Consult manual: pinned claude\/claude-sonnet-5-5, effort medium, no fallback model\./);
+    assert.match(check.profile, /model Sonnet 5\.6 \(claude-sonnet-5-6, picked for the task/);
+    assert.match(check.consult, /^Consult manual: pinned claude\/claude-sonnet-5-6, effort medium, no fallback model\./);
     assert.match(check.consult, /native advisor: unavailable/);
     assert.match(check.consult, /answer it in the same chat/);
     assert.match(check.consult, /Nothing resumes it on its own/);
@@ -54,13 +54,13 @@ test("consult manual: the read-back, the start and the agent agree on Claude Son
 
     const started = await startTask(s.ctx, { task: "TST-FX001", consult: "manual" });
     assert.equal(started.ok, true, started.error);
-    assert.match(started.consult, /^Consult manual: started pinned claude\/claude-sonnet-5-5, effort medium, no fallback model/);
+    assert.match(started.consult, /^Consult manual: started pinned claude\/claude-sonnet-5-6, effort medium, no fallback model/);
     assert.equal(started.effort, "Medium (medium, picked for the task)");
     const run = s.dashboard.runs!.byTask("TST-FX001")!;
     await settled(() => run.activity !== "launching");
     assert.equal(run.activity, "working", run.error);
-    assert.deepEqual(run.pilot, { consult: "manual", provider: "claude", model: "claude-sonnet-5-5", effort: "medium" });
-    assert.deepEqual([config(s).provider, config(s).thinkingOptionId], ["claude/claude-sonnet-5-5", "medium"]);
+    assert.deepEqual(run.pilot, { consult: "manual", provider: "claude", model: "claude-sonnet-5-6", effort: "medium" });
+    assert.deepEqual([config(s).provider, config(s).thinkingOptionId], ["claude/claude-sonnet-5-6", "medium"]);
 
     const text = prompt(s);
     assert.ok(text.includes(MANUAL_CONSULT_SECTION_MARK));
@@ -122,12 +122,12 @@ test("consult native is refused with the reason, in the check and in the start, 
 
 test("no fallback: another model, effort or provider, or an unconfirmed one, stops the pilot before anything is created", async () => {
   const cases: [string, NonNullable<Parameters<typeof setup>[0]>, RegExp][] = [
-    ["the task's pick is not offered, the provider's default (Opus) would run", { ...PASEO, models: { claude: CLAUDE.filter((m) => m.id !== "claude-sonnet-5-5") } }, /would run on claude-opus-5-5, not claude-sonnet-5-5/],
-    ["a profile names another model", { ...PASEO, profiles: [{ id: "p", name: "Review", provider: "claude", model: "claude-opus-5-5" }] }, /would run on claude-opus-5-5, not claude-sonnet-5-5/],
+    ["the task's pick is not offered, the provider's default (Opus) would run", { ...PASEO, models: { claude: CLAUDE.filter((m) => m.id !== "claude-sonnet-5-6") } }, /would run on claude-opus-5-6, not claude-sonnet-5-6/],
+    ["a profile names another model", { ...PASEO, profiles: [{ id: "p", name: "Review", provider: "claude", model: "claude-opus-5-6" }] }, /would run on claude-opus-5-6, not claude-sonnet-5-6/],
     ["the first provider is not Claude", { providers: ["codex"] }, /provider «codex», not claude/],
     ["Paseo's lists cannot be read", { ...PASEO, models: "fail" }, /lists could not be read/],
     ["the model declares no efforts", { ...PASEO, models: { claude: CLAUDE.map((m) => ({ ...m, thinkingOptions: [], defaultThinkingOptionId: undefined })) } }, /effort is not known/],
-    ["a profile names another effort", { ...PASEO, profiles: [{ id: "p", name: "Low", provider: "claude", model: "claude-sonnet-5-5", thinkingOptionId: "low" }] }, /effort would be «low», not medium or high/],
+    ["a profile names another effort", { ...PASEO, profiles: [{ id: "p", name: "Low", provider: "claude", model: "claude-sonnet-5-6", thinkingOptionId: "low" }] }, /effort would be «low», not medium or high/],
   ];
   for (const [why, paseo, error] of cases) {
     const s = await setup(paseo);
@@ -154,7 +154,7 @@ test("a task the policy sends to Opus is not a Sonnet pilot", async () => {
     assert.equal(created.ok, true, created.error);
     const started = await startTask(s.ctx, { task: created.id, consult: "manual" });
     assert.equal(started.ok, false);
-    assert.match(started.error, /would run on claude-opus-5-5, not claude-sonnet-5-5/);
+    assert.match(started.error, /would run on claude-opus-5-6, not claude-sonnet-5-6/);
     assert.equal(s.fake.agents.size, 0);
   } finally {
     s.stop();
@@ -165,11 +165,11 @@ test("the start decides again on Paseo's lists read now, not on what the read-ba
   const s = await setup({ ...PASEO });
   try {
     assert.equal((await startCheck(s.ctx, { task: "TST-FX001", consult: "manual" })).error, "");
-    // Paseo stops offering Sonnet 5.5 between the read-back and the user's yes (the lists are cached a minute otherwise).
-    (s.fake as unknown as { options: { models: unknown } }).options.models = { claude: CLAUDE.filter((m) => m.id !== "claude-sonnet-5-5") };
+    // Paseo stops offering Sonnet 5.6 between the read-back and the user's yes (the lists are cached a minute otherwise).
+    (s.fake as unknown as { options: { models: unknown } }).options.models = { claude: CLAUDE.filter((m) => m.id !== "claude-sonnet-5-6") };
     const started = await startTask(s.ctx, { task: "TST-FX001", consult: "manual" });
     assert.equal(started.ok, false);
-    assert.match(started.error, /would run on claude-opus-5-5, not claude-sonnet-5-5/);
+    assert.match(started.error, /would run on claude-opus-5-6, not claude-sonnet-5-6/);
     nothingStarted(s);
   } finally {
     s.stop();
@@ -201,29 +201,29 @@ test("waiting for the answer: nothing is sent to the agent after it asks, and th
 });
 
 test("the run says what Paseo reports against the pin; what it does not report is not called a match", () => {
-  const pilot = { consult: "manual" as const, provider: "claude", model: "claude-sonnet-5-5", effort: "medium" };
+  const pilot = { consult: "manual" as const, provider: "claude", model: "claude-sonnet-5-6", effort: "medium" };
   assert.equal(
     runSettingsText({ pilot, reported: undefined }),
-    "Consult pilot (manual): pinned claude/claude-sonnet-5-5, effort medium. Paseo has not reported provider, model, effort yet",
+    "Consult pilot (manual): pinned claude/claude-sonnet-5-6, effort medium. Paseo has not reported provider, model, effort yet",
   );
   assert.match(runSettingsText({ pilot, reported: { effortId: "medium" } }), /Paseo has not reported provider, model yet; the rest match$/);
-  assert.match(runSettingsText({ pilot, reported: { providerId: "claude", modelId: "claude-sonnet-5-5", effortId: "medium" } }), /Paseo reports exactly that$/);
-  assert.match(runSettingsText({ pilot, reported: { providerId: "claude", modelId: "claude-opus-5-5", effortId: "medium" } }), /Paseo reports model claude-opus-5-5, not claude-sonnet-5-5: it is not what the pilot pinned, check the chat$/);
+  assert.match(runSettingsText({ pilot, reported: { providerId: "claude", modelId: "claude-sonnet-5-6", effortId: "medium" } }), /Paseo reports exactly that$/);
+  assert.match(runSettingsText({ pilot, reported: { providerId: "claude", modelId: "claude-opus-5-6", effortId: "medium" } }), /Paseo reports model claude-opus-5-6, not claude-sonnet-5-6: it is not what the pilot pinned, check the chat$/);
   assert.equal(runSettingsText({ reported: { modeId: "default" } }), "Paseo reports mode default", "a run without a pilot reads as before");
-  assert.deepEqual(reportedSettings({ provider: "claude", model: "claude-sonnet-5-5", runtimeInfo: { model: "claude-opus-5-5" } }), { providerId: "claude", modelId: "claude-opus-5-5" });
+  assert.deepEqual(reportedSettings({ provider: "claude", model: "claude-sonnet-5-6", runtimeInfo: { model: "claude-opus-5-6" } }), { providerId: "claude", modelId: "claude-opus-5-6" });
 });
 
-test("checkPilot accepts exactly Claude Sonnet 5.5 at medium or high, each listed by Paseo", () => {
+test("checkPilot accepts exactly Claude Sonnet 5.6 at medium or high, each listed by Paseo", () => {
   const settings = {
-    provider: "claude/claude-sonnet-5-5",
-    modelId: "claude-sonnet-5-5",
+    provider: "claude/claude-sonnet-5-6",
+    modelId: "claude-sonnet-5-6",
     thinkingOptionId: "high",
-    model: "Sonnet 5.5",
+    model: "Sonnet 5.6",
     effort: "High (high)",
-    models: [{ id: "claude-sonnet-5-5", label: "Sonnet 5.5" }],
+    models: [{ id: "claude-sonnet-5-6", label: "Sonnet 5.6" }],
     efforts: [{ id: "high", label: "High" }],
   } as unknown as Parameters<typeof checkPilot>[0];
-  assert.deepEqual(checkPilot(settings), { ok: true, pilot: { consult: "manual", provider: "claude", model: "claude-sonnet-5-5", effort: "high" } });
+  assert.deepEqual(checkPilot(settings), { ok: true, pilot: { consult: "manual", provider: "claude", model: "claude-sonnet-5-6", effort: "high" } });
   assert.equal(checkPilot({ ...settings, models: [] }).ok, false, "a model Paseo's list did not confirm");
   assert.equal(checkPilot({ ...settings, efforts: [] }).ok, false, "an effort Paseo's list did not confirm");
   assert.equal(checkPilot({ ...settings, thinkingOptionId: undefined }).ok, false, "an effort nobody named");
@@ -245,16 +245,16 @@ test("beside a person's-work mark the read-back still fits the 200 characters Go
     assert.match(check.human, /^Label manual marks it as a person's work/);
     const seen = check.issue.slice(0, 200);
     assert.ok(seen.startsWith("Label manual marks it as a person's work"), seen);
-    assert.match(seen, /Consult manual.*claude-sonnet-5-5 medium pinned.*no native advisor/, seen);
+    assert.match(seen, /Consult manual.*claude-sonnet-5-6 medium pinned.*no native advisor/, seen);
     // Where the mark leaves no room even for the shortest sentence, the consult leads.
-    for (const room of [200, 110, 70, 10]) assert.ok(pilotReadBack({ consult: "manual", provider: "claude", model: "claude-sonnet-5-5", effort: "medium" }, room).length > 0);
-    assert.match(pilotReadBack({ consult: "manual", provider: "claude", model: "claude-sonnet-5-5", effort: "medium" }, 10), /^Consult manual: claude-sonnet-5-5 medium pinned, no native advisor\.$/);
+    for (const room of [200, 110, 70, 10]) assert.ok(pilotReadBack({ consult: "manual", provider: "claude", model: "claude-sonnet-5-6", effort: "medium" }, room).length > 0);
+    assert.match(pilotReadBack({ consult: "manual", provider: "claude", model: "claude-sonnet-5-6", effort: "medium" }, 10), /^Consult manual: claude-sonnet-5-6 medium pinned, no native advisor\.$/);
   } finally {
     s.stop();
   }
 });
 
 test("a run that is not a pilot records the provider and model of no snapshot, as before", () => {
-  assert.deepEqual(reportedSettings({ currentModeId: "auto", provider: "claude", model: "claude-opus-5-5" }, false), { modeId: "auto" });
-  assert.equal(reportedSettings({ provider: "claude", model: "claude-opus-5-5" }, false), undefined);
+  assert.deepEqual(reportedSettings({ currentModeId: "auto", provider: "claude", model: "claude-opus-5-6" }, false), { modeId: "auto" });
+  assert.equal(reportedSettings({ provider: "claude", model: "claude-opus-5-6" }, false), undefined);
 });

@@ -628,8 +628,8 @@ new attempt. So (I6):
   only where no profile applies and this Mac's provider is `claude`, the one the task's policy picks
   (`server/runner/model-policy.ts`), then the provider's default model. The policy reads only what every
   task already has (title, brief, acceptance, labels), so old tasks get a pick without a new field:
-  Sonnet 5.5 with effort `medium` for a brief of at most 1000 characters with at most three acceptance
-  lines, Sonnet 5.5 `high` for up to six lines or a longer brief, Opus 5.5 `high` for no acceptance, an
+  Sonnet 5.6 with effort `medium` for a brief of at most 1000 characters with at most three acceptance
+  lines, Sonnet 5.6 `high` for up to six lines or a longer brief, Opus 5.6 `high` for no acceptance, an
   open question in the brief, more than six lines, or a title or label naming uncertain or risky work
   (architecture, more than one repository, migration, security, research or a spike, audit, rewrite,
   concurrency). Risk words in the brief do not count: briefs cite their sources (a research, an

@@ -168,7 +168,7 @@ function StartDefaults() {
       />
       <SettingsSwitch
         label="Pick Claude's model and effort per task"
-        hint="Where no agent profile applies and the agent is Claude's: Sonnet 5.5 Medium for a short brief with a few acceptance lines, Sonnet 5.5 High for a bigger one, Opus 5.5 High when the task has no acceptance, an open question or more than six acceptance lines, or its title or labels name architecture, more than one repository, a migration, security, research or a spike, an audit, a rewrite or concurrency. The start says which and why; a model or effort you pick when starting wins. A model this Mac does not offer leaves the provider's default. A usage limit never swaps the model: the autopilot waits for the reset. Off: the provider's default model with the effort above."
+        hint="Where no agent profile applies and the agent is Claude's: Sonnet 5.6 Medium for a short brief with a few acceptance lines, Sonnet 5.6 High for a bigger one, Opus 5.6 High when the task has no acceptance, an open question or more than six acceptance lines, or its title or labels name architecture, more than one repository, a migration, security, research or a spike, an audit, a rewrite or concurrency. The start says which and why; a model or effort you pick when starting wins. A model this Mac does not offer leaves the provider's default. A usage limit never swaps the model: the autopilot waits for the reset. Off: the provider's default model with the effort above."
         value={start?.auto_model !== false}
         disabled={disabled}
         onValueChange={(value) => saving.mutate({ start_auto_model: value })}
