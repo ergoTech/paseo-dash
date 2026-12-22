@@ -19,7 +19,7 @@
   "scripts": {
     "postinstall": "node scripts/edition.mjs dev",
     "typecheck": "tsc --noEmit",
-    "test": "node --test",
+    "test": "node --test --import ./scripts/test-tmp.mjs",
     "sizes": "node scripts/response-sizes.ts"
   },
   "devDependencies": {
