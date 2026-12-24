@@ -24,6 +24,7 @@ import type { ScreenLocation } from "./history.ts";
 import { useArrival, useShow } from "./nav.ts";
 import { RankButtons } from "./rank.tsx";
 import { AutopilotToggle, ManualOnlyToggle } from "./queue.tsx";
+import { ApproveDialog, UnattendedSection } from "./unattended.tsx";
 
 /**
  * One task (04-ux.md, Surfaces): what it is, where its run is, what its agent said last, its PR/MR,
@@ -289,6 +290,7 @@ type Dialog =
   | { kind: "status"; to: "todo" | "done" | "canceled"; label: string; note: string; accept?: boolean }
   | { kind: "edit"; accept: boolean }
   | { kind: "merge" }
+  | { kind: "approve" }
   | { kind: "move" }
   | { kind: "archive" }
   | { kind: "archive-task"; archived: boolean };
@@ -481,6 +483,7 @@ function TaskActions({
       </View>
       {(t.status === "todo" && !t.run) || t.status === "inbox" ? <ManualOnlyToggle task={t.id} value={t.manual_only} theme={theme} /> : null}
       {t.status === "todo" && !t.run ? <AutopilotToggle space={t.space} task={t.id} styles={styles} theme={theme} /> : null}
+      {t.status === "todo" && !t.run ? <UnattendedSection task={t.id} onReview={() => setDialog({ kind: "approve" })} styles={styles} /> : null}
       {notice ? <Text style={styles.muted}>{notice}</Text> : null}
       {(t.status === "todo" || a.unheld) && a.start ? <Text style={styles.muted}>{`Cannot start from here: ${a.start}.`}</Text> : null}
       {(t.status === "todo" || a.unheld) && !a.start && a.blocked_by.length ? (
@@ -502,6 +505,7 @@ function TaskActions({
       {dialog?.kind === "status" ? <StatusDialog task={t.id} title={t.title} to={dialog.to} label={dialog.label} note={dialog.note} accept={dialog.accept} open onClose={close} styles={styles} /> : null}
       {dialog?.kind === "archive" ? <ArchiveWorkspaceDialog task={t.id} title={t.title} open onClose={close} styles={styles} /> : null}
       {dialog?.kind === "archive-task" ? <ArchiveTasksDialog tasks={[t.id]} title={t.title} archived={dialog.archived} open onClose={close} styles={styles} /> : null}
+      {dialog?.kind === "approve" ? <ApproveDialog task={t.id} onClose={close} styles={styles} theme={theme} /> : null}
       {dialog?.kind === "merge" ? <MergeDialog space={t.space} task={t.id} title={t.title} open onClose={close} styles={styles} theme={theme} /> : null}
       {dialog?.kind === "move" ? (
         <MoveDialog

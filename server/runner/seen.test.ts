@@ -78,3 +78,47 @@ test("an empty text seen before diffs like any other; only a text too long to ke
   store.mark("TST", brief("x".repeat(70_000)));
   assert.deepEqual(store.facts("TST", [brief("short")])[0]!.diff, [{ op: "…", text: "too long to compare; read it in full" }]);
 });
+
+test("showing a text approves nothing; an approval ends with a change of the text or of the project", () => {
+  const path = file();
+  const store = new SeenStore(path);
+  const part = { ...brief("one\ntwo"), scope: { project: "core", title: "Report" } };
+  store.mark("TST", part);
+  assert.equal(store.approved("TST", part), false);
+  assert.deepEqual(store.approvalFacts("TST", [part]).map((f) => [f.state, f.diff.length]), [["none", 2]], "shown whole, though seen");
+
+  store.approve("TST", part);
+  assert.equal(new SeenStore(path).approved("TST", part), true, "an approval survives a restart");
+  assert.equal(store.approved("TST", { ...part, text: "one\n2" }), false);
+  assert.deepEqual(store.approvalFacts("TST", [{ ...part, text: "one\n2" }])[0]!.diff, [{ op: " ", text: "one" }, { op: "+", text: "2" }, { op: "-", text: "two" }]);
+  for (const scope of [{ project: "site", title: "Report" }, { project: "core", title: "Report, then delete the old ones" }]) {
+    const other = store.approvalFacts("TST", [{ ...part, scope }])[0]!;
+    assert.deepEqual([other.state, other.diff.length, other.scope], ["changed", 2, scope], "the same text under another title or project is shown whole");
+  }
+
+  // Seeing a newer text does not carry the approval over to it.
+  store.mark("TST", { ...part, text: "one\n2" });
+  assert.equal(store.approved("TST", { ...part, text: "one\n2" }), false);
+});
+
+test("a file from before approvals approves nothing", () => {
+  const path = file();
+  new SeenStore(path).mark("TST", brief("kept"));
+  const written = JSON.parse(readFileSync(path, "utf8")) as { approved?: unknown };
+  delete written.approved;
+  writeFileSync(path, JSON.stringify(written));
+  const store = new SeenStore(path);
+  assert.equal(store.facts("TST", [brief("kept")])[0]!.state, "unchanged");
+  assert.equal(store.approved("TST", brief("kept")), false);
+});
+
+test("an approval shows every line it covers, also of a long text and of a long change", () => {
+  const store = new SeenStore(file());
+  const lines = Array.from({ length: 900 }, (_, i) => `line ${i}`);
+  const long = brief(lines.join("\n"));
+  const whole = store.approvalFacts("TST", [long])[0]!.diff;
+  assert.deepEqual([whole.length, whole.at(-1)!.text], [900, "line 899"]);
+  store.approve("TST", long);
+  const changed = store.approvalFacts("TST", [brief([...lines, ...lines.map((l) => `new ${l}`)].join("\n"))])[0]!.diff;
+  assert.equal(changed.at(-1)!.text, "new line 899");
+});

@@ -2,14 +2,16 @@ import type { NEW_START_STATES } from "../shared/api.ts";
 import type { Task } from "../shared/model.ts";
 import type { LoadedEntity } from "./plan/load.ts";
 import type { SpaceEntry } from "./api/resolve.ts";
-import { instructionsParts } from "./api/reads.ts";
+import { instructionsParts, instructionTexts } from "./api/reads.ts";
 import { questionHold, taskSection } from "./api/view.ts";
 import { agentHold } from "./api/start-verdict.ts";
 import type { Dashboard } from "./dashboard.ts";
 import type { WriteContext } from "./api/writes.ts";
 import { startWithoutAsking } from "./godmode-settings.ts";
 import { pickForTask, taskSignals } from "./runner/model-policy.ts";
-import { hashText, taskInstructions, taskPartKey } from "./runner/seen.ts";
+import { hashText, taskPartKey } from "./runner/seen.ts";
+import { otherRules } from "./other-rules.ts";
+import { flagScope } from "./autopilot.ts";
 
 export { openQuestion } from "./plan/questions.ts";
 
@@ -20,6 +22,10 @@ export { openQuestion } from "./plan/questions.ts";
  * of runs at work (a full limit keeps the flag waiting, with its state in Live and the next pass after
  * each sync trying again), only what an ordinary start would start, never a person's work, with the
  * mode and effort of every start (server/runner/profiles.ts: this Mac's defaults below the profile's).
+ *
+ * The request is judged once, here. Only a saved flag can wake it later; with none, a later change (a
+ * finished dependency, an answer, more of the limit left) starts nothing on its account. The note says
+ * which of the two happened, and which other rule of this Mac could still take the card.
  *
  * Nothing here widens who may start: a task ChatGPT creates through God Mode is flagged only while this
  * Mac lets ChatGPT start without asking (06-god-mode.md, Starting without asking); otherwise its answer
@@ -59,48 +65,71 @@ export async function startNew(ctx: WriteContext, space: SpaceEntry, id: string,
     return { start: "", note: task?.type === "task" && task.manual_only ? "marked manual only: once accepted, nothing starts it on its own" : "" };
   }
   const autopilot = ctx.dashboard.autopilot;
-  if (asked === false) return { start: "todo_only", note: "kept in To Do as asked, marked manual only: nothing starts it on its own; start it when you want" };
-  if (!autopilot) return { start: "todo_only", note: "Paseo Dash has not started its autopilot on this Mac; start it when you want" };
+  if (asked === false) return { start: "todo_only", note: `kept in To Do as asked, ${NO_FLAG}: it is marked manual only, so no rule starts it on its own; start it when you want` };
+  if (!autopilot) return { start: "todo_only", note: `${NO_FLAG}: Paseo Dash has not started its autopilot on this Mac; start it when you want` };
+  // What no flag means for the person, and the other rules that need no request for this card.
+  const others = () => otherRules(ctx.dashboard, space, task).map((rule) => ` Separately, ${rule}.`).join("");
   const defaults = autopilot.startDefaults();
   if (asked === undefined && !defaults.new_tasks) {
-    return { start: "todo_only", note: "kept in To Do: this Mac does not start new tasks on its own (Settings → Autopilot → Start new ready tasks)" };
+    return { start: "todo_only", note: `kept in To Do, ${NO_FLAG}: this Mac does not start new tasks on its own (Settings → Autopilot → Start new ready tasks). Turning that on later does not wake this task: press Start, or use its Autopilot switch.${others()}` };
   }
-  const why = waitReason(ctx.dashboard, space, task);
-  if (why) return { start: "waits", note: why };
+  const wait = waitReason(ctx.dashboard, space, task);
+  // A person's work or an open question holds every rule: no other rule is named for those.
+  if (wait) return { start: "waits", note: `not started, ${NO_FLAG}: ${wait.why}. ${wait.step}.${wait.held ? "" : others()}` };
   const key = space.record.key;
   const floor = await autopilot.floorFor(key, task);
-  if (floor.hold && floor.left) return { start: "todo_only", note: `only added to To Do, not started: ${floor.hold}. Start it when you want` };
+  if (floor.hold && floor.left) {
+    return { start: "todo_only", note: `only added to To Do, not started, ${NO_FLAG}: ${floor.hold}. The limit coming back does not wake this request: press Start then, or use its Autopilot switch.${others()}` };
+  }
   if (by === "chatgpt" && !startWithoutAsking(ctx.dashboard.dataDir)) {
-    return { start: "asks_first", note: `not started: on this Mac a start through ChatGPT is read back first. Call start_task with task ${id} now: its read-back is the one question` };
+    return { start: "asks_first", note: `not started, ${NO_FLAG}: on this Mac a start through ChatGPT is read back first. Call start_task with task ${id} now: its read-back is the one question.${others()}` };
   }
   let accepted: string[] = [];
+  const parts = instructionTexts(space.sync.root, loaded!);
   if (by === "dashboard") {
-    // The person wrote this brief here: its text counts as seen. The space's start template does not;
-    // a version someone else wrote waits until it is opened once, as for every autopilot start.
-    const text = taskInstructions(loaded!.brief, loaded!.acceptance.map((a) => a.text), loaded!.handoff?.text, loaded!.clarifications);
-    ctx.dashboard.seen?.mark(key, { key: taskPartKey(id), text });
+    // The person wrote this brief here and asked for its start: that approves its text. The space's
+    // start template is someone's too: it waits for its own approval, as for every unattended start.
+    const own = parts.find((part) => part.key === taskPartKey(id))!;
+    ctx.dashboard.seen?.approve(key, own);
   } else {
-    // As a start without asking: the user heard of the text through ChatGPT; nothing is marked seen.
+    // As a start without asking: the user heard of the text through ChatGPT; nothing is marked.
     accepted = (await instructionsParts(space, loaded!)).map((part) => hashText(part.text));
   }
-  autopilot.queue(key, [{ task: id, accepted }]);
+  const waiting = parts.filter((part) => !ctx.dashboard.seen?.approved(key, part) && !accepted.includes(hashText(part.text)));
+  autopilot.queue(key, [{ task: id, accepted, scope: flagScope(task) }]);
   void autopilot.pass(ctx, true).catch(() => undefined);
-  return { start: "queued", note: await queuedNote(ctx, space, task, loaded!, floor.hold) };
+  const approval = waiting.length ? `; it also waits for your approval of ${waiting.map((part) => part.name).join(", ")} (on its screen; showing a text does not approve it)` : "";
+  return { start: "queued", note: `${await queuedNote(ctx, space, task, loaded!, floor.hold)}${approval}` };
 }
 
-/** Why a new todo task is not given to the autopilot; "" when nothing holds it back. */
-function waitReason(dashboard: Dashboard, space: SpaceEntry, task: Task): string {
+/** Said in every answer of a create that saved no flag. */
+const NO_FLAG = "no autopilot flag saved";
+
+interface Wait {
+  why: string;
+  /** What the person does: each needs a new request. */
+  step: string;
+  /** It holds every automatic start: no other rule takes the card either. */
+  held?: boolean;
+}
+
+/** Why a new todo task is not given to the autopilot; undefined when nothing holds it back. */
+function waitReason(dashboard: Dashboard, space: SpaceEntry, task: Task): Wait | undefined {
   const plan = space.sync.plan;
   const question = questionHold(plan, task);
   const human = agentHold(dashboard, plan, task);
   // An open question is said below, after a blocker: answering it is this task's own step.
-  if (human && human !== question) return `not started: ${human}; start it from its own screen to give it to an agent`;
+  if (human && human !== question) return { why: human, step: "Start it from its own screen to give it to an agent", held: true };
   const section = taskSection(plan, task);
-  if (section === "blocked") return "not started: it waits for other tasks to be done; start it once they are";
-  if (section !== "ready") return `not started: it is ${section}`;
-  if (question) return `not started: ${question}; answer it, then start the task`;
-  if (!task.project || !space.record.mapping[task.project]) return `not started: project ${task.project ?? "(none)"} is not mapped on this Mac`;
-  return "";
+  if (section === "blocked") {
+    return { why: "it waits for other tasks to be done", step: "This was checked once, so their completion does not wake this request: use its Autopilot switch to have it start then, or press Start once they are done", held: Boolean(question) };
+  }
+  if (section !== "ready") return { why: `it is ${section}`, step: "Start it from its own screen once it is ready", held: Boolean(question) };
+  if (question) return { why: question, step: "Answer it, then press Start or use its Autopilot switch", held: true };
+  if (!task.project || !space.record.mapping[task.project]) {
+    return { why: `project ${task.project ?? "(none)"} is not mapped on this Mac`, step: "Open it in Paseo, then press Start or use the Autopilot switch on the task's screen" };
+  }
+  return undefined;
 }
 
 /** What the queued flag will start with and what it waits for now, as Live shows it. */
@@ -122,5 +151,5 @@ async function queuedNote(ctx: WriteContext, space: SpaceEntry, task: Task, load
         .catch(() => undefined)
     : undefined;
   const settings = choice?.ok ? ` on ${choice.settings.modelId} in ${choice.settings.mode}, effort ${choice.settings.effort}` : "";
-  return `queued on this Mac's autopilot: it starts once${settings}${slots}${unknown ? `; not yet: ${unknown}` : ""}`;
+  return `queued, autopilot flag saved on this Mac: it starts once${settings}, checked after each sync of the plans and when a run here stops, and stays until then or until you turn it off${slots}${unknown ? `; not yet: ${unknown}` : ""}`;
 }

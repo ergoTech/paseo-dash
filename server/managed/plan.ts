@@ -13,16 +13,16 @@ import { confirmedDuplicates } from "./duplicates.ts";
 
 /**
  * What the managed queue would do with each open card of its project, and why. It reads the plan,
- * this Mac's readings and the record of what the owner has seen; it writes nothing and asks no forge.
+ * this Mac's readings and the record of what the owner has seen and approved; it writes nothing and asks no forge.
  * It builds on what the other reads say: start_candidates' groups (server/api/candidates.ts) for what
  * holds a card, and the ready review (server/api/ready-review.ts) for work done already, cards that
  * read alike and data that could not be read. A card is the queue's only when none of that holds it.
  *
  * Nothing a card says gives it permission: a brief, a label or an imported text can only hold a card
  * back. What lets a card through is the owner's queue (server/managed/store.ts) and the owner having
- * seen its instructions as they are now (server/runner/seen.ts). A person's readiness check
+ * approved its instructions as they are now (server/runner/seen.ts). A person's readiness check
  * (readiness_note) settles what is only a signal: alike cards, earlier work, unread data and a label
- * that reads like a person's; never a mark, a requirement, a merge, a question or unseen text.
+ * that reads like a person's; never a mark, a requirement, a merge, a question or unapproved text.
  */
 
 export interface Planned {
@@ -136,20 +136,25 @@ function source(ctx: ReadContext, task: Task): string {
   return "";
 }
 
-/** The owner has seen what a start would send as it is now: else the card waits for that. */
-function unseen(ctx: ReadContext, space: SpaceEntry, loaded: LoadedEntity): Hold | undefined {
+/**
+ * The owner approved what a start would send as it is now: else the card waits for that. Showing a
+ * card approves nothing, so a seen text alone never lets it through.
+ */
+function unapproved(ctx: ReadContext, space: SpaceEntry, loaded: LoadedEntity): Hold | undefined {
   const parts = instructionTexts(space.sync.root, loaded).map((part) => ({ ...part, author: "" }));
-  const facts = ctx.dashboard.seen?.facts(space.record.key, parts);
-  if (!facts) return owner("unseen", "this Mac has no record of what you have seen", "open the card once");
-  const stale = facts.filter((fact) => fact.state !== "unchanged");
-  if (!stale.length) return undefined;
-  const changed = stale.filter((fact) => fact.state === "changed");
-  const names = stale.map((fact) => fact.name).join(", ");
+  const seen = ctx.dashboard.seen;
+  if (!seen) return owner("unseen", "this Mac has no record of what you have approved", "open the card and approve its instructions");
+  const waiting = parts.filter((part) => !seen.approved(space.record.key, part));
+  if (!waiting.length) return undefined;
+  const approvals = seen.approvalFacts(space.record.key, waiting);
+  const facts = seen.facts(space.record.key, waiting);
+  const names = waiting.map((part) => part.name).join(", ");
   const from = source(ctx, loaded.entity as Task);
-  if (changed.length) {
-    return owner("changed", cut([`${changed.map((fact) => fact.name).join(", ")} changed since you saw them: the new scope is not agreed`, from].filter(Boolean).join("; "), 300), "open the card and read what changed; it enters the queue once you have seen it");
-  }
-  return owner("unseen", cut([`you have not seen ${names} as they are now`, from].filter(Boolean).join("; "), 300), "open the card once to read it; it enters the queue then");
+  const step = "open the card, read it and press Approve for unattended starts";
+  const after = approvals.some((fact) => fact.state === "changed") ? "approved" : facts.some((fact) => fact.state === "changed") ? "saw" : "";
+  if (after) return owner("changed", cut([`${names} changed since you ${after} them: the new scope is not agreed`, from].filter(Boolean).join("; "), 300), step);
+  if (facts.some((fact) => fact.state === "unseen")) return owner("unseen", cut([`you have not seen or approved ${names} as they are now`, from].filter(Boolean).join("; "), 300), step);
+  return owner("unapproved", cut([`${names} not approved for unattended starts; having been shown is no approval`, from].filter(Boolean).join("; "), 300), step);
 }
 
 type Review = ReturnType<typeof reviewCards>["cards"] extends Map<string, infer C> ? C : never;
@@ -208,7 +213,7 @@ export function planQueue(ctx: ReadContext, space: SpaceEntry, scope: Scope, not
     const checked = Boolean(task.readiness_checked);
     const proven = new Set([...duplicates].flatMap(([id, twin]) => (id === task.id ? [twin.of] : twin.of === task.id ? [id] : [])));
     const mentions = new Set(ctx.dashboard.merged.mentioned(plan, task).map((pr) => pr.url));
-    if (!hold && review) hold = reviewHold(review, checked, proven, mentions) ?? unseen(ctx, space, loaded);
+    if (!hold && review) hold = reviewHold(review, checked, proven, mentions) ?? unapproved(ctx, space, loaded);
     if (hold) return { ...base, ...hold, waits_for: hold.waits_for ?? [] };
     const note = notes(task.id);
     if (note) return { ...base, ...owner(note.needs, note.reason, note.needs === "incomplete" ? SETTLE_DATA : "settle that; the queue tries it again later") };
@@ -224,7 +229,7 @@ export function planQueue(ctx: ReadContext, space: SpaceEntry, scope: Scope, not
       ...base,
       action: first ? "next" : "queued",
       needs: "",
-      reason: checked ? `ready; a person checked it ${task.readiness_checked!.slice(0, 10)}` : "ready: nothing it waits for, its instructions seen, nothing found that covers it",
+      reason: checked ? `ready; a person checked it ${task.readiness_checked!.slice(0, 10)}` : "ready: nothing it waits for, its instructions approved, nothing found that covers it",
       step: first ? "the queue starts it at its next check" : "starts after the cards before it, as places and the limit allow",
     };
   });
@@ -258,7 +263,7 @@ export function queueObjection(ctx: ReadContext, space: SpaceEntry, fresh: Plan,
   if (hasLiveRun(task)) return undefined;
   if (task.status !== "todo") return `${id} is ${task.status} now`;
   if (!inScope(task, scope)) return `${id} left the queue's scope`;
-  if (instructionHash(space.sync.root, loaded) !== expected) return `${id}'s instructions changed after planning; open it to agree to them`;
+  if (instructionHash(space.sync.root, loaded) !== expected) return `${id}'s instructions changed after planning; approve them as they are now`;
   const cycle = chainsOf(fresh, (t) => t.id === id).cycles.includes(id);
   const hold = planHold(ctx, fresh, loaded, true, confirmedDuplicates(fresh, scope.project), cycle);
   return hold ? `${id}: ${hold.reason}` : undefined;

@@ -804,6 +804,7 @@ export function instructionTexts(root: string, loaded: LoadedEntity): (Omit<Inst
       name: taskPartName(loaded.handoff?.text, loaded.clarifications),
       text: taskInstructions(loaded.brief, loaded.acceptance.map((a) => a.text), loaded.handoff?.text, loaded.clarifications),
       path: loaded.path,
+      ...(loaded.entity.type === "task" ? { scope: { project: loaded.entity.project ?? "", title: loaded.entity.title } } : {}),
     },
     ...(template === undefined ? [] : [{ key: TEMPLATE_PART, name: "the space's start template", text: template, path: "templates/start-prompt.md" }]),
   ];
