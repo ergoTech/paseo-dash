@@ -15,6 +15,8 @@ import type { Pilot } from "./pilot.ts";
 
 export const LABEL_RUN = "dashboard.run";
 
+const NOT_HELD = "The task is no longer held by this run (released or changed meanwhile); nothing more was started.";
+
 export interface LaunchInput {
   run_id: string;
   space: string;
@@ -41,10 +43,13 @@ export interface RunnerOptions {
   now?: () => Date;
   log?: (message: string) => void;
   /**
-   * Whether the plan still holds this run as the task's live run; false stops a recovered start
-   * before it creates anything, undefined (plan not loaded) lets it go on.
+   * Whether the run still holds its task. Asked before anything is created, again right before the
+   * agent is asked for, and once it exists. Undefined (it cannot be told yet) creates and settles
+   * nothing: a later `recover()` goes on. Without this option every run holds.
    */
-  isLive?: (run: RunRecord) => boolean | undefined;
+  holds?: (run: RunRecord) => boolean | undefined;
+  /** Stops the agent of a run that lost its task while the agent was being made; answers why it could not. */
+  stop?: (run: RunRecord) => Promise<string>;
   /** How often to re-read a new workspace whose branch is not known yet. */
   branchChecks?: number;
   branchCheckDelayMs?: number;
@@ -62,7 +67,7 @@ export interface RunnerOptions {
 
 export class Runner {
   private readonly options: RunnerOptions;
-  private readonly driving = new Set<string>();
+  private readonly driving = new Map<string, Promise<void>>();
 
   constructor(options: RunnerOptions) {
     this.options = options;
@@ -178,10 +183,21 @@ export class Runner {
 
   private drive(run: RunRecord): void {
     if (this.driving.has(run.run_id)) return;
-    this.driving.add(run.run_id);
-    void this.step(run)
-      .catch((error: unknown) => this.log(`run ${run.run_id}: ${(error as Error).message}`))
-      .finally(() => this.driving.delete(run.run_id));
+    this.driving.set(
+      run.run_id,
+      this.step(run)
+        .catch((error: unknown) => this.log(`run ${run.run_id}: ${(error as Error).message}`))
+        .finally(() => this.driving.delete(run.run_id)),
+    );
+  }
+
+  /** Resolves once the starts being driven now stopped: done, failed or left for a later `recover()`. */
+  async idle(): Promise<void> {
+    await Promise.all(this.driving.values());
+  }
+
+  private holds(run: RunRecord): boolean | undefined {
+    return this.options.holds ? this.options.holds(run) : true;
   }
 
   private async step(run: RunRecord): Promise<void> {
@@ -193,79 +209,59 @@ export class Runner {
       return;
     }
     // A start resumed after a reload may find the task released or taken meanwhile.
-    if (this.options.isLive?.(run) === false) {
-      return this.fail(run, attempt, "The task is no longer held by this run (released or changed meanwhile); nothing more was started.");
-    }
+    const held = this.holds(run);
+    if (held === undefined) return;
+    if (!held) return this.lost(paseo, run, attempt);
     try {
-      // The branch the creation answer reports. Paseo fills it from the worktree it just made, while
-      // a later read of the workspace only has it once the daemon's git watcher has looked.
-      let reported: string | undefined;
-      if (!attempt.workspaceId) {
-        attempt.state = "workspace";
-        this.store.save();
-        const create = () => paseo.workspaces.create({ ...(attempt.workspaceRequest as object), idempotencyKey: attempt.key } as never);
-        // Asked again with the same key and request (I6): a lost answer gets what Paseo made or is
-        // still making. A recorded "outcome unknown" fails again, and then the workspace is looked for.
-        const workspace: { id: string; current?: () => unknown } = await create()
-          .catch(() => create())
-          .catch(async (error: unknown) => {
-            const found = await this.findWorkspace(paseo, run).catch(() => undefined);
-            if (found) return { id: found };
-            throw error;
-          });
-        attempt.workspaceId = workspace.id;
-        run.workspaceId = workspace.id;
-        this.store.save();
-        reported = branchIn(workspace.current?.());
-      }
-      const actual = reported || (await this.branchOf(paseo, attempt.workspaceId));
-      if (actual !== run.branch) {
-        // Nothing may run on the wrong branch, or on one Paseo did not name: PR/MR tracking keys on
-        // run_branch. Only a workspace this attempt made is archived; the previous run's, being
-        // reused, may hold its work.
-        const reused = "reuse" in attempt.workspaceRequest;
-        const archived = reused
-          ? "the previous run's workspace was left as it is"
-          : await paseo.workspaces
-              .archive(attempt.workspaceId)
-              .then(() => "it was archived")
-              .catch(() => "archive it in Paseo");
-        const released = this.options.release ? " Its claim is being released back to todo so the task can be started again." : "";
-        return this.fail(
-          run,
-          attempt,
-          actual
-            ? `Paseo made the workspace on branch ${actual} instead of ${run.branch}, so nothing was started and ${archived}. ${run.branch} is probably checked out in another worktree; the extra branch ${actual} stays in the repository.${released}`
-            : `Paseo did not report which branch workspace ${attempt.workspaceId} is on, so nothing was started and ${archived}.${released}`,
-          true,
-        );
-      }
       if (!attempt.agentId) {
+        // The branch the creation answer reports. Paseo fills it from the worktree it just made, while
+        // a later read of the workspace only has it once the daemon's git watcher has looked.
+        let reported: string | undefined;
+        if (!attempt.workspaceId) {
+          attempt.state = "workspace";
+          this.store.save();
+          const create = () => paseo.workspaces.create({ ...(attempt.workspaceRequest as object), idempotencyKey: attempt.key } as never);
+          // Asked again with the same key and request (I6): a lost answer gets what Paseo made or is
+          // still making. A recorded "outcome unknown" fails again, and then the workspace is looked for.
+          const workspace: { id: string; current?: () => unknown } = await create()
+            .catch(() => create())
+            .catch(async (error: unknown) => {
+              const found = await this.findWorkspace(paseo, run).catch(() => undefined);
+              if (found) return { id: found };
+              throw error;
+            });
+          attempt.workspaceId = workspace.id;
+          run.workspaceId = workspace.id;
+          this.store.save();
+          reported = branchIn(workspace.current?.());
+        }
+        const actual = reported || (await this.branchOf(paseo, attempt.workspaceId));
+        // The creation and the reads took time: the claim is asked about again, and nothing is awaited
+        // between this answer and `agents.create`. A run that lost its task archives and releases nothing.
+        const still = this.holds(run);
+        if (still === undefined) return;
+        if (!still) return await this.lost(paseo, run, attempt);
+        if (actual !== run.branch) return await this.wrongBranch(paseo, run, attempt, actual);
         attempt.state = "agent";
         this.store.save();
         const agent = await paseo.workspaces.ref(attempt.workspaceId).agents.create({ ...(attempt.agentRequest as object), idempotencyKey: `${attempt.key}:agent` } as never);
         attempt.agentId = agent.id;
         run.agentId = agent.id;
       }
-      attempt.state = "done";
-      this.store.setActivity(run, "working", this.stamp());
-      this.options.onAgent?.(run);
-      await this.card(paseo, run).catch((error: unknown) => this.log(`run ${run.run_id}: timeline card: ${(error as Error).message}`));
+      await this.started(paseo, run, attempt);
     } catch (error) {
       const message = String((error as Error)?.message ?? error);
       // Unclear or failed: whatever Paseo made under this run is adopted before giving up (I6).
       const found = await this.reconcile(paseo, run).catch(() => undefined);
       if (found?.agentId) {
-        attempt.workspaceId ??= found.workspaceId;
-        attempt.agentId = found.agentId;
-        run.workspaceId = found.workspaceId ?? run.workspaceId;
-        run.agentId = found.agentId;
-        attempt.state = "done";
-        this.store.setActivity(run, "working", this.stamp());
-        this.options.onAgent?.(run);
-        await this.card(paseo, run).catch(() => undefined);
-        return;
+        this.adopt(run, attempt, found);
+        return this.started(paseo, run, attempt);
       }
+      const still = this.holds(run);
+      // Nothing is settled while it cannot be told: a later `recover()` asks Paseo again.
+      if (still === undefined) return this.log(`run ${run.run_id}: ${message}; not settled, the claim cannot be told now`);
+      // The task was released or taken meanwhile: there is no claim of this run left to release.
+      if (!still) return this.lost(paseo, run, attempt);
       // No agent exists under the run (the one asked for was refused or never found): nothing runs under
       // the claim, so it is released. An agent Paseo still makes late is not tracked by a run that ended.
       const orphan = !attempt.workspaceId && attempt.state === "workspace" ? " A workspace Paseo may have made for it stays in Paseo." : "";
@@ -275,6 +271,85 @@ export class Runner {
       const step = attempt.state === "workspace" && !attempt.workspaceId ? `Creating the workspace on ${run.branch} failed` : "Starting the agent failed";
       this.fail(run, attempt, `${step}: ${message}${end}${released}`, true);
     }
+  }
+
+  private async wrongBranch(paseo: PaseoApi, run: RunRecord, attempt: Attempt, actual: string): Promise<void> {
+    // Nothing may run on the wrong branch, or on one Paseo did not name: PR/MR tracking keys on
+    // run_branch. Only a workspace this attempt made is archived; the previous run's, being
+    // reused, may hold its work.
+    const reused = "reuse" in attempt.workspaceRequest;
+    const archived = reused
+      ? "the previous run's workspace was left as it is"
+      : await paseo.workspaces
+          .archive(attempt.workspaceId!)
+          .then(() => "it was archived")
+          .catch(() => "archive it in Paseo");
+    const released = this.options.release ? " Its claim is being released back to todo so the task can be started again." : "";
+    this.fail(
+      run,
+      attempt,
+      actual
+        ? `Paseo made the workspace on branch ${actual} instead of ${run.branch}, so nothing was started and ${archived}. ${run.branch} is probably checked out in another worktree; the extra branch ${actual} stays in the repository.${released}`
+        : `Paseo did not report which branch workspace ${attempt.workspaceId} is on, so nothing was started and ${archived}.${released}`,
+      true,
+    );
+  }
+
+  private adopt(run: RunRecord, attempt: Attempt, found: { agentId?: string; workspaceId?: string }): void {
+    attempt.workspaceId ??= found.workspaceId;
+    attempt.agentId = found.agentId;
+    run.workspaceId = found.workspaceId ?? run.workspaceId;
+    run.agentId = found.agentId;
+  }
+
+  /** The run has its agent: it goes on as long as it still holds its task. */
+  private async started(paseo: PaseoApi, run: RunRecord, attempt: Attempt): Promise<void> {
+    const held = this.holds(run);
+    // The handle is kept either way; while the claim cannot be told, a later `recover()` settles the run.
+    if (held === undefined) return this.store.save();
+    if (!held) return this.stopLost(run, attempt);
+    attempt.state = "done";
+    if (run.activity === "launching") this.store.setActivity(run, "working", this.stamp());
+    else this.store.save();
+    this.options.onAgent?.(run);
+    await this.card(paseo, run).catch((error: unknown) => this.log(`run ${run.run_id}: timeline card: ${(error as Error).message}`));
+  }
+
+  /**
+   * The run lost its task. An agent its start already made is recorded and stopped; nothing is
+   * created, archived or released, so a newer owner and a workspace it reuses are left alone.
+   */
+  private async lost(paseo: PaseoApi, run: RunRecord, attempt: Attempt): Promise<void> {
+    if (!attempt.agentId && attempt.state === "agent") {
+      // The agent was asked for before a restart or a failed answer: it is looked for by the run's label.
+      const found = await this.reconcile(paseo, run).catch((error: unknown) => {
+        this.log(`run ${run.run_id}: looking for its agent: ${(error as Error).message}`);
+        return null;
+      });
+      // Paseo could not be asked: the run stays unfinished, and a later `recover()` looks again.
+      if (found === null) return;
+      if (found?.agentId) this.adopt(run, attempt, found);
+    }
+    if (!attempt.agentId) return this.drop(run, attempt);
+    await this.stopLost(run, attempt);
+  }
+
+  /**
+   * Ends a start that made no agent and lost its task. Nothing failed, so it reads as stopped (the
+   * autopilot pauses a project on a failed run), and there is no claim of this run left to release.
+   */
+  private drop(run: RunRecord, attempt: Attempt): void {
+    attempt.state = "failed";
+    attempt.error = NOT_HELD;
+    this.store.setActivity(run, "stopped", this.stamp(), { error: NOT_HELD });
+    this.log(`run ${run.run_id}: ${NOT_HELD}`);
+  }
+
+  private async stopLost(run: RunRecord, attempt: Attempt): Promise<void> {
+    this.log(`run ${run.run_id}: it lost its task while its agent was being made; stopping agent ${attempt.agentId}`);
+    const failed = (await this.options.stop?.(run)) ?? "";
+    attempt.state = "done";
+    this.store.setActivity(run, "stopped", this.stamp(), failed ? { error: `The task is no longer held by this run, and its agent could not be stopped: ${failed}` } : {});
   }
 
   /** The workspace's checked-out branch; an empty answer means "not known yet" and is asked again. */
