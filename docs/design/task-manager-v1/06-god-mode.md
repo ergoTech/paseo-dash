@@ -271,7 +271,8 @@ own, and drafts or ideas must never count as a request.
   or not), `blocked` (waits for a task
   nothing in the set starts, a draft, a missing task, a circle), `needs_owner` (a draft to accept,
   work in review to test and accept, an agent's question or failure, a label of the space's
-  `defaults.human_labels`, an open question in its brief; `needs` says which),
+  `defaults.human_labels`, an open question in its brief, a task in progress with no run (`unheld`:
+  a set never starts or queues it, `start_task` of it alone does); `needs` says which),
   `already_started` (`activity` says `launching` or what the agent does), `finished`, `refused`
   (`reason` is the start check's error). Each has `reason`, `next`, `waits_for`; in a set `order`
   says what goes first and what may run at the same time. `asks_first` and `permission` say whether a
