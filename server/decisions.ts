@@ -3,7 +3,7 @@ import { type Decision, type decisionsReadRpc, sameDecision } from "../shared/de
 import { holdsTask, type Task } from "../shared/model.ts";
 import type { Dashboard } from "./dashboard.ts";
 import { localHost } from "./api/view.ts";
-import { readOverview } from "./overview.ts";
+import { readOverview, reviewSince } from "./overview.ts";
 import type { OwnerQueueHolder } from "./owner-queue-rpc.ts";
 
 /**
@@ -45,8 +45,12 @@ export async function readDecisions(dashboard: Dashboard, holder: OwnerQueueHold
   if (overview.error) return result;
 
   result.decisions = overview.needs_you.map((need): Decision => {
-    const run = runOf(find(dashboard, need.task)?.task);
-    return { key: `need:${need.space}:${need.kind}:${need.task}`, task: need.task, run, space: need.space, need, queue: [] };
+    const task = find(dashboard, need.task)?.task;
+    // A review to accept is listed with no time of its own: it has waited since the work reached review.
+    // Not for a group or the merge list: its first card's time says nothing of the others.
+    const one = need.kind !== "merge" && (need.cards?.length ?? 0) <= 1;
+    const since = need.since || (one && task?.status === "review" ? reviewSince(task) : "");
+    return { key: `need:${need.space}:${need.kind}:${need.task}`, task: need.task, run: runOf(task), space: need.space, need: { ...need, since }, queue: [] };
   });
 
   const queue = holder.get(dashboard);

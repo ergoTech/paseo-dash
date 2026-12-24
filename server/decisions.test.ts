@@ -124,6 +124,16 @@ test("one space lists its own queue items and those of no task; an unknown space
   }
 });
 
+test("a review to accept says since when it has waited: since the work reached review", async () => {
+  const t = await waiting();
+  try {
+    const [own] = about((await t.read()).decisions, "TST-TASK1");
+    assert.deepEqual([own!.need?.kind, own!.need?.since], ["accept", "2026-10-27T09:00:00.000Z"]);
+  } finally {
+    t.stop();
+  }
+});
+
 test("with no queue file the decisions are the overview's needs", async () => {
   const t = await waiting();
   try {
