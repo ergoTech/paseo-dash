@@ -136,6 +136,8 @@ export const taskViewRpc = defineRpc({
     delivery: z.boolean(),
     /** When a person archived the finished task, as spoken ("2 days ago"); empty when it is not archived. */
     archived: z.string(),
+    /** An agent of the task on this machine was to be stopped and may still be at work; absent otherwise. */
+    stop_warning: z.string().optional(),
     /** What a person may do with the task from this machine now. */
     actions: z.object({
       /** Why it cannot start from here; empty when it can (a blocked task only with "Start anyway"). */
@@ -223,7 +225,14 @@ export const taskRunsRpc = defineRpc({
         handoff: z.object({ at: z.string(), text: z.string() }).nullable(),
         /** This machine started it (runs.json has it): its agent and workspace are here, or were. */
         local: z
-          .object({ agentId: z.string(), workspaceId: z.string(), activity: z.string(), lastMessage: z.string() })
+          .object({
+            agentId: z.string(),
+            workspaceId: z.string(),
+            activity: z.string(),
+            lastMessage: z.string(),
+            /** A stop of its agent that nothing has confirmed; absent otherwise. */
+            stop: z.string().optional(),
+          })
           .nullable(),
         /** Without `local`: where its agent is instead, as a person reads it. */
         elsewhere: z.string(),

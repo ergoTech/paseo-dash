@@ -1,10 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { join } from "node:path";
+import { getTask } from "../api/reads.ts";
 import { setup } from "../api/testing.ts";
 import { archiveWorkspace, releaseTask, startTask } from "../api/writes.ts";
 import { taskView } from "../views.ts";
 import { settled } from "./testing.ts";
-import { cliStopper } from "./stop.ts";
+import { RunStore } from "./runs.ts";
+import { cliStopper, stopProblem } from "./stop.ts";
 
 const PROFILE = { id: "p1", name: "Review", provider: "claude", model: "claude-haiku-5-5", modeId: "default" };
 
@@ -21,6 +24,8 @@ test("a release stops this Mac's agent once; archiving its workspace is a separa
     assert.equal(released.agent, "its agent on this Mac is stopped; its chat stays");
     assert.deepEqual(stopped, [run.agentId]);
     assert.ok(run.stoppedAt);
+    assert.equal(run.stop?.state, "confirmed");
+    assert.equal(await s.dashboard.stopAgentOf(run), "", "a confirmed stop is not repeated");
     // The reconcile pass that sees the run over does not stop it again.
     await s.dashboard.tracker.reconcile();
     assert.deepEqual(stopped, [run.agentId]);
@@ -79,7 +84,7 @@ test("another machine's release to done, or one made long ago, stops nothing her
     await s.sync().record([{ op_id: "op-old", kind: "release", id: "TST-TASK1", run_id: old.run_id, to: "todo", at: "2026-01-01T00:00:00Z" }]).outcomes;
     await s.dashboard.tracker.reconcile();
     assert.deepEqual(stopped, []);
-    assert.ok(old.stoppedAt, "and not looked at again");
+    assert.deepEqual([old.stop?.state, old.stoppedAt], ["skipped", undefined], "not looked at again, and not called stopped");
   } finally {
     s.stop();
   }
@@ -97,4 +102,76 @@ test("the CLI stopper tries the next place when one has no paseo, and says why i
   assert.match((await none("a1")).error, /not found.*stop the agent in its chat/);
   const refused = cliStopper(async () => ({ code: 2, stdout: "", stderr: "Agent not found: a1\nmore" }), ["paseo"]);
   assert.equal((await refused("a1")).error, "paseo agent stop failed: Agent not found: a1");
+});
+
+test("a stop with no answer stays unresolved over a reload, is never sent again, and is confirmed once the agent is seen idle", async () => {
+  const stopped: string[] = [];
+  const s = await setup({ profiles: [PROFILE] }, { stopAgent: async (id) => (stopped.push(id), { ok: false, unknown: true, error: "paseo agent stop gave no answer in 10 s" }) });
+  try {
+    await startTask(s.ctx, { task: "TST-FX001", profile: "Review" });
+    const run = s.dashboard.runs!.byTask("TST-FX001")!;
+    await settled(() => run.activity === "working");
+    const released = await releaseTask(s.ctx, { task: "TST-FX001", to: "canceled" });
+    assert.equal(released.agent, "its agent could not be stopped: paseo agent stop gave no answer in 10 s");
+    assert.deepEqual([run.stop?.state, run.stoppedAt], ["unknown", undefined]);
+
+    const reloaded = new RunStore(join(s.dashboard.dataDir, "runs.json")).runs.get(run.run_id)!;
+    assert.match(stopProblem(reloaded), /not confirmed.*no answer in 10 s.*may still be at work/);
+    assert.match(taskView(s.dashboard, { task: "TST-FX001" }).stop_warning ?? "", /not confirmed/);
+    assert.match(getTask(s.ctx, { task: "TST-FX001" }).stop_warning ?? "", /not confirmed/);
+
+    assert.equal(await s.dashboard.stopAgentOf(run), "paseo agent stop gave no answer in 10 s", "a second asker hears it is unresolved");
+    await s.dashboard.tracker.reconcile();
+    assert.equal(run.stop?.state, "unknown", "the agent is still at work");
+
+    s.fake.agents.get(run.agentId!)!.status = "idle";
+    await s.dashboard.tracker.reconcile();
+    assert.equal(run.stop?.state, "confirmed");
+    assert.ok(run.stoppedAt);
+    assert.equal(taskView(s.dashboard, { task: "TST-FX001" }).stop_warning, undefined);
+    assert.deepEqual(stopped, [run.agentId], "one command in all");
+    assert.deepEqual(s.fake.archived, [], "its chat and workspace stay");
+  } finally {
+    s.stop();
+  }
+});
+
+test("a command ended by its time limit is unknown, and no other place is tried", async () => {
+  const calls: string[] = [];
+  const stop = cliStopper(async (command) => (calls.push(command), { code: 1, stdout: "", stderr: "Command failed", killed: true }), ["a", "b"]);
+  assert.deepEqual(await stop("a1"), { ok: false, unknown: true, error: "paseo agent stop gave no answer in 10 s" });
+  assert.deepEqual(calls, ["a"]);
+});
+
+test("a failed stop stays unresolved while the agent asks, is left to a newer run that holds the agent, and is confirmed once it is gone", async () => {
+  const stopped: string[] = [];
+  const s = await setup({ profiles: [PROFILE] }, { stopAgent: async (id) => (stopped.push(id), { ok: false, error: "paseo agent stop failed: no daemon" }) });
+  try {
+    await startTask(s.ctx, { task: "TST-FX001", profile: "Review" });
+    const run = s.dashboard.runs!.byTask("TST-FX001")!;
+    await settled(() => run.activity === "working");
+    await releaseTask(s.ctx, { task: "TST-FX001", to: "canceled" });
+    assert.deepEqual([run.stop?.state, run.stoppedAt], ["failed", undefined]);
+    const agent = s.fake.agents.get(run.agentId!)!;
+
+    agent.pendingPermissions = [{ name: "Bash", kind: "tool" }];
+    await s.dashboard.tracker.reconcile();
+    assert.equal(run.stop?.state, "failed", "asking is not stopped");
+
+    // A newer run holds the same agent: its state says nothing about the old stop, which is no longer shown.
+    agent.pendingPermissions = [];
+    agent.status = "idle";
+    s.dashboard.runs!.put({ ...run, run_id: "r-newer", task: "TST-TASK1", started: "2099-01-01T00:00:00.000Z", stop: undefined });
+    await s.dashboard.tracker.reconcile();
+    assert.equal(run.stop?.state, "failed");
+    assert.equal(taskView(s.dashboard, { task: "TST-FX001" }).stop_warning, undefined);
+    s.dashboard.runs!.remove("r-newer");
+
+    s.fake.agents.delete(run.agentId!);
+    await s.dashboard.tracker.reconcile();
+    assert.equal(run.stop?.state, "confirmed");
+    assert.deepEqual(stopped, [run.agentId]);
+  } finally {
+    s.stop();
+  }
 });

@@ -370,7 +370,7 @@ test("while it cannot be told whether the run holds, nothing is created or settl
   t.answer.holds = false;
   t.runner.recover();
   await t.runner.idle();
-  assert.deepEqual([t.stopped, run.activity, run.attempts[0]!.state], [[run.agentId], "stopped", "done"]);
+  assert.deepEqual([t.stopped, run.activity, run.attempts[0]!.state], [[run.agentId], "working", "done"]);
   assert.match(run.error ?? "", /its agent could not be stopped: no way to stop it/);
   assert.deepEqual([agentCreations(fake).length, t.released], [1, []]);
 });
@@ -429,7 +429,7 @@ test("an agent whose creation answer is lost after the task was lost is found an
       await t.runner.idle();
     }
     const [agentId] = [...fake.agents.keys()];
-    assert.deepEqual([run.activity, run.agentId, t.stopped, t.released], ["stopped", agentId, [agentId], []]);
+    assert.deepEqual([run.activity, run.agentId, t.stopped, t.released], ["working", agentId, [agentId], []], "its stop failed, so it is not called stopped");
     assert.equal(agentCreations(fake).length, 1);
   }
 });

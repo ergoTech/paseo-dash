@@ -122,8 +122,17 @@ const runSchema = z.object({
   lastMessage: z.string().optional(),
   error: z.string().optional(),
   adopted: adoptedSchema.optional(),
-  /** When the dashboard stopped this run's agent after the run ended by a release (D23). */
+  /** When this run's agent was confirmed stopped after the run ended (D23). Versions before `stop` set it on the attempt. */
   stoppedAt: z.string().optional(),
+  /**
+   * The one stop of this run's agent (server/runner/stop.ts): `sent` until the command answers, then
+   * `confirmed`, `failed` or `unknown`; `skipped` when none was due. A value that cannot be read stays
+   * `unknown`, so no second command follows from it.
+   */
+  stop: z
+    .object({ at: z.string(), state: z.enum(["sent", "confirmed", "failed", "unknown", "skipped"]), why: z.string().optional() })
+    .optional()
+    .catch({ at: "", state: "unknown" }),
   /** When a person archived the run's workspace from the dashboard. */
   workspaceArchivedAt: z.string().optional(),
   /**

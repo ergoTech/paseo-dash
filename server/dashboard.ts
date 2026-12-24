@@ -18,9 +18,9 @@ import { LookupCache } from "./runner/branch.ts";
 import { Profiles } from "./runner/profiles.ts";
 import { Runner, type RunnerOptions } from "./runner/runner.ts";
 import { type RunRecord, RunStore } from "./runner/runs.ts";
-import type { AgentStopper } from "./runner/stop.ts";
+import { type AgentStopper, stopUnresolved, stopWhy } from "./runner/stop.ts";
 import { Autopilot } from "./autopilot.ts";
-import { Tracker, type TrackerOptions } from "./tracker/tracker.ts";
+import { activityOf, Tracker, type TrackerOptions } from "./tracker/tracker.ts";
 import { RunFollower, type FollowerOptions } from "./tracker/follow.ts";
 import { AgentToolsBridge, sameToken } from "./agent-tools/bridge.ts";
 import { handleTool } from "./agent-tools/tools.ts";
@@ -153,6 +153,8 @@ export class Dashboard {
   private readonly lock: OwnerLock;
   private readonly runner: GitRunner;
   private readonly stopper: AgentStopper;
+  /** Stop commands in flight, by run: a second caller waits for the same answer. */
+  private readonly stopping = new Map<string, Promise<string>>();
   private stopsFrom = "";
   /** This machine's autopilot flags and passes; set once this installation owns the data. */
   autopilot: Autopilot | undefined;
@@ -270,6 +272,7 @@ export class Dashboard {
       onWorkspaceArchived: (run) => this.checkPrs(run),
       onReconcileTrunk: (run) => void this.refreshLanded(run),
       onRunOver: (run) => this.stopReleased(run),
+      onUnresolvedStop: (run) => this.verifyStop(run),
       ...options.tracker,
     });
     this.follower = new RunFollower({
@@ -454,18 +457,62 @@ export class Dashboard {
    * apart) is left alone: its agent is done, and a person may still be talking to it.
    *
    * Invariant: an agent belongs to at most one live run here, and stopping an ended run's agent never
-   * touches an agent a newer run holds (a workspace tracked again keeps its agent). Answers what a
-   * person should hear: "" when stopped or when there was nothing to stop.
+   * touches an agent a newer run holds (a workspace tracked again keeps its agent). The attempt is
+   * recorded before the command and never repeated; only an answer, or the agent seen not at work
+   * (`verifyStop`), confirms it. Answers what a person should hear: "" when stopped or when there was
+   * nothing to stop.
    */
   async stopAgentOf(run: RunRecord): Promise<string> {
-    if (!run.agentId || run.stoppedAt || run.activity === "stopped") return "";
-    // Marked first, so a reconcile pass meanwhile does not stop it twice.
-    run.stoppedAt = new Date().toISOString();
+    const running = this.stopping.get(run.run_id);
+    if (running) return running;
+    // `stoppedAt` alone is an older version's attempt.
+    if (run.stop || run.stoppedAt) return stopWhy(run);
+    if (!run.agentId || run.activity === "stopped") return "";
+    const at = new Date().toISOString();
+    if (this.runs?.byAgent(run.agentId) !== run) {
+      run.stop = { at, state: "skipped" };
+      this.runs?.save();
+      return "";
+    }
+    // Recorded first, so a reconcile pass meanwhile, or a reload, does not stop it twice.
+    run.stop = { at, state: "sent" };
+    this.runs.save();
+    const stopping = this.sendStop(run, run.agentId).finally(() => this.stopping.delete(run.run_id));
+    this.stopping.set(run.run_id, stopping);
+    return stopping;
+  }
+
+  private async sendStop(run: RunRecord, agentId: string): Promise<string> {
+    const stopped = await this.stopper(agentId).catch((error: unknown) => ({ ok: false, unknown: true, error: String((error as Error)?.message ?? error) }));
+    const at = run.stop!.at;
+    if (stopped.ok) {
+      run.stop = { at, state: "confirmed" };
+      run.stoppedAt = new Date().toISOString();
+    } else {
+      run.stop = { at, state: stopped.unknown ? "unknown" : "failed", why: stopped.error };
+      console.error(`dashboard: run ${run.run_id}: its agent could not be stopped: ${stopped.error}`);
+    }
     this.runs?.save();
-    if (this.runs?.byAgent(run.agentId) !== run) return "";
-    const stopped = await this.stopper(run.agentId).catch((error: unknown) => ({ ok: false, error: String((error as Error)?.message ?? error) }));
-    if (!stopped.ok) console.error(`dashboard: run ${run.run_id}: its agent could not be stopped: ${stopped.error}`);
-    return stopped.ok ? "" : stopped.error;
+    return stopWhy(run);
+  }
+
+  /**
+   * An unresolved stop, checked against the agent itself: no command is sent. An agent that is gone or
+   * not at work confirms it; one still at work, or asking, leaves it unresolved.
+   */
+  private async verifyStop(run: RunRecord): Promise<void> {
+    const unsettled = () => this.owner && !this.stopping.has(run.run_id) && stopUnresolved(run) && this.runs?.byAgent(run.agentId!) === run;
+    if (!this.paseo || !run.agentId || !unsettled()) return;
+    const refreshed = await this.paseo.agents.ref(run.agentId).refresh();
+    if (!unsettled()) return;
+    const activity = refreshed ? activityOf(refreshed.agent as Parameters<typeof activityOf>[0]).activity : "stopped";
+    if (activity === "working" || activity === "needs_input" || activity === "launching") return;
+    run.stop = { at: run.stop!.at, state: "confirmed" };
+    run.stoppedAt = new Date().toISOString();
+    // An ended run is not followed any more: what was seen replaces an "at work" it was left with.
+    const atWork = run.activity === "launching" || run.activity === "working" || run.activity === "needs_input";
+    if (atWork && this.isLive(run) === false) this.runs!.setActivity(run, activity, run.stoppedAt);
+    else this.runs!.save();
   }
 
   private stopsSince(): string {
@@ -482,7 +529,7 @@ export class Dashboard {
 
   /** A release seen from another machine, made since this machine stops agents (stopsSince). */
   private async stopReleased(run: RunRecord): Promise<void> {
-    if (!this.owner || !run.agentId || run.stoppedAt || run.activity === "stopped") return;
+    if (!this.owner || !run.agentId || run.stop || run.stoppedAt || run.activity === "stopped") return;
     const task = this.spaces.get(run.space)?.sync.plan.entities.get(run.task)?.entity;
     if (task?.type !== "task") return;
     const ended = task.run_id === run.run_id ? task.run_ended : task.run_started;
@@ -491,7 +538,7 @@ export class Dashboard {
     if (released && recent) await this.stopAgentOf(run);
     else if (released) {
       // Ended before stops existed: remembered, so the pass does not look at it again.
-      run.stoppedAt = new Date().toISOString();
+      run.stop = { at: new Date().toISOString(), state: "skipped" };
       this.runs?.save();
     }
   }
