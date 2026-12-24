@@ -20,8 +20,11 @@ type Item = Output["checks"][number];
 type Verdict = Omit<Item, "check">;
 
 const FORGE_MS = 8_000;
-/** What a CLI says when the forge refused or it cannot ask at all; anything else (offline, rate limit, time out) judges nothing. */
-const REFUSED = /not installed|\b(?:401|404)\b|Not Found|Bad credentials|auth login|not logged|Unauthorized/i;
+/** What a CLI says when the forge refused or it cannot ask at all; anything else (offline, time out, a bare 403) judges nothing. */
+const REFUSED =
+  /not installed|\b(?:401|404)\b|Not Found|Bad credentials|auth login|not logged|Unauthorized|\b403\b\W+Forbidden|Forbidden \(HTTP 403\)|OAuth App access restrictions|IP allow list|forbids access via|Resource not accessible by|SAML enforcement|insufficient[_ ]scope|Must have (?:admin|push) (?:rights|access)/i;
+/** A limit or something between here and the forge: it judges nothing, whatever status comes with it. */
+const NOT_JUDGED = /rate.?limit|abuse detection|too many requests|\b429\b|temporar|captcha|cloudflare|proxy/i;
 
 const ok = (detail: string): Verdict => ({ state: "ok", detail });
 const problem = (detail: string): Verdict => ({ state: "problem", detail });
@@ -33,10 +36,9 @@ function planAccess(space: SpaceEntry): Verdict {
   const waiting = pending ? ` ${pending} change(s) wait to be pushed.` : "";
   if (error) return problem(`The last sync of the plan repository failed: ${safe(error)}.${waiting}`);
   if (!lastFetchOk) return unknown(`The plan repository has not been read since the plugin started.${waiting}`);
-  // A push rejected until its deadline leaves no error: unsent changes and no push are not a yes.
-  if (pending && !lastPushOk) return unknown(`Last read ${lastFetchOk}; no push since the plugin started.${waiting}`);
   const pushed = lastPushOk ? `, last pushed ${lastPushOk}` : "; no push since the plugin started, so write access is not confirmed";
-  return ok(`Last read ${lastFetchOk}${pushed}.${waiting}`);
+  // A push rejected until its deadline leaves no error: an earlier push does not confirm the changes still unsent.
+  return (pending ? unknown : ok)(`Last read ${lastFetchOk}${pushed}.${waiting}`);
 }
 
 async function mapping(ctx: WriteContext, paseo: PaseoApi, space: SpaceEntry, key: string): Promise<Verdict> {
@@ -55,6 +57,17 @@ async function provider(ctx: WriteContext, paseo: PaseoApi, space: SpaceEntry): 
   return ok(`«${found.provider}» is available; a task with its own agent profile may use another one.`);
 }
 
+/** One failed ask: whether it is a refusal, and the line that says so, both from the same answer. */
+function failure(stderr: string): { refused: boolean; why: string } {
+  const said = stderr.trim().split("\n");
+  // URLs are left out of the judging: a repository or organisation named "auth-proxy" or "api-404" says nothing.
+  const judged = (pattern: RegExp) => (line: string) => pattern.test(line.replace(/https?:\/\/\S+/g, ""));
+  const limit = said.find(judged(NOT_JUDGED));
+  const evidence = limit === undefined ? said.find(judged(REFUSED)) : undefined;
+  const line = evidence ?? limit ?? said.at(-1);
+  return { refused: evidence !== undefined, why: safe(line || "no answer in time") };
+}
+
 /** The forge's own answer about the repository; the host asked is the remote's or the `web_host` set for the line, never one from a plan link. */
 async function forge(shell: Shell, remote: string, webHost: string | undefined): Promise<Verdict> {
   const target = targetOf(remote);
@@ -64,15 +77,14 @@ async function forge(shell: Shell, remote: string, webHost: string | undefined):
       ? [["github.com", ["api", `repos/${target.owner}/${target.name}`]]]
       : [...new Set([target.host, webHost].filter((host): host is string => Boolean(host)))].map((host) => [host, ["api", "--hostname", host, `projects/${encodeURIComponent(target.path)}`]]);
   const command = target.forge === "github" ? "gh" : "glab";
-  let why = "";
-  let refused = false;
+  const failed: (ReturnType<typeof failure> & { host: string })[] = [];
   for (const [host, args] of asks) {
     const result = await shell(command, args, FORGE_MS);
     if (result.code === 0) return ok(`${command} can read the repository on ${host}.`);
-    refused ||= REFUSED.test(result.stderr);
-    why = safe(result.stderr.trim().split("\n").pop() || "no answer in time");
+    failed.push({ host, ...failure(result.stderr) });
   }
-  return (refused ? problem : unknown)(`${command} could not read the repository: ${why}`);
+  const attempts = failed.map((f) => `on ${f.host}: ${f.why}`).join("; ");
+  return (failed.some((f) => f.refused) ? problem : unknown)(`${command} could not read the repository ${attempts}`);
 }
 
 export async function projectReadiness(
