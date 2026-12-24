@@ -296,12 +296,12 @@ export function needOf(dashboard: Dashboard, task: Task, host = localHost(), now
   if (gone?.partial) return { ...need("partial", flat(gone.why), gone.next, run?.activityAt ?? ""), forge: true, by, links: gone.sources };
   if (gone?.qa) {
     const links = gone.qa.map(({ card }) => ({ label: cardLabel(card), url: card.url }));
-    return { ...need("qa", flat(`Trello ${gone.qa.map(openCard).join("; ")}; ${gone.why}`), gone.next, run?.activityAt ?? ""), forge: true, by, links: [...links, ...gone.sources] };
+    return { ...need("qa", flat(`Trello ${gone.qa.map(openCard).join("; ")}; ${gone.why}`), gone.next, run?.activityAt ?? ""), forge: gone.forge, by, links: [...links, ...gone.sources] };
   }
   if (gone?.landed.length) return { ...need("merged", flat(gone.why), gone.next, run?.activityAt ?? ""), forge: true, by };
   // Nothing merged, but work of it standing: the agent is gone all the same, and the step is that work.
   // A review whose run's own PR/MR is known waits for its merge as before.
-  if (gone?.pending.length && (open || (!own && !task.run_pr))) return { ...need("stopped", flat(gone.why), gone.next, run?.activityAt ?? ""), forge: true };
+  if (gone?.pending.length && (open || (!own && !task.run_pr))) return { ...need("stopped", flat(gone.why), gone.next, run?.activityAt ?? ""), forge: gone.forge };
   // An agent that asks, or waits on its sub-agents or checks, is heard first; one at work needs nobody yet.
   const asks = run?.waitingOn?.kind === "user" || /^blocked: /.test(task.progress_note ?? "");
   if (partial && !busy && !(open && run?.activity === "waiting" && (asks || idleWait(dashboard, run, now)))) {

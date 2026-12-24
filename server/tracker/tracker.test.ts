@@ -643,3 +643,84 @@ test("the unread-forge warning follows where a Needs you fact came from, not wha
     t.stop();
   }
 });
+
+test("an unread PR/MR marks no line made of git, Trello, the plan's records or a run's own checks", async () => {
+  const t = await started();
+  try {
+    const { dashboard } = t.s;
+    const item = () => {
+      const { needs_you, queue } = readOverview(dashboard, {});
+      const found = [...needs_you, ...queue].find((n) => n.task === "TST-FX001")!;
+      return { kind: found.kind, why: found.why, warned: found.why.endsWith(" · forge not read: may be out of date") };
+    };
+    const says = (kind: string, warned: boolean, words: RegExp) => {
+      const got = item();
+      assert.deepEqual([got.kind, got.warned], [kind, warned], got.why);
+      assert.match(got.why, words);
+    };
+    let facts: CardFacts | undefined;
+    dashboard.reconciler.stoppedHold = () => facts !== undefined;
+    dashboard.reconciler.stoppedFacts = () => facts;
+    dashboard.reconciler.spread = (_space, _task, own) => own;
+    const read = (prs: PrFact[] = [], gone: Partial<NonNullable<CardFacts["gone"]>> = {}) =>
+      ({ at: "2030-01-03T00:00:00Z", trunk: "main", prs, unknown: [], limits: [], gone: { stop: "", pushed: [], unknown: [], apks: [], ...gone } }) as unknown as CardFacts;
+    const ahead = { branch: "feat/x", tip: "0123456789abcdef" };
+    await t.s.settle();
+    const task = t.s.task("TST-FX001") as Task;
+    dashboard.prs.unread.set("TST-FX001", t.run.run_id);
+    t.run.activity = "stopped";
+
+    for (const mode of ["on", "shadow"] as const) {
+      writeGoneSettings(dashboard, { mode });
+      const kind = mode === "on" ? "gone" : "stopped";
+      // Commits only git knows of.
+      facts = read([], { ahead });
+      says(kind, false, /feat\/x holds commits \(0123456\)/);
+      // Commits pushed after a merge the forge told of.
+      facts = read([], { pushed: [{ branch: "feat/x", label: "#7", tip: ahead.tip }] });
+      says(kind, true, /pushed after #7 merged/);
+      // An open PR/MR beside the git commits.
+      facts = read([{ ...landed(7), state: "open", mergedAt: "" } as PrFact], { ahead });
+      says(kind, true, /#7 is still open/);
+      // A merge shown beside the git commits (gone steps name the commits alone).
+      facts = read([landed(7)], { ahead });
+      if (mode === "shadow") says("merged", true, /#7 merged into main; feat\/x holds commits/);
+      else says("gone", false, /feat\/x holds commits/);
+    }
+
+    // Read, with nothing of any PR/MR to tell of.
+    writeGoneSettings(dashboard, { mode: "on" });
+    facts = read();
+    says("gone", false, /no merge of its own is confirmed/);
+
+    // Trello alone: a QA card read open after a merge, with gone steps on.
+    writeGoneSettings(dashboard, { mode: "on" });
+    task.delivery = { stage_sha: "5ba9e1d", trello: "https://trello.com/c/AbCd1234", trello_state: "Ready for test", variants: [], builds: [], flags: [] } as unknown as Task["delivery"];
+    task.qa_cards = [{ url: "https://trello.com/c/AbCd1234", checked: "2030-01-03T00:00:00Z", state: "open" }] as Task["qa_cards"];
+    facts = read([landed(7)], { stage: { sha: "5ba9e1d", holds: "yes" } });
+    says("qa", false, /Trello AbCd1234/);
+    task.delivery = undefined;
+    task.qa_cards = undefined;
+
+    // A link the plan recorded, never seen on a forge.
+    facts = undefined;
+    dashboard.prs.seen.delete("TST-FX001");
+    task.run_pr = "https://github.com/acme/core/pull/7";
+    says("gone", false, /pull\/7 recorded/);
+    // No PR/MR seen, with gone steps off.
+    writeGoneSettings(dashboard, { mode: "shadow" });
+    says("stopped", false, /pull\/7;/);
+    task.run_pr = undefined;
+    says("stopped", false, /no PR\/MR/);
+
+    // The checks are read apart from the PR/MR lookup (server/wait.ts), and a reported wait is the agent's word.
+    t.run.activity = "waiting";
+    dashboard.waits.facts.set(t.run.run_id, { at: Date.now(), working: 0, checks: "pending" });
+    says("ci", false, /checks are pending/);
+    dashboard.waits.facts.delete(t.run.run_id);
+    t.run.waitingOn = { kind: "ci", at: new Date().toISOString() } as typeof t.run.waitingOn;
+    says("ci", false, /it said it waits for CI/);
+  } finally {
+    t.stop();
+  }
+});

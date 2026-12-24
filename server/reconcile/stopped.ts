@@ -48,12 +48,17 @@ export interface StoppedReading {
   related: PrFact[];
   /** Whether the stage build recorded on the card holds all of these merges; undefined when not compared. */
   holds?: StageHolds;
-  /** What stands before the hold is released, strongest first; empty when nothing does. */
-  pending: { text: string; next: string }[];
+  /**
+   * What stands before the hold is released, strongest first; empty when nothing does. `forge`: the
+   * text tells of a PR/MR, not of what only git, the plan or this read itself knows.
+   */
+  pending: { text: string; next: string; forge: boolean }[];
   /** Every merge predates this run and none was reported by it: earlier work, not this run's result. */
   earlier: boolean;
   /** One line: the agent is gone, what is merged, what stands, what is left. */
   why: string;
+  /** Whether `why` tells of a PR/MR: a merge, a partial merge or the pending entry it names. */
+  forge: boolean;
   stage: DeliveryStage;
   next_by: string;
   next: string;
@@ -206,6 +211,7 @@ export function judgeStopped(input: JudgeInput): StoppedReading {
     const blockers = unready(pr);
     const otherwise = "or close it if it is not this card's work";
     pending.push({
+      forge: true,
       text: `${pr.label} is still ${pr.state === "draft" ? "a draft" : "open"}`,
       next:
         pr.state === "draft"
@@ -225,39 +231,42 @@ export function judgeStopped(input: JudgeInput): StoppedReading {
     if (!linked && !pr.ways.includes("run") && !(Date.parse(pr.createdAt) > Date.parse(created ?? ""))) continue;
     if (!linked && landed.some((other) => other.head === pr.head && sameRepo(other, pr) && number(other) > number(pr))) continue;
     pending.push({
+      forge: true,
       text: `${pr.label} was closed without a merge`,
       next: `check whether the work of ${pr.label} is still needed: ${linked ? "reopen it, or take its link off the card if it was replaced" : "reopen it or open a PR/MR for what is left"}`,
     });
   }
   for (const mention of facts.mentions ?? []) {
     pending.push({
+      forge: true,
       text: `${mention.label} is ${mention.draft ? "a draft" : "open"} and names the card in its description`,
       next: `check whether ${mention.label} is newer work of this card: merge or close it`,
     });
   }
   for (const pr of merged.filter((pr) => ofCard(pr, trunk) && Boolean(pr.repo || trunk) && !inTarget(pr, trunk))) {
     const target = pr.repo?.target ?? trunk;
-    pending.push({ text: `${pr.label} was merged into ${pr.base || "an unknown branch"}, not ${target}`, next: `merge the work on into ${target}, or check it is not part of this card` });
+    pending.push({ forge: true, text: `${pr.label} was merged into ${pr.base || "an unknown branch"}, not ${target}`, next: `merge the work on into ${target}, or check it is not part of this card` });
   }
-  if (merged.some((pr) => named(pr)) && !trunk) pending.push({ text: "the project names no target branch, so where the work landed cannot be judged", next: "set the project's trunk in Paseo Dash" });
+  if (merged.some((pr) => named(pr)) && !trunk) pending.push({ forge: false, text: "the project names no target branch, so where the work landed cannot be judged", next: "set the project's trunk in Paseo Dash" });
   for (const pr of reverts) {
-    pending.push({ text: `${pr.label} is a revert that names the card`, next: `check whether the work ${pr.label} reverted is still in ${trunk || "the target branch"}` });
+    pending.push({ forge: true, text: `${pr.label} is a revert that names the card`, next: `check whether the work ${pr.label} reverted is still in ${trunk || "the target branch"}` });
   }
   for (const push of extra?.pushed ?? []) {
-    pending.push({ text: `${push.branch} has commits pushed after ${push.label} merged (${short(push.tip)})`, next: `open a PR/MR for them, or check they are not this card's work` });
+    pending.push({ forge: true, text: `${push.branch} has commits pushed after ${push.label} merged (${short(push.tip)})`, next: `open a PR/MR for them, or check they are not this card's work` });
   }
   if (extra?.ahead) {
     pending.push({
+      forge: false,
       text: `${extra.ahead.branch} holds commits (${short(extra.ahead.tip)}) that are not known to be in ${trunk || "the target branch"}`,
       next: `check ${extra.ahead.branch}: open a PR/MR for what it holds, or confirm it is not needed`,
     });
   }
   const unread = facts.unknown[0] ?? extra?.unknown[0];
   if (unread) {
-    pending.push({ text: cut(`not all of its forge facts could be read: ${unread}`, 160), next: "check this Mac's gh or glab login and the project's checkout; the card is read again by itself" });
+    pending.push({ forge: false, text: cut(`not all of its forge facts could be read: ${unread}`, 160), next: "check this Mac's gh or glab login and the project's checkout; the card is read again by itself" });
   }
   const [limit] = facts.limits;
-  if (limit) pending.push({ text: cut(`part of its work is not read: ${limit.why}`, 160), next: limit.advice });
+  if (limit) pending.push({ forge: false, text: cut(`part of its work is not read: ${limit.why}`, 160), next: limit.advice });
 
   // A merge from before this run, that the run did not report: earlier work, which the run may not have finished.
   const started = Date.parse(task.run_started ?? "");
@@ -319,7 +328,9 @@ export function judgeStopped(input: JudgeInput): StoppedReading {
   const holds = landed.length && extra?.stage?.sha === d?.stage_sha ? extra?.stage?.holds : undefined;
   // QA is the wait only once the step itself is QA's: an open PR/MR, a stage build, a setup or a decision comes first.
   const qa = !held && step.stage === "ready_for_qa" && step.next_by === "QA" ? pendingRuns(task.qa_cards).filter((card) => card.status === "open") : [];
-  return { trunk, landed, open, partial, related, ...(holds ? { holds } : {}), pending, earlier, why, ...step, url, sources, at: facts.at, ...(qa.length ? { qa } : {}) };
+  // "No merge of its own is confirmed" tells of no PR/MR, so it counts for nothing here.
+  const forge = Boolean(share) || landed.length > 0 || Boolean(pending[0]?.forge);
+  return { trunk, landed, open, partial, related, ...(holds ? { holds } : {}), pending, earlier, why, forge, ...step, url, sources, at: facts.at, ...(qa.length ? { qa } : {}) };
 }
 
 /** The space whose plan holds the task. */

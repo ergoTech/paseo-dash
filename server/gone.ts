@@ -170,7 +170,7 @@ export function classifyGone(input: GoneInput): GoneStep {
   if (reading?.pending.length) {
     const more = reading.pending.length > 1 ? ` (+${reading.pending.length - 1} more)` : "";
     const share = reading.partial ? `partial merge: ${reading.landed.length} merged, still open: ${reading.open.map((pr) => pr.label).slice(0, 4).join(", ")}; ` : "";
-    work = { fact: reading.pending[0]!.text, next: `${share}${reading.pending[0]!.next}${more}; ${landed.length ? again : notTwice}`, forge: true };
+    work = { fact: reading.pending[0]!.text, next: `${share}${reading.pending[0]!.next}${more}; ${landed.length ? again : notTwice}`, forge: reading.pending[0]!.forge };
   } else if (reading?.earlier) {
     work = { fact: `${names} merged before this run started`, next: reading.next, forge: true };
   } else if (!reading && own && own.state !== "merged") {
@@ -219,7 +219,7 @@ export function classifyGone(input: GoneInput): GoneStep {
     const unread = reading ? "" : " (its forge is not read yet)";
     found = {
       evidence: "release",
-      forge: Boolean(reading),
+      forge: false,
       fact: `no merge of its own is confirmed${unread}`,
       next: `no merge of its own is confirmed${unread}: check its branch and PR/MR, then release it: to done if it is finished, to todo to start it again`,
       stage: "in_work",
