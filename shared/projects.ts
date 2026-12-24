@@ -118,6 +118,27 @@ export const projectsListRpc = defineRpc({
   }),
 });
 
+/** What a line needs before its tasks can run here, each said apart from the others. */
+export const READINESS_CHECKS = ["plan", "mapping", "provider", "forge"] as const;
+export type ReadinessCheck = (typeof READINESS_CHECKS)[number];
+
+/** Read-only: nothing is fetched into or pushed from a repository, no agent starts, no credential is returned. */
+export const projectsReadinessRpc = defineRpc({
+  name: "projects.readiness",
+  input: z.object({ space, project }),
+  output: z.object({
+    checks: z.array(
+      z.object({
+        check: z.enum(READINESS_CHECKS),
+        /** unknown: it could not be judged, which is not a yes. */
+        state: z.enum(["ok", "problem", "unknown"]),
+        detail: z.string(),
+      }),
+    ),
+    error: z.string(),
+  }),
+});
+
 export const projectsAddRpc = defineRpc({
   name: "projects.add",
   input: z.object({

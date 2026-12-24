@@ -422,6 +422,9 @@ export async function createTask(ctx: WriteContext, input: RpcInput<typeof tasks
   if (!labels.ok) return fail(labels.error);
   const issue = issueFor(space, input.issue);
   if (!issue.ok) return fail(issue.error);
+  // Resolved in the task's own space, and written by the create itself, so a queued start already has it.
+  const assignee = input.assignee ? resolvePerson(space, input.assignee) : undefined;
+  if (assignee && !assignee.ok) return fail(`${assignee.error} Nothing was created.`);
   // Written with the task, so a start queued by this create already uses it.
   const asked = input.agent_profile?.trim();
   const profile = asked ? await knownProfile(ctx, asked) : undefined;
@@ -440,6 +443,7 @@ export async function createTask(ctx: WriteContext, input: RpcInput<typeof tasks
       labels: labels.value.length ? labels.value : undefined,
       depends_on: depends?.ok ? depends.value : undefined,
       issue: issue.value,
+      assignee: assignee?.value,
       agent_profile: profile?.name,
       // To Do only, asked for in words: written to the plan, so it holds on every machine.
       manual_only: input.start === false ? true : undefined,

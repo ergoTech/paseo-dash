@@ -268,7 +268,7 @@ export function TaskForm({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const editing = Boolean(base.id);
-  // Features, releases, labels and tasks to wait for are the space's own: another space's do not carry over.
+  // Features, releases, labels, people and tasks to wait for are the space's own: another space's do not carry over.
   const [shownSpace, setShownSpace] = useState(space);
   useEffect(() => {
     if (given || space === shownSpace) return;
@@ -277,6 +277,7 @@ export function TaskForm({
     setMilestone("");
     setLabels([]);
     setDepends([]);
+    setAssignee("");
   }, [given, space, shownSpace]);
   // Fields someone else changed since the form opened: they keep their new value unless edited here.
   const keys = ["title", "brief", "project", "feature", "milestone", "priority", "assignee", "labels", "depends", "issue"] as const;
@@ -331,6 +332,8 @@ export function TaskForm({
             depends_on: depends.length ? depends.map((d) => d.id) : undefined,
             acceptance: lines.length ? lines : undefined,
             issue: issue.trim() || undefined,
+            // Never a person picked for another space: the effect above clears the field one render later.
+            assignee: (space === shownSpace || given ? assignee : "") || undefined,
             start: createStart(startChoice, project),
           });
       if (!answer.ok) {
@@ -442,18 +445,15 @@ export function TaskForm({
             </Text>
           </View>
         )}
-        {/* A new task gets its assignee by an edit: create_task takes none. */}
-        {editing ? (
-          <Choice
-            label="Assignee"
-            loaded={Boolean(o)}
-            options={(o?.people ?? []).map((p) => ({ value: p.key, label: p.name ? `${p.name} (${p.key})` : p.key }))}
-            value={assignee}
-            onChange={setAssignee}
-            none="Nobody"
-            styles={styles}
-          />
-        ) : null}
+        <Choice
+          label="Assignee"
+          loaded={Boolean(o)}
+          options={(o?.people ?? []).map((p) => ({ value: p.key, label: p.name ? `${p.name} (${p.key})` : p.key }))}
+          value={assignee}
+          onChange={setAssignee}
+          none="Nobody"
+          styles={styles}
+        />
         <LabelPicker labels={labels} onChange={setLabels} palette={o?.labels ?? []} styles={styles} theme={theme} />
         <Field
           label="Issue it stands for (GitHub or GitLab URL; its PR/MR closes it on merge)"

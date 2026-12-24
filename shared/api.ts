@@ -538,6 +538,7 @@ export const tasksCreateInput = z.object({
   labels: labels(),
   depends_on: z.array(z.string().trim().min(1)).max(20).optional(),
   issue: issue("GitHub or GitLab issue URL"),
+  assignee: optionalName(),
   acceptance: z
     .array(z.string().trim().min(1).max(500).regex(/^[^\r\n]*$/, "one line"))
     .max(30)

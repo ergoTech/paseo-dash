@@ -164,6 +164,21 @@ export class Profiles {
   }
 
   /**
+   * The provider a start of a task in a space would run on, and why it cannot, by the rules of
+   * `choose`: reads Paseo's lists only. `provider` is "" when this Mac has none available;
+   * `listed` is false when Paseo listed no providers, so nothing can be judged.
+   */
+  async providerCheck(paseo: PaseoApi, levels: { space?: string } = {}): Promise<{ provider: string; listed: boolean; problem: string }> {
+    const { providers } = await this.load(paseo);
+    const provider = (await this.providerOf(paseo, levels)) ?? "";
+    if (!providers) return { provider, listed: false, problem: "" };
+    if (!provider) return { provider, listed: true, problem: "No agent provider is available on this Mac." };
+    // Said for a check: a start's refusal also tells what it did not start.
+    const why = (await this.unavailable(paseo, provider)) ?? "";
+    return { provider, listed: true, problem: why.replace(" Nothing was started; no other provider or model was used instead.", "") };
+  }
+
+  /**
    * A profile the caller asked for must exist on this Mac; the task's or the space's may be missing
    * here, and then the next level applies.
    */

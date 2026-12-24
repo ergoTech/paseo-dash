@@ -70,10 +70,12 @@ import {
   removeProject,
   updateProject,
 } from "./server/spaces/projects.ts";
+import { projectReadiness } from "./server/spaces/readiness.ts";
 import {
   projectsAddRpc,
   projectsCloneRpc,
   projectsListRpc,
+  projectsReadinessRpc,
   projectsMapRpc,
   projectsMoveRpc,
   projectsRemoveRpc,
@@ -388,6 +390,7 @@ export default function contribute(server: PluginServerContext) {
     return fn(input, paseo);
   };
   server.handle(projectsListRpc, withPaseo((input, paseo) => listProjects(ctx, paseo, input)));
+  server.handle(projectsReadinessRpc, withPaseo((input, paseo) => projectReadiness(ctx, paseo, input)));
   server.handle(projectsAddRpc, started((input) => addProject(ctx, input)));
   server.handle(projectsUpdateRpc, started((input) => updateProject(ctx, input)));
   server.handle(projectsMoveRpc, started((input) => moveProject(ctx, input)));

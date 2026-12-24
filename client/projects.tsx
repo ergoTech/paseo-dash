@@ -11,6 +11,8 @@ import {
   projectsListRpc,
   projectsMapRpc,
   projectsMoveRpc,
+  projectsReadinessRpc,
+  type ReadinessCheck,
   projectsRemoveRpc,
   projectsUpdateRpc,
   repoNameOf,
@@ -60,6 +62,36 @@ export function Swatches({ value, onPick, theme, what = "Line color" }: { value:
   );
 }
 
+const CHECK_LABELS: Record<ReadinessCheck, string> = { plan: "Plan access", mapping: "Paseo project", provider: "Agent provider", forge: "Forge" };
+const CHECK_MARKS = { ok: "✓ Ready", problem: "✕ Needs fixing", unknown: "? Not known" };
+
+/** The line's setup checklist (server/spaces/readiness.ts). It asks the forge, so only an open line reads it, and "Check again" reads it anew. */
+function Readiness({ space, line, styles, theme }: { space: string; line: Line; styles: Styles; theme: Theme }) {
+  const read = useRpc(projectsReadinessRpc);
+  const query = useQuery({
+    // A new mapping or web host is a new question. Not under "dashboard": a moved plan token must not ask the forge.
+    queryKey: ["dashboard-forge", "readiness", space, line.key, line.local?.project_id ?? "", line.web_host],
+    queryFn: () => read({ space, project: line.key }),
+    staleTime: PROJECTS_REFRESH_MS,
+  });
+  const colors = { ok: theme.colors.foregroundMuted, problem: theme.colors.statusDanger, unknown: theme.colors.statusWarning };
+  return (
+    <View style={{ gap: 6 }}>
+      <Text style={styles.heading}>Ready to run tasks?</Text>
+      {query.isPending ? <Text style={styles.muted}>Checking…</Text> : null}
+      {query.isError ? <Text style={styles.error}>{`Not checked: ${String(query.error)}`}</Text> : null}
+      {query.data?.error ? <Text style={styles.error}>{query.data.error}</Text> : null}
+      {query.data?.checks.map((item) => (
+        <View key={item.check} style={{ gap: 2 }}>
+          <Text style={[styles.text, { color: item.state === "ok" ? theme.colors.foreground : colors[item.state] }]}>{`${CHECK_LABELS[item.check]}: ${CHECK_MARKS[item.state]}`}</Text>
+          <Text style={[styles.muted, { color: colors[item.state] }]}>{item.detail}</Text>
+        </View>
+      ))}
+      <Button label={query.isFetching ? "Checking…" : "Check again"} ghost disabled={query.isFetching} onPress={() => void query.refetch()} styles={styles} />
+    </View>
+  );
+}
+
 /** An action's error under it: the call failing, or the answer saying no; nothing while it is fine. */
 export function Problem({ action, styles }: { action: { isError: boolean; error: unknown; data?: { error: string } }; styles: Styles }) {
   const error = action.isError ? String((action.error as Error)?.message ?? action.error) : action.data?.error;
@@ -89,6 +121,7 @@ function LineEditor({ space, line, list, styles, theme }: { space: string; line:
 
   return (
     <View style={{ gap: 12, paddingTop: 8 }}>
+      <Readiness space={space} line={line} styles={styles} theme={theme} />
       <View style={{ gap: 6 }}>
         <Text style={styles.muted}>{line.color_set ? "Line color" : "Line color (the default for its place)"}</Text>
         <Swatches value={line.color} onPick={(color) => updating.mutate({ color })} theme={theme} />

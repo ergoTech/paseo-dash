@@ -48,6 +48,8 @@ export interface FakePaseoOptions {
   /** Shaped like Paseo 0.13's AgentProfileSchema. */
   profiles?: { id: string; name: string; provider: string; model?: string; modeId?: string; thinkingOptionId?: string; featureValues?: Record<string, unknown> }[];
   providers?: string[];
+  /** Set: every provider is listed as unavailable, with this reason. */
+  providerError?: string;
   /**
    * The providers snapshot's modes, by provider, shaped like Paseo 0.13's ProviderSnapshotEntry;
    * default: Claude declares `auto`, Codex `auto-review` (as on the Mac of 2026-10-27), others none.
@@ -122,7 +124,7 @@ export class FakePaseo {
   readonly subscribers = new Map<string, (message: unknown) => void>();
   private readonly keys = new Map<string, { fingerprint: string; id: string; failed?: string }>();
   private readonly gitReads = new Map<string, number>();
-  private readonly options: FakePaseoOptions;
+  readonly options: FakePaseoOptions;
   private counter = 0;
 
   constructor(options: FakePaseoOptions = {}) {
@@ -210,7 +212,7 @@ export class FakePaseo {
         get: async () => ({ requestId: "r", config: { agentProfiles: fake.options.profiles ?? [], providers: { secretish: { env: { KEY: "x" } } } } }),
       },
       providers: {
-        listAvailable: async () => ({ providers: (fake.options.providers ?? ["claude"]).map((provider) => ({ provider, available: true, error: null })) }),
+        listAvailable: async () => ({ providers: (fake.options.providers ?? ["claude"]).map((provider) => ({ provider, available: !fake.options.providerError, error: fake.options.providerError ?? null })) }),
         listModels: async (provider: string) => {
           const models = fake.options.models;
           if (models === "fail") throw new Error("models unavailable");
