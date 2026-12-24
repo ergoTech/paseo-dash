@@ -17,10 +17,25 @@ const KEY = "k-retry-1";
 
 type Setup = Awaited<ReturnType<typeof setup>>;
 
+/** A stop command that records the agent it was sent for and answers as told: "" is success. */
+const stopper = (stopped: string[], error = "") => ({ stopAgent: async (id: string) => (stopped.push(id), { ok: !error, error }) });
+
+/** One batch of the task's release under one key; every call after the first is a retry of it. */
+function releaser(s: Setup) {
+  // The hold's revision is read with the first release, as the person read it then; a retry repeats it.
+  let revision = "";
+  return async () => {
+    revision ||= readHolds(s.ctx, {}).holds.find((h) => h.id === "TST-FX001")!.revision;
+    const answer = await releaseTasks(s.ctx, { key: KEY, items: [{ task: "TST-FX001", to: "todo", revision }] });
+    assert.equal(answer.error.includes("another batch"), false, answer.error);
+    return answer.items[0]!;
+  };
+}
+
 /** A dashboard start whose answer was lost while the run-label lookup is down, and switches over it. */
-async function unclearStart() {
+async function unclearStart(stopError = "") {
   const stopped: string[] = [];
-  const s = await setup({ profiles: [PROFILE], failAfterCreate: { agent: 1 } }, { stopAgent: async (id: string) => (stopped.push(id), { ok: true, error: "" }) });
+  const s = await setup({ profiles: [PROFILE], failAfterCreate: { agent: 1 } }, stopper(stopped, stopError));
   const api = s.dashboard.paseo!;
   const list = api.agents.list.bind(api.agents);
   const lookup = { fails: true };
@@ -40,15 +55,7 @@ async function unclearStart() {
   const [first] = [...s.fake.agents.values()];
   /** A second agent under the run's label, as a hand or a fault would leave it. */
   const twin = () => s.fake.agents.set("agent-twin", { ...first!, id: "agent-twin", archivedAt: null });
-  // The hold's revision is read with the first release, as the person read it then; a retry repeats it.
-  let revision = "";
-  const release = async () => {
-    revision ||= readHolds(s.ctx, {}).holds.find((h) => h.id === "TST-FX001")!.revision;
-    const answer = await releaseTasks(s.ctx, { key: KEY, items: [{ task: "TST-FX001", to: "todo", revision }] });
-    assert.equal(answer.error.includes("another batch"), false, answer.error);
-    return answer.items[0]!;
-  };
-  return { s, run, lookup, recover, stopped, agentId: first!.id, twin, release };
+  return { s, run, lookup, recover, stopped, agentId: first!.id, twin, release: releaser(s) };
 }
 
 /** The plan keeps the release queued: nothing is applied and no outcome comes. Returns the undo. */
@@ -72,7 +79,7 @@ async function edit(s: Setup, change: (text: string) => string): Promise<void> {
 }
 
 /** A newer run holds the task, with its own record on this Mac. */
-async function succeed(t: Awaited<ReturnType<typeof unclearStart>>, agentId: string | undefined) {
+async function succeed(t: Pick<Awaited<ReturnType<typeof unclearStart>>, "s" | "run">, agentId: string | undefined) {
   t.s.dashboard.runs!.put({ ...structuredClone(t.run), run_id: "r-newer", agentId, attempts: [{ ...structuredClone(t.run.attempts[0]!), state: agentId ? "done" : "agent" }] });
   await edit(t.s, (text) => text.replace(/^run_id: .*$/m, "run_id: r-newer"));
   assert.equal(t.s.task("TST-FX001")!.run_id, "r-newer");
@@ -80,6 +87,7 @@ async function succeed(t: Awaited<ReturnType<typeof unclearStart>>, agentId: str
 
 const KNOWN_QUEUED = "its agent is identified on this Mac now; this release is not applied yet, so it has stopped none";
 const KNOWN_REFUSED = "its agent is identified on this Mac now; this release was refused, so it has stopped none";
+const failedStop = (agentId: string) => `its agent could not be stopped: the stop of ${agentId} is not confirmed (offline), so it may still be at work; check that chat. Separately, this release was refused, so it has stopped none`;
 /** What no answer about an unapplied release may say of an agent that is, or may be, the holder's. */
 const STOP_ADVICE = /stop them there|later gets|asks it to stop/;
 
@@ -208,5 +216,55 @@ test("a continued unknown that then lands stops the late agent exactly once", as
     assert.deepEqual(t.stopped, [t.agentId]);
   } finally {
     t.s.stop();
+  }
+});
+
+test("a refused item says the failed stop of its own run's late agent, and sends no second stop", async () => {
+  for (const error of ["offline", ""]) {
+    const t = await unclearStart(error);
+    try {
+      const restore = queueWrites(t.s);
+      await t.release();
+      restore();
+      await succeed(t, "successor");
+      t.lookup.fails = false;
+      await t.recover();
+      const refused = await t.release();
+      assert.equal(refused.result, "refused");
+      assert.equal(refused.agent, error ? failedStop(t.agentId) : KNOWN_REFUSED);
+      assert.doesNotMatch(refused.agent, STOP_ADVICE);
+      assert.equal((await t.release()).agent, refused.agent);
+      assert.deepEqual([t.stopped, t.run.stop?.state, t.s.task("TST-FX001")!.run_id], [[t.agentId], error ? "failed" : "confirmed", "r-newer"]);
+    } finally {
+      t.s.stop();
+    }
+  }
+});
+
+test("a refused item of an agent known from the start says only an unresolved stop its run still owns", async () => {
+  const stopped: string[] = [];
+  const s = await setup({ profiles: [PROFILE] }, stopper(stopped, "offline"));
+  try {
+    const started = await startTask(s.ctx, { task: "TST-FX001", profile: "Review" });
+    assert.equal(started.ok, true, started.error);
+    const run = s.dashboard.runs!.runs.get(s.task("TST-FX001")!.run_id!)!;
+    await s.dashboard.starts!.idle();
+    await s.settle();
+    const release = releaser(s);
+    const restore = queueWrites(s);
+    assert.equal((await release()).agent, "");
+    restore();
+    await succeed({ s, run }, "successor");
+    // No stop was tried, so there is nothing to say.
+    const before = await release();
+    assert.deepEqual([before.result, before.agent], ["refused", ""]);
+    await s.dashboard.stopAgentOf(run);
+    assert.equal((await release()).agent, failedStop(run.agentId!));
+    // A newer run holds that agent: its stop is no longer this item's to report.
+    s.dashboard.runs!.put({ ...s.dashboard.runs!.runs.get("r-newer")!, agentId: run.agentId });
+    assert.equal((await release()).agent, "");
+    assert.deepEqual(stopped, [run.agentId]);
+  } finally {
+    s.stop();
   }
 });

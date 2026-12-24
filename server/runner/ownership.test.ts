@@ -26,7 +26,8 @@ const FILE = "TST-FX001-fix-flaky-login-test.md";
 
 type Setup = Awaited<ReturnType<typeof setup>>;
 
-const stopper = (stopped: string[]) => ({ stopAgent: async (id: string) => (stopped.push(id), { ok: true, error: "" }) });
+/** A stop command that records the agent it was sent for and answers as told: "" is success. */
+const stopper = (stopped: string[], error = "") => ({ stopAgent: async (id: string) => (stopped.push(id), { ok: !error, error }) });
 /** A second start of the task on its branch asks the forge for the released run's PR/MR: there is none. */
 const noPrs = () => new ForgeCli(async () => ({ code: 0, stdout: "[]" }));
 
@@ -657,9 +658,9 @@ test("a workspace that cannot be read before the agent is asked for releases the
 });
 
 /** A dashboard start whose answer was lost while the run-label lookup is down, and the lookup's switch. */
-async function unclearStart(options: { agentChecks?: number; stopped?: string[] } = {}) {
+async function unclearStart(options: { agentChecks?: number; stopped?: string[]; stopError?: string } = {}) {
   const stopped = options.stopped ?? [];
-  const s = await setup({ profiles: [PROFILE], failAfterCreate: { agent: 1 } }, { starts: { branchCheckDelayMs: 1, agentChecks: options.agentChecks }, ...stopper(stopped) });
+  const s = await setup({ profiles: [PROFILE], failAfterCreate: { agent: 1 } }, { starts: { branchCheckDelayMs: 1, agentChecks: options.agentChecks }, ...stopper(stopped, options.stopError) });
   const api = s.dashboard.paseo!;
   const list = api.agents.list.bind(api.agents);
   const lookup = { fails: true };
@@ -912,6 +913,22 @@ test("a queued batch item the plan then refuses keeps warning, without promising
     const again = (await releaseTasks(t.s.ctx, batch)).items[0]!;
     assert.equal(again.result, "refused");
     assert.equal(again.agent, unidentifiedAgent(undefined));
+  } finally {
+    t.s.stop();
+  }
+});
+
+test("a late agent whose stop fails is said on the retries of an applied release, and stopped once", async () => {
+  const t = await unclearStart({ stopError: "offline" });
+  try {
+    t.lookup.fails = false;
+    const { retry } = await queuedBatch(t);
+    await t.recover();
+    const [agentId] = [...t.s.fake.agents.keys()];
+    const again = (await retry()).items[0]!;
+    assert.deepEqual([again.result, again.agent], ["already", "its agent could not be stopped: offline"]);
+    assert.equal((await retry()).items[0]!.agent, again.agent);
+    assert.deepEqual([t.stopped, t.run.stop?.state, t.run.activity], [[agentId], "failed", "working"]);
   } finally {
     t.s.stop();
   }

@@ -14,6 +14,7 @@ import { opaqueId } from "../plan/ids.ts";
 import { stoppedReading } from "../reconcile/stopped.ts";
 import { ambiguousAgents } from "../runner/runner.ts";
 import type { RunRecord } from "../runner/runs.ts";
+import { stopUnresolved, stopWhy } from "../runner/stop.ts";
 import type { Operation } from "../sync/ops.ts";
 import type { ReadContext } from "./reads.ts";
 import { resolveEntity, resolveSpaces, type SpaceEntry } from "./resolve.ts";
@@ -308,11 +309,19 @@ function warnUnapplied(dashboard: Dashboard, item: CheckpointItem): void {
   if (!item.run_id) return;
   const run = dashboard.runs?.runs.get(item.run_id);
   item.unidentified ||= mayHaveAgent(run);
+  delete item.agent;
+  const refused = item.result === "refused";
+  const release = `this release ${refused ? "was refused" : "is not applied yet"}, so it has stopped none`;
+  // A stop of this run's agent that nothing confirmed, said apart from the release; once a newer run holds
+  // that agent it is that run's to show.
+  if (run?.agentId && stopUnresolved(run) && dashboard.runs?.byAgent(run.agentId) === run) {
+    item.agent = `its agent could not be stopped: the stop of ${run.agentId} is not confirmed (${stopWhy(run)}), so it may still be at work; check that chat. Separately, ${release}`;
+    return;
+  }
   if (!item.unidentified) return;
   noteSeveral(item, run);
-  const refused = item.result === "refused";
   if (run?.agentId) {
-    item.agent = `its agent is identified on this Mac now; this release ${refused ? "was refused" : "is not applied yet"}, so it has stopped none`;
+    item.agent = `its agent is identified on this Mac now; ${release}`;
     return;
   }
   const task = current(dashboard, item.id)?.task;
