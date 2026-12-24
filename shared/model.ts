@@ -117,6 +117,18 @@ const flag = z
   .optional()
   .transform((value) => (typeof value === "boolean" ? value : undefined));
 
+/**
+ * A switch that holds something back: only nothing, false, "false", "no" or "off" read as off, so a
+ * value of another kind written by hand keeps the hold.
+ */
+const holdFlag = z
+  .unknown()
+  .optional()
+  .transform((value) => {
+    const off = value === undefined || value === null || value === false || (typeof value === "string" && /^(false|no|off)?$/i.test(value.trim()));
+    return off ? undefined : true;
+  });
+
 /** Where an app's release stands in Google Play; recorded, never inferred from a merge or a build. */
 export const PLAY_STATES = ["unpublished", "submitted", "published"] as const;
 
@@ -427,6 +439,11 @@ export const taskSchema = z.object({
    * task is done or canceled; a reopen clears it. The file, its run and its PR/MR stay as they are.
    */
   archived: scalarText,
+  /**
+   * A person's word that nothing starts the task on its own (03-model.md, Manual only): written by a
+   * create with `start: false` and by the task screen's switch; a start or a release leaves it.
+   */
+  manual_only: holdFlag,
   /** What the task waits for besides other tasks: a person, an environment, a device, an access, QA. */
   requires: requirementList,
   /** When a person last checked that the task can start as it is, and what they found. */

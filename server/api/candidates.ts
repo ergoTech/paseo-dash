@@ -10,7 +10,7 @@ import type { ReadContext } from "./reads.ts";
 import { resolveSpaces } from "./resolve.ts";
 import { OUTSIDE_NEXT, outsideReason } from "./outside.ts";
 import { ownerGate, requirementText } from "./start-verdict.ts";
-import { blockers, cut, humanWork, plannedBranch, sortTasks } from "./view.ts";
+import { blockers, cut, humanWork, manualHold, plannedBranch, sortTasks } from "./view.ts";
 
 /**
  * What of the open work can start, and on whom it waits (06-god-mode.md, Start candidates). Read
@@ -55,6 +55,8 @@ export function classify(ctx: ReadContext, plan: Plan, task: Task, mapped: boole
   }
   const question = openQuestion(brief);
   if (question) return { group: "decision", reason: cut(`an open question in its brief: ${question}`, 200), next: "the user answers it in the brief or a clarification" };
+  const manual = manualHold(task);
+  if (manual) return { group: "person", reason: manual, next: "the user starts it, or turns Manual only off on its screen; start_task only if the user asks for this one task" };
   const marked = plan.space?.defaults.human_labels ?? [];
   const like = task.labels.filter((label) => PERSON_LIKE.some((name) => sameLabel(name, label)) && !marked.some((name) => sameLabel(name, label)));
   if (like.length) {

@@ -249,6 +249,7 @@ progress_total: 5
 progress_note: Enroll and verify endpoints done; recovery codes next.
 progress_at: 2026-10-25T21:52:40Z
 archived:               # done or canceled tasks only: when a person took it off the board (see "Archive")
+manual_only:            # true: nothing starts it on its own, on any machine (see "Manual only")
 requires:               # optional: what it waits for besides tasks (see "Requirements"); update_task replaces the list
   - { kind: owner, reason: pick the grace period, checked: 2026-11-20 }
 readiness_checked:      # optional: the day a person last checked it can start as it is
@@ -764,6 +765,27 @@ another kind reads as `owner`, so a typo never makes a task look ready. `readine
 `readiness_note` say when a person last checked that it can start, and what they found. Labels of a
 person's work (`defaults.human_labels`) stay as they are; the absence of such a label proves nothing,
 so `start_candidates` says when nobody checked a task.
+
+#### Manual only
+
+`manual_only: true` is a person's word that nothing starts the task on its own. A create with
+`start: false` writes it (the form's "To Do only", `create_task` with `start:false`), a draft
+included, and the task screen's **Manual only** switch puts it on or takes it off (`ui.tasks.manual`,
+not described to God Mode; `update_task` has no such argument). A create with `start` omitted or true
+writes nothing, also when this Mac's "Start new ready tasks" is off or the usage floor holds: those
+hold that create only. Only nothing, `false`, `no` or `off` read as off, so a value written by hand
+never releases the task by mistake.
+
+The autopilot's task and project flags, Start next, Start ready tasks, `start_tasks` and the managed
+queue leave such a task and say why; a flag on it waits. Turning the autopilot on for it is refused, and so
+is `resume_task` of its paused flag (Resume on the screen clears the pause; the flag then waits). The claim asks again on the plan it fetched, so a mark that arrived meanwhile stops an
+automatic start. A start of that one task still goes (the dialog, `start_check` and `start_task` say
+the mark), and neither it nor a release removes the mark.
+
+**Mixed versions.** A machine whose Paseo Dash predates this field reads the file without it, so its
+autopilot and queue may still start the task; the hold is complete only once every machine that
+starts work is updated. An older version keeps the line in the file when it edits the card. Cards
+created before the field carry no mark: turn the switch on for those that need it.
 
 #### Delivery
 

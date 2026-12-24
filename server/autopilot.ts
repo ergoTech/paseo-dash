@@ -22,7 +22,8 @@ import { backoffMs, type FloorVerdict, floorVerdict, isRateLimit, type ProviderU
  * A pass runs after each sync of the plans and starts at most one task:
  * - only what an ordinary start would start (todo, nothing it waits for, its project mapped here,
  *   no live run), in the order of every task list (sortTasks);
- * - never a task its labels mark as a person's work (the space's `defaults.human_labels`);
+ * - never a task its labels mark as a person's work (the space's `defaults.human_labels`) or one kept
+ *   manual only (`manual_only`), also when the claim's fetch is the first to show it;
  * - a project's next task only while no run of that project is live, on any machine;
  * - only while fewer than `max_running` runs of this machine take a place (holdsPlace): an agent at
  *   work or a start under way does; an agent Paseo reports gone (`stopped`), a failed one and a task in
@@ -497,7 +498,8 @@ export class Autopilot {
         if (passed && this.waits.get(key) === "") this.waits.set(key, `started ${task.id}; passed over ${passed}`);
         return true;
       }
-      if (passed) this.waits.set(key, people.length === ready.length ? `waits: only a person's work is ready: ${passed}` : `${this.waits.get(key)}; passed over ${passed}`);
+      const whose = people.some((task) => task.manual_only) ? "only tasks left to a person are ready" : "only a person's work is ready";
+      if (passed) this.waits.set(key, people.length === ready.length ? `waits: ${whose}: ${passed}` : `${this.waits.get(key)}; passed over ${passed}`);
     }
     // The owner's managed queue goes last: a flag a person set comes first.
     return (await this.dashboard.queue?.pass(ctx, { hold: () => this.startHold(), floor: (space, task) => this.floorHold(space, task), start: (c, space, task, guard) => this.startQueued(c, space, task, guard) })) ?? false;
@@ -631,7 +633,7 @@ export class Autopilot {
     const started = await startTask(ctx, { task: task.id }, { seen: plan.instructions.map((part) => part.hash), recordSeen: !accepted.length, automatic: true }).catch((error: unknown) => ({ ok: false, error: String((error as Error)?.message ?? error), id: task.id }));
     if (!started.ok) {
       if (/instructions changed after the confirmation/.test(started.error)) this.waits.set(key, `waits: ${task.id}'s instructions changed while the autopilot read them; open it once`);
-      // A label that arrived with the claim's fetch: a person's work waits, nothing failed.
+      // A label or a manual-only mark that arrived with the claim's fetch: the task waits, nothing failed.
       else if (isHumanWorkRefusal(started.error, task.id)) this.waits.set(key, `waits: ${started.error}`);
       else this.pause(space, key, `paused: starting ${task.id} failed: ${started.error}`);
       return true;

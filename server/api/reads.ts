@@ -53,7 +53,7 @@ import {
   daysLeft,
   featuresOf,
   HUMAN_WORK_CHARS,
-  humanWork,
+  humanWork, manualHold,
   localHost,
   milestoneOf,
   milestonesOf,
@@ -709,7 +709,8 @@ export interface StartOptions {
   model?: string;
   /**
    * A start nobody asked for by this task alone (Start ready tasks, the autopilot, start_tasks): refused
-   * for a task its labels mark as a person's work, also when the claim's fresh fetch is the first to show the label.
+   * for a task its labels mark as a person's work or one kept manual only, also when the claim's fresh
+   * fetch is the first to show it.
    */
   automatic?: boolean;
   /**
@@ -834,7 +835,7 @@ export async function planStart(
   const human = humanWork(plan, task);
   // Merged work or a recorded requirement holds it like a label does (start-verdict.ts ownerGate).
   const gate = human ? undefined : ownerGate(ctx.dashboard, plan, task);
-  const held = human || gate?.reason || "";
+  const held = human || gate?.reason || manualHold(task);
   // Said in every read-back of the start: a start of this task alone stays possible.
   if (held) facts.human = cut(`${held[0]!.toUpperCase()}${held.slice(1)}: an agent starts it only because this one task was asked for`, HUMAN_WORK_CHARS);
 
@@ -985,7 +986,7 @@ export function startObjection(
   if (!task || task.type !== "task") return `${taskId} is no longer a task`;
   // Someone else's live run: the claim itself answers "already started by …", the reason that matters.
   if (hasLiveRun(task)) return undefined;
-  const human = options.automatic ? humanWork(plan, task) : "";
+  const human = options.automatic ? humanWork(plan, task) || manualHold(task) : "";
   if (human) return `«${task.title}» (${task.id}): ${human}.`;
   const left = blockingLeft(blockingTasks(plan, task), options);
   if (left.length) return `«${task.title}» (${task.id}) is blocked by ${left.map((b) => b.text).join("; ")}.`;

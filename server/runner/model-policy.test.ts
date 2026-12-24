@@ -65,9 +65,10 @@ const PASEO = { profiles: [PROFILE], providers: ["claude"], models: { claude: CL
 
 type Setup = Awaited<ReturnType<typeof setup>>;
 
-/** A todo task in core, kept in To Do so each test starts it itself. */
+/** A todo task in core that this Mac does not start on creation, so each test starts it itself. */
 async function todo(s: Setup, title: string, brief: string, acceptance: string[]): Promise<string> {
-  const created = await createTask(s.ctx, { space: "TST", title, project: "core", brief, acceptance, start: false }, "dashboard");
+  s.dashboard.autopilot!.setStartDefaults({ new_tasks: false });
+  const created = await createTask(s.ctx, { space: "TST", title, project: "core", brief, acceptance }, "dashboard");
   assert.equal(created.ok, true, created.error);
   return created.id;
 }

@@ -3,7 +3,7 @@ import type { StartDecision } from "../../shared/api.ts";
 import type { Dashboard } from "../dashboard.ts";
 import type { Plan } from "../plan/load.ts";
 import { needOf, runActivity } from "../needs.ts";
-import { blockingTasks, cut, HUMAN_WORK_CHARS, humanWork, humanWorkOf } from "./view.ts";
+import { blockingTasks, cut, HUMAN_WORK_CHARS, humanWork, humanWorkOf, manualHold } from "./view.ts";
 import { mergedText, reconcileNext } from "./reconcile.ts";
 
 /**
@@ -29,7 +29,7 @@ export interface Verdict {
   waits_for: Wait[];
   /** With a live run: what its agent does; else "". */
   activity: string;
-  /** With needs_owner: draft, review, human_label or a needs_you kind; else "". */
+  /** With needs_owner: draft, review, human_label, manual_only or a needs_you kind; else "". */
   needs: string;
 }
 
@@ -48,6 +48,12 @@ const REVIEW_NEXT = "the user tests and accepts the work (accept_task) or sends 
 
 const HUMAN_NEXT =
   "the user does this work, or removes the label; an agent starts it only if the user asks to start this one task by itself: start_task, whose read-back says the label";
+
+const MANUAL_NEXT =
+  "the user starts it, or turns Manual only off on its screen in Paseo Dash; an agent starts it only if the user asks to start this one task by itself: start_task, whose read-back says so";
+
+const MANUAL_HELD_NEXT =
+  "the user starts it, or turns Manual only off on its screen in Paseo Dash; a start of it alone would be refused now too: tell the user both reasons";
 
 const HUMAN_HELD_NEXT = "the user does this work, or removes the label; a start of it alone would be refused now too: tell the user both reasons";
 
@@ -123,10 +129,11 @@ export function ownerGate(dashboard: Dashboard, plan: Plan, task: Task): { reaso
 
 /**
  * Why nothing starts the task on its own (the autopilot, Start next, Start ready tasks, a new task's
- * start): a label of a person's work, else the owner's gate; "" when nothing holds it back.
+ * start): a label of a person's work, else the owner's gate, else it is kept manual only; "" when
+ * nothing holds it back.
  */
 export function agentHold(dashboard: Dashboard, plan: Plan, task: Task): string {
-  return humanWork(plan, task) || (ownerGate(dashboard, plan, task)?.reason ?? "");
+  return humanWork(plan, task) || (ownerGate(dashboard, plan, task)?.reason ?? "") || manualHold(task);
 }
 
 /** Several held tasks in one line: by their labels when labels hold them all, else each with its reason. */
@@ -174,6 +181,15 @@ export function decideSet(dashboard: Dashboard, host: string, items: SetItem[]):
       const owners = verdict("needs_owner", gate.reason, gate.next, { needs: gate.needs });
       out.set(task.id, owners);
       return owners;
+    }
+    const manual = manualHold(task);
+    if (manual) {
+      // As with a person's work: a start of it alone would meet these too.
+      const blockers = blockingTasks(plan, task);
+      const also = item.refusal || (blockers.length ? `it waits for ${blockers.map((b) => b.text).join("; ")}` : "");
+      const kept = verdict("needs_owner", also ? `${manual}; also ${also}` : manual, also ? MANUAL_HELD_NEXT : MANUAL_NEXT, { needs: "manual_only" });
+      out.set(task.id, kept);
+      return kept;
     }
     if (item.refusal) {
       const refused = verdict("refused", item.refusal, "nothing starts until this is fixed: tell the user the reason");

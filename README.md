@@ -120,6 +120,14 @@ In such a project a run's own merge ends it only the same way under Close, and n
 Report: you release the task. The design is in
 `docs/design/task-manager-v1/03-model.md` (Automatic reconciliation, App delivery).
 
+### Keeping one task manual
+
+Create a task with **To Do only**, or switch **Manual only** on for it on its screen, and nothing
+starts it on its own: not the autopilot, Start next, Start ready tasks, `start_tasks` or the managed
+queue, on any machine that shares the plan. Start it yourself from its screen (or ask ChatGPT for
+that one task), or switch Manual only off. A machine with an older Paseo Dash does not know the mark
+and may still start it: update every machine that starts work.
+
 ### Work that only a person can do
 
 Some tasks are not for an agent: signing a contract, a decision only the owner makes. To keep them
