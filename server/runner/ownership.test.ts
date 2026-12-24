@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setup } from "../api/testing.ts";
-import { readHolds } from "../api/holds.ts";
+import { readHolds, releaseTasks } from "../api/holds.ts";
 import { getTask } from "../api/reads.ts";
 import { releaseTask, startTask } from "../api/writes.ts";
 import { waitState } from "../needs.ts";
@@ -571,7 +571,7 @@ test("an unclear start holds its task and says so; after a release the old run's
     assert.match(getTask(s.ctx, { task: "TST-FX001" }).activity, /^launching on this Mac: The task stays claimed.*no clear answer/);
     const hold = readHolds(s.ctx, { items: [{ task: "TST-FX001", to: "todo", revision: "" }] });
     const row = hold.holds.find((h) => h.id === "TST-FX001")!;
-    assert.deepEqual([row.class, row.to], ["failed", ""]);
+    assert.deepEqual([row.class, row.to], ["live", ""]);
     assert.match(row.evidence, /may have made an agent/);
     assert.match(readHolds(s.ctx, { items: [{ task: "TST-FX001", to: "todo", revision: row.revision }] }).agents, /1 start may have made an agent/);
     await assert.rejects(s.dashboard.removeSpace("TST", "ergo-mbp"), /not known whether the start of .* made its agent; release the task first/);
@@ -581,7 +581,9 @@ test("an unclear start holds its task and says so; after a release the old run's
     assert.equal((await startTask(s.ctx, { task: "TST-FX001", profile: "Review" })).ok, false, "the claim is held");
 
     api.agents.list = list;
-    await release(s, "todo");
+    const released = await releaseTask(s.ctx, { task: "TST-FX001", to: "todo" });
+    assert.equal(released.ok, true, released.error);
+    assert.match(released.agent, /^its agent could not be identified.*one or more may still be at work.*check Paseo/);
     await s.dashboard.starts!.idle();
     s.dashboard.starts!.recover();
     await s.dashboard.starts!.idle();
@@ -652,4 +654,107 @@ test("a workspace that cannot be read before the agent is asked for releases the
   const run = t.runner.launch(INPUT);
   await t.runner.idle();
   assert.deepEqual([run.activity, run.attempts[0]!.state, t.released, agentCreations(fake)], ["failed", "failed", ["r1"], []]);
+});
+
+/** A dashboard start whose answer was lost while the run-label lookup is down, and the lookup's switch. */
+async function unclearStart(options: { agentChecks?: number; stopped?: string[] } = {}) {
+  const stopped = options.stopped ?? [];
+  const s = await setup({ profiles: [PROFILE], failAfterCreate: { agent: 1 } }, { starts: { branchCheckDelayMs: 1, agentChecks: options.agentChecks }, ...stopper(stopped) });
+  const api = s.dashboard.paseo!;
+  const list = api.agents.list.bind(api.agents);
+  const lookup = { fails: true };
+  api.agents.list = (async (input: { filter?: { labels?: Record<string, string> } }) => {
+    if (lookup.fails && input?.filter?.labels?.["dashboard.run"]) throw new Error("connection lost");
+    return list(input as never);
+  }) as typeof api.agents.list;
+  const run = await start(s);
+  await s.dashboard.starts!.idle();
+  const recover = async () => {
+    s.dashboard.starts!.recover();
+    await s.dashboard.starts!.idle();
+  };
+  const hold = () => readHolds(s.ctx, {}).holds.find((h) => h.id === "TST-FX001")!;
+  return { s, run, lookup, recover, hold, stopped };
+}
+
+test("holds lists an unclear start as live while it is looked for and as failed once a person has to act", async () => {
+  const t = await unclearStart({ agentChecks: 2 });
+  try {
+    const pending = t.hold();
+    assert.deepEqual([t.run.activity, pending.class, pending.to, pending.automatic], ["launching", "live", "", false]);
+    assert.match(pending.next, /^wait: this Mac looks again/);
+    await t.recover();
+    const final = t.hold();
+    assert.deepEqual([t.run.activity, final.class, final.to, final.automatic], ["failed", "failed", "", false]);
+    assert.match(final.next, /^look in Paseo/);
+    assert.notEqual(final.revision, pending.revision, "a release read while it was pending is stale");
+  } finally {
+    t.s.stop();
+  }
+});
+
+test("releasing a task with several agents of its run warns, and stops and adopts none", async () => {
+  const t = await unclearStart();
+  try {
+    const [first] = [...t.s.fake.agents.values()];
+    labelled(t.s.fake, "agent-twin", first!.workspaceId);
+    t.lookup.fails = false;
+    await t.recover();
+    assert.deepEqual([t.run.activity, t.hold().class], ["failed", "failed"]);
+    const released = await releaseTask(t.s.ctx, { task: "TST-FX001", to: "canceled" });
+    assert.equal(released.ok, true, released.error);
+    assert.match(released.agent, /could not be identified.*one or more may still be at work/);
+    await t.recover();
+    assert.deepEqual([t.stopped, t.run.agentId], [[], undefined]);
+    assert.match(t.run.error ?? "", /agent-twin.*stop them there/);
+  } finally {
+    t.s.stop();
+  }
+});
+
+test("a batch release of an unclear start warns on its item, on a retry of its key too", async () => {
+  const t = await unclearStart();
+  try {
+    const batch = { key: "k-unclear", items: [{ task: "TST-FX001", to: "todo" as const, revision: t.hold().revision }] };
+    const first = await releaseTasks(t.s.ctx, batch);
+    assert.equal(first.ok, true, first.error);
+    assert.match(first.items[0]!.agent, /could not be identified/);
+    const again = await releaseTasks(t.s.ctx, batch);
+    assert.equal(again.items[0]!.agent, first.items[0]!.agent);
+  } finally {
+    t.s.stop();
+  }
+});
+
+test("a queued release of an unclear start warns in the unknown answer", async () => {
+  const t = await unclearStart();
+  try {
+    await assert.rejects(releaseTask({ ...t.s.ctx, writeWaitMs: 0 }, { task: "TST-FX001", to: "todo" }), /change is queued.*agent of this run may be at work and none was stopped: check Paseo/);
+    await t.s.settle();
+  } finally {
+    t.s.stop();
+  }
+});
+
+test("a release while the agent is being asked for warns; with a known agent or none asked it reads as before", async () => {
+  for (const [at, expected] of [
+    ["beforeWorkspaceAnswer", /^$/],
+    ["beforeAgentAnswer", /^its agent could not be identified/],
+    ["none", /^its agent on this Mac is stopped; its chat stays$/],
+  ] as const) {
+    const held = gate();
+    const s = await setup({ profiles: [PROFILE], ...(at === "none" ? {} : { [at]: held.wait }) }, stopper([]));
+    try {
+      await start(s);
+      if (at === "none") await s.dashboard.starts!.idle();
+      else await held.reached;
+      const released = await releaseTask(s.ctx, { task: "TST-FX001", to: "todo" });
+      assert.equal(released.ok, true, released.error);
+      assert.match(released.agent, expected, at);
+      held.open();
+      await s.dashboard.starts!.idle();
+    } finally {
+      s.stop();
+    }
+  }
 });

@@ -17,7 +17,7 @@ import type { Operation } from "../sync/ops.ts";
 import type { ReadContext } from "./reads.ts";
 import { resolveEntity, resolveSpaces, type SpaceEntry } from "./resolve.ts";
 import { cut, localHost, localRun, tasksOf } from "./view.ts";
-import { ownerError, record, refusal, stopReleased, Unknown, type WriteContext } from "./writes.ts";
+import { mayHaveAgent, ownerError, record, refusal, stopReleased, Unknown, type WriteContext } from "./writes.ts";
 
 /**
  * Holds before a batch of releases (JOBBY-5SZHP; 06-god-mode.md, Holds and releasing them in a batch).
@@ -97,8 +97,16 @@ export function classifyHold(dashboard: Dashboard, space: SpaceEntry, task: Task
   if (!run && task.run_host && task.run_host !== host) {
     return row("other_mac", `held by ${task.run_by ?? "someone"} on ${task.run_host}; only that Mac knows whether its agent works`, "", `ask on ${task.run_host}; a release here ends the hold, and its agent stops once that Mac syncs (not on a release to done)`);
   }
+  // An unclear start (runner.ts): pending while this Mac still reads for it, a person's once it shows as
+  // failed. Neither proposes a release.
   if (run?.attempts.at(-1)?.unclear) {
-    return row("failed", `its start may have made an agent: ${run.error ?? "no error said"}`, "", "look in Paseo for a chat of this task; release it only once none is at work");
+    const final = run.activity === "failed";
+    return row(
+      final ? "failed" : "live",
+      `its start may have made an agent: ${run.error ?? "no error said"}`,
+      "",
+      final ? "look in Paseo for a chat of this task; release it only once none is at work" : "wait: this Mac looks again after each sync; release it only once Paseo shows no chat of it at work",
+    );
   }
   if (run?.activity === "failed") {
     return row("failed", `its agent failed: ${run.error ?? "no error said"}`, "todo", "read the error; continue its chat if it can go on, else release it to todo to start it again");
@@ -200,7 +208,7 @@ export function readBack(ctx: ReadContext, items: Item[]): Pick<Holds, "releases
     releases.push(change(p.task, to));
     const run = localRun(ctx.dashboard.runs, p.task);
     if (run?.agentId && run.activity !== "stopped") here += 1;
-    else if (run?.attempts.at(-1)?.unclear) unclear += 1;
+    else if (mayHaveAgent(run)) unclear += 1;
     else if (!run && p.task.run_host && p.task.run_host !== host && to !== "done") elsewhere.add(p.task.run_host);
   });
   const agents = [
@@ -223,6 +231,8 @@ const checkpointItem = z.object({
   to: z.enum(["todo", "canceled", "done"]),
   result: z.enum(["pending", "applied", "already", "refused", "unknown"]),
   agent: z.string().optional(),
+  /** The run may have had an agent this Mac does not know, as first read: a retry says so too. */
+  unidentified: z.boolean().optional(),
   /** The status once the run ended, when someone else's release ended it. */
   after: z.string().optional(),
   error: z.string().optional(),
@@ -301,7 +311,7 @@ export async function releaseTasks(ctx: WriteContext, input: RpcInput<typeof rel
       items: planned.map((p, index) =>
         "error" in p
           ? { id: "", run_id: "", status: "", to: input.items[index]!.to, result: "refused" as const, error: p.error }
-          : { id: p.task.id, run_id: p.task.run_id!, status: p.task.status, to: input.items[index]!.to, result: "pending" as const },
+          : { id: p.task.id, run_id: p.task.run_id!, status: p.task.status, to: input.items[index]!.to, result: "pending" as const, unidentified: mayHaveAgent(localRun(ctx.dashboard.runs, p.task)) },
       ),
     };
     // Durable before the plan is touched: a timeout after this point is recovered by the key.
@@ -326,7 +336,7 @@ export async function releaseTasks(ctx: WriteContext, input: RpcInput<typeof rel
       item.result = "already";
       item.after = task.status;
       delete item.error;
-      stops.push(stopReleased(ctx, task, ctx.dashboard.runs?.runs.get(item.run_id), item.to).then((agent) => void (item.agent = agent)));
+      stops.push(stopReleased(ctx, task, ctx.dashboard.runs?.runs.get(item.run_id), item.to, item.unidentified).then((agent) => void (item.agent = agent)));
       return;
     }
     if (task.run_id !== item.run_id || task.status !== item.status) {
@@ -351,7 +361,7 @@ export async function releaseTasks(ctx: WriteContext, input: RpcInput<typeof rel
           item.result = "already";
           const status = current(ctx.dashboard, item.id)?.task.status;
           if (status) item.after = status;
-          stops.push(stopReleased(ctx, task, ctx.dashboard.runs?.runs.get(item.run_id), item.to).then((agent) => void (item.agent = agent)));
+          stops.push(stopReleased(ctx, task, ctx.dashboard.runs?.runs.get(item.run_id), item.to, item.unidentified).then((agent) => void (item.agent = agent)));
         } else if (reason && outcome) {
           item.result = "refused";
           item.error = `${reason}; it was left as it is`;
@@ -362,7 +372,7 @@ export async function releaseTasks(ctx: WriteContext, input: RpcInput<typeof rel
           item.result = "applied";
           delete item.error;
           // The same stop as release_task's, all at once: each is bounded, so the batch waits once.
-          stops.push(stopReleased(ctx, task, run, item.to).then((agent) => void (item.agent = agent)));
+          stops.push(stopReleased(ctx, task, run, item.to, item.unidentified).then((agent) => void (item.agent = agent)));
         }
       }
     } catch (failure) {
