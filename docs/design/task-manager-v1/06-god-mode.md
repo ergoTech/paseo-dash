@@ -1455,6 +1455,11 @@ for it), waiting at most four seconds before answering; on another Mac once that
 that ended before that machine first ran this version are left alone), except for a release to done, which it cannot tell from a merge.
 The agent's chat and workspace stay ("Archive workspace" on the task screen is a separate step).
 
+A run gets one stop command. A command that fails or gets no answer leaves the stop unresolved: `task`
+reads and the task screen say so (`stop_warning`, and `stop` on that run), also after a reload. It is
+never sent again; the reconcile pass only reads the agent, and one that is gone or not at work
+confirms the stop.
+
 ```ts
 input:  { task: string; to: "todo" | "canceled" | "done" }
 output: { ok: boolean; id: string; status: string; error: string;

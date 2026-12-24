@@ -200,6 +200,8 @@ export const tasksGetRpc = defineRpc({
     since: z.string(),
     acceptance: z.array(z.object({ text: z.string(), done: z.boolean() })),
     last_message: z.string(),
+    /** An agent of the task on this Mac was to be stopped and may still be at work; absent otherwise. */
+    stop_warning: z.string().optional(),
     brief: z.string(),
     /** Only when `brief` is cut: its full length; task_text reads it whole. */
     brief_chars: z.number().int().optional(),

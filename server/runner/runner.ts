@@ -454,7 +454,8 @@ export class Runner {
     this.log(`run ${run.run_id}: it lost its task while its agent was being made; stopping agent ${attempt.agentId}`);
     const failed = (await this.options.stop?.(run)) ?? "";
     attempt.state = "done";
-    this.store.setActivity(run, "stopped", this.stamp(), failed ? { error: `The task is no longer held by this run, and its agent could not be stopped: ${failed}` } : {});
+    // Not "stopped" after a stop nothing confirmed: the agent may still be at work.
+    this.store.setActivity(run, failed ? "working" : "stopped", this.stamp(), failed ? { error: `The task is no longer held by this run, and its agent could not be stopped: ${failed}` } : {});
   }
 
   /** The workspace's checked-out branch; an empty answer means "not known yet" and is asked again. */

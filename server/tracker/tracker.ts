@@ -2,6 +2,7 @@ import type { PaseoApi } from "../paseo.ts";
 import type { PluginLifecycleRegistration } from "@getpaseo/plugin/server";
 import { onHook } from "../hooks.ts";
 import type { Activity, RunRecord, RunStore, WaitingKind } from "../runner/runs.ts";
+import { stopUnresolved } from "../runner/stop.ts";
 
 /**
  * What this machine's task agents are doing (05-architecture.md, Tracking progress: 1. Paseo
@@ -34,6 +35,8 @@ export interface TrackerOptions {
   onChatChanged?: (run: RunRecord) => void;
   /** A run of this machine whose task the plan no longer holds for it (released, finished, taken over). */
   onRunOver?: (run: RunRecord) => Promise<void> | void;
+  /** A run whose agent's stop nothing has confirmed: it is checked, never sent again. */
+  onUnresolvedStop?: (run: RunRecord) => Promise<void> | void;
   now?: () => Date;
   log?: (message: string) => void;
   reconcileEveryMs?: number;
@@ -173,6 +176,11 @@ export class Tracker {
     this.set(run, activity, extra);
   }
 
+  /** How many hook changes the run has had: a snapshot read across a change of this number is stale. */
+  hooksSeen(runId: string): number {
+    return this.hookCount.get(runId) ?? 0;
+  }
+
   /** Registers the lifecycle hooks; each returns its unsubscribe, collected for cleanup. */
   register(server: PluginLifecycleRegistration): (() => void)[] {
     const hook =
@@ -307,6 +315,14 @@ export class Tracker {
     try {
       for (const run of store.runs.values()) {
         if (run.adopted?.trunk && this.options.isLive?.(run) !== false) this.options.onReconcileTrunk?.(run);
+        // Before the skips below: an ended or stopped run's unresolved stop is checked too.
+        if (run.agentId && stopUnresolved(run)) {
+          try {
+            await this.options.onUnresolvedStop?.(run);
+          } catch (error) {
+            this.log(`run ${run.run_id}: checking its stop failed: ${String(error)}`);
+          }
+        }
         if (!run.agentId || run.activity === "stopped" || run.activity === "launching") continue;
         // A released, finished or taken-over task's run is no longer this machine's to follow.
         if (this.options.isLive?.(run) === false) {

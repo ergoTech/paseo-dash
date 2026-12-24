@@ -79,6 +79,7 @@ export function EarlierRuns({
                   <Button label="Open workspace" ghost onPress={() => navigation.openWorkspace({ workspaceId: run.local!.workspaceId })} styles={styles} />
                 ) : null}
               </View>
+              {run.local.stop ? <Text style={styles.text}>{run.local.stop}</Text> : null}
               {!run.local.agentId ? <Text style={styles.muted}>Started on this Mac, but no agent was made for it.</Text> : null}
             </>
           ) : (
