@@ -128,6 +128,14 @@ queue, on any machine that shares the plan. Start it yourself from its screen (o
 that one task), or switch Manual only off. A machine with an older Paseo Dash does not know the mark
 and may still start it: update every machine that starts work.
 
+### An open question waits for your answer
+
+A brief that lists something under an **Open questions** heading or line (also **Відкриті питання** or
+**Открытые вопросы**) is not started on its own: not by the autopilot, Start next, Start ready tasks,
+`start_tasks`, the managed queue or a new task's start. Each says the question. Tick it (`- [x]`) or
+remove it from the brief to let the task go; "none" does not count as a question, and a clarification
+alone does not clear one. A start of that one task still goes and shows the question.
+
 ### Work that only a person can do
 
 Some tasks are not for an agent: signing a contract, a decision only the owner makes. To keep them

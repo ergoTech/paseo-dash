@@ -2,7 +2,7 @@ import type { RpcInput, RpcOutput } from "@getpaseo/plugin";
 import { hasLiveRun, type Task } from "../shared/model.ts";
 import type { resumeCheckRpc, resumeTaskRpc } from "../shared/api.ts";
 import { resolveEntity } from "./api/resolve.ts";
-import { blockingTasks, manualHold, taskSection } from "./api/view.ts";
+import { blockingTasks, manualHold, questionHold, taskSection } from "./api/view.ts";
 import type { WriteContext } from "./api/writes.ts";
 import { type RunActivity, runActivity } from "./needs.ts";
 
@@ -101,6 +101,9 @@ function find(ctx: WriteContext, asked: string): { ok: true; value: Found } | { 
     const why = by.length ? `blocked by ${by.join(", ")}` : section;
     return refuse("blocked", `${task.id} is ${why}: resumed now it would only wait; its flag stays paused.`, "resume it once it is ready", task, space, `Paused: ${paused}`);
   }
+  // A short quote: God Mode cuts the refusal at 300 characters, and the next step must survive.
+  const question = questionHold(entry.sync.plan, task, 110);
+  if (question) return refuse("blocked", `${task.id}: ${question}: resumed now it would only wait; its flag stays paused.`, "the user answers it in the brief, or start_task if they ask for this one task", task, space, `Paused: ${paused}`);
   const manual = manualHold(task);
   if (manual) return refuse("blocked", `${task.id}: ${manual}: resumed now it would only wait; its flag stays paused.`, "the user turns Manual only off on its screen in Paseo Dash, or start_task if they ask for this one task", task, space, `Paused: ${paused}`);
   return { ok: true, value: { space, task, paused } };

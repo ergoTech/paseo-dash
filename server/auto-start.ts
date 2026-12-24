@@ -3,16 +3,15 @@ import type { Task } from "../shared/model.ts";
 import type { LoadedEntity } from "./plan/load.ts";
 import type { SpaceEntry } from "./api/resolve.ts";
 import { instructionsParts } from "./api/reads.ts";
-import { taskSection } from "./api/view.ts";
+import { questionHold, taskSection } from "./api/view.ts";
 import { agentHold } from "./api/start-verdict.ts";
 import type { Dashboard } from "./dashboard.ts";
 import type { WriteContext } from "./api/writes.ts";
 import { startWithoutAsking } from "./godmode-settings.ts";
 import { pickForTask, taskSignals } from "./runner/model-policy.ts";
 import { hashText, taskInstructions, taskPartKey } from "./runner/seen.ts";
-import { openQuestion } from "./plan/questions.ts";
 
-export { openQuestion };
+export { openQuestion } from "./plan/questions.ts";
 
 /**
  * A new task created ready asks for its start (JOBBY-H3ZEX): on this Mac, unless a person turned
@@ -66,7 +65,7 @@ export async function startNew(ctx: WriteContext, space: SpaceEntry, id: string,
   if (asked === undefined && !defaults.new_tasks) {
     return { start: "todo_only", note: "kept in To Do: this Mac does not start new tasks on its own (Settings → Autopilot → Start new ready tasks)" };
   }
-  const why = waitReason(ctx.dashboard, space, task, loaded!.brief);
+  const why = waitReason(ctx.dashboard, space, task);
   if (why) return { start: "waits", note: why };
   const key = space.record.key;
   const floor = await autopilot.floorFor(key, task);
@@ -90,15 +89,16 @@ export async function startNew(ctx: WriteContext, space: SpaceEntry, id: string,
 }
 
 /** Why a new todo task is not given to the autopilot; "" when nothing holds it back. */
-function waitReason(dashboard: Dashboard, space: SpaceEntry, task: Task, brief: string): string {
+function waitReason(dashboard: Dashboard, space: SpaceEntry, task: Task): string {
   const plan = space.sync.plan;
+  const question = questionHold(plan, task);
   const human = agentHold(dashboard, plan, task);
-  if (human) return `not started: ${human}; start it from its own screen to give it to an agent`;
+  // An open question is said below, after a blocker: answering it is this task's own step.
+  if (human && human !== question) return `not started: ${human}; start it from its own screen to give it to an agent`;
   const section = taskSection(plan, task);
   if (section === "blocked") return "not started: it waits for other tasks to be done; start it once they are";
   if (section !== "ready") return `not started: it is ${section}`;
-  const question = openQuestion(brief);
-  if (question) return `not started: its brief has an open question (${question}); answer it, then start the task`;
+  if (question) return `not started: ${question}; answer it, then start the task`;
   if (!task.project || !space.record.mapping[task.project]) return `not started: project ${task.project ?? "(none)"} is not mapped on this Mac`;
   return "";
 }

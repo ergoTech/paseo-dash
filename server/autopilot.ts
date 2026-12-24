@@ -4,7 +4,7 @@ import { MAX_RUNNING_CAP, MAX_USAGE_FLOOR } from "../shared/ui.ts";
 import type { Dashboard } from "./dashboard.ts";
 import { readJsonFile, writeJsonFile } from "./json-file.ts";
 import { planStart } from "./api/reads.ts";
-import { isHumanWorkRefusal, localRun, sortTasks, taskSection } from "./api/view.ts";
+import { isHumanWorkRefusal, localRun, questionHold, sortTasks, taskSection } from "./api/view.ts";
 import { agentHold, agentHoldOf } from "./api/start-verdict.ts";
 import { startTask, type StartRequest, type WriteContext } from "./api/writes.ts";
 import type { Plan } from "./plan/load.ts";
@@ -22,8 +22,9 @@ import { backoffMs, type FloorVerdict, floorVerdict, isRateLimit, type ProviderU
  * A pass runs after each sync of the plans and starts at most one task:
  * - only what an ordinary start would start (todo, nothing it waits for, its project mapped here,
  *   no live run), in the order of every task list (sortTasks);
- * - never a task its labels mark as a person's work (the space's `defaults.human_labels`) or one kept
- *   manual only (`manual_only`), also when the claim's fetch is the first to show it;
+ * - never a task its labels mark as a person's work (the space's `defaults.human_labels`), one whose
+ *   brief lists an open question, or one kept manual only (`manual_only`), also when the claim's fetch
+ *   is the first to show it;
  * - a project's next task only while no run of that project is live, on any machine;
  * - only while fewer than `max_running` runs of this machine take a place (holdsPlace): an agent at
  *   work or a start under way does; an agent Paseo reports gone (`stopped`), a failed one and a task in
@@ -498,7 +499,7 @@ export class Autopilot {
         if (passed && this.waits.get(key) === "") this.waits.set(key, `started ${task.id}; passed over ${passed}`);
         return true;
       }
-      const whose = people.some((task) => task.manual_only) ? "only tasks left to a person are ready" : "only a person's work is ready";
+      const whose = people.some((task) => task.manual_only || questionHold(plan, task)) ? "only tasks left to a person are ready" : "only a person's work is ready";
       if (passed) this.waits.set(key, people.length === ready.length ? `waits: ${whose}: ${passed}` : `${this.waits.get(key)}; passed over ${passed}`);
     }
     // The owner's managed queue goes last: a flag a person set comes first.
@@ -633,7 +634,7 @@ export class Autopilot {
     const started = await startTask(ctx, { task: task.id }, { seen: plan.instructions.map((part) => part.hash), recordSeen: !accepted.length, automatic: true }).catch((error: unknown) => ({ ok: false, error: String((error as Error)?.message ?? error), id: task.id }));
     if (!started.ok) {
       if (/instructions changed after the confirmation/.test(started.error)) this.waits.set(key, `waits: ${task.id}'s instructions changed while the autopilot read them; open it once`);
-      // A label or a manual-only mark that arrived with the claim's fetch: the task waits, nothing failed.
+      // A label, an open question or a manual-only mark that arrived with the claim's fetch: the task waits, nothing failed.
       else if (isHumanWorkRefusal(started.error, task.id)) this.waits.set(key, `waits: ${started.error}`);
       else this.pause(space, key, `paused: starting ${task.id} failed: ${started.error}`);
       return true;

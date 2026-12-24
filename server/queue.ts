@@ -3,7 +3,7 @@ import type { Task } from "../shared/model.ts";
 import { refId } from "../shared/model.ts";
 import type { autopilotReadRpc, autopilotSetRpc, autopilotStartOptionsRpc, tasksNextRpc, tasksStartReadyRpc } from "../shared/ui.ts";
 import { DEFAULT_START } from "./autopilot.ts";
-import { humanWork, MANUAL_HOLD, sortTasks, taskSection } from "./api/view.ts";
+import { humanWork, MANUAL_HOLD, QUESTION_HOLD, sortTasks, taskSection } from "./api/view.ts";
 import { agentHold, agentHoldOf } from "./api/start-verdict.ts";
 import { planStart } from "./api/reads.ts";
 import { startTask, type WriteContext } from "./api/writes.ts";
@@ -159,8 +159,8 @@ export function setAutopilot(ctx: WriteContext, input: RpcInput<typeof autopilot
       if (task?.type !== "task") return { ok: false, error: `No task ${input.task} in ${space}.` };
       if (task.status !== "todo") return { ok: false, error: `${task.id} is ${task.status}; the autopilot starts only a todo task.` };
       const human = agentHold(ctx.dashboard, entry.sync.plan, task);
-      // Only where the switch alone holds it: a label or a requirement stays whatever the switch says.
-      const lift = human === MANUAL_HOLD ? " Or turn Manual only off on its screen." : "";
+      // Only where the switch or the question holds it: a label or a requirement stays whatever those say.
+      const lift = human === MANUAL_HOLD ? " Or turn Manual only off on its screen." : human.startsWith(QUESTION_HOLD) ? " Or answer the question in its brief first." : "";
       if (human) return { ok: false, error: `${task.id}: ${human}; the autopilot does not start it. Start it from its own screen to give it to an agent.${lift}` };
     }
     if (input.project && !Object.hasOwn(entry.sync.plan.space?.projects ?? {}, input.project)) return { ok: false, error: `No project ${input.project} in ${space}.` };
