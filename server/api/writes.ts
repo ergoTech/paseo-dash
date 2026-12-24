@@ -11,7 +11,7 @@ import type {
   tasksStartRpc,
   tasksUpdateRpc,
 } from "../../shared/api.ts";
-import type { tasksArchiveRpc, tasksArchiveWorkspaceRpc, tasksContinueRpc, tasksRankRpc, tasksSeenRpc, uiMoveRpc } from "../../shared/ui.ts";
+import type { tasksArchiveRpc, tasksArchiveWorkspaceRpc, tasksContinueRpc, tasksRankRpc, tasksSeenRpc, uiMoveRpc, uiTasksManualRpc } from "../../shared/ui.ts";
 import { leftWorkspaces } from "../views.ts";
 import { closed, DEFAULT_ENVIRONMENT, DEFAULT_VARIANT, deliverySchema, type Entity, type EntityType, type Feature, hasLiveRun, lineLocked, type Milestone, refId, type Task, unheld } from "../../shared/model.ts";
 import { dependencyLoop } from "../plan/dependencies.ts";
@@ -439,6 +439,8 @@ export async function createTask(ctx: WriteContext, input: RpcInput<typeof tasks
       depends_on: depends?.ok ? depends.value : undefined,
       issue: issue.value,
       agent_profile: profile?.name,
+      // To Do only, asked for in words: written to the plan, so it holds on every machine.
+      manual_only: input.start === false ? true : undefined,
     },
     `\n${taskBody(briefText(input.brief ?? ""), input.acceptance ?? [])}`,
     space.sync.takenIds(),
@@ -783,6 +785,27 @@ export async function moveTask(ctx: WriteContext, input: RpcInput<typeof uiMoveR
   return { ok: problems.length === 0, id: task.id, changed, error: problems.length ? `${problems.join("; ")}.${applied}` : "" };
 }
 
+// ---------------------------------------------------------------- ui.tasks.manual
+
+/**
+ * The task screen's Manual only switch: the explicit change that lifts the hold, or puts it on. Only
+ * the dashboard offers it; tasks.update, which God Mode calls, takes no such argument.
+ */
+export async function setManualOnly(ctx: WriteContext, input: RpcInput<typeof uiTasksManualRpc>): Promise<RpcOutput<typeof uiTasksManualRpc>> {
+  const owner = ownerError(ctx);
+  if (owner) return { ok: false, error: owner };
+  const found = resolveEntity([...ctx.dashboard.spaces.values()], "task", input.task);
+  if (!found.ok) return { ok: false, error: found.error };
+  const { entity: task, space } = found.value;
+  if (Boolean(task.manual_only) === input.manual_only) return { ok: true, error: "" };
+  const op = set(task, "manual_only", input.manual_only ? true : null);
+  const reason = refusal((await record(ctx, space, [op])).get(op.op_id));
+  if (reason) return { ok: false, error: reason };
+  // A flag that waited for this mark may act now rather than after the next sync.
+  if (!input.manual_only) void ctx.dashboard.autopilot?.pass(ctx, true).catch(() => undefined);
+  return { ok: true, error: "" };
+}
+
 // ---------------------------------------------------------------- tasks.start
 
 type TaskStart = RpcOutput<typeof tasksStartRpc>;
@@ -818,7 +841,7 @@ export interface StartRequest extends StartOptions {
   guard?: (fresh: Plan) => string | undefined;
 }
 
-const SHOWN_NAMES = { project: "project", branch: "branch", workspace: "workspace", profile: "agent", issue: "issue", human: "person's-work mark" } as const;
+const SHOWN_NAMES = { project: "project", branch: "branch", workspace: "workspace", profile: "agent", issue: "issue", human: "hold on automatic starts" } as const;
 
 /**
  * Claims the task for a new run from this Mac (I5); the runner then creates the worktree and the

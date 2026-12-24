@@ -141,6 +141,25 @@ export const uiStartCheckRpc = defineRpc({
  */
 export const uiTasksCreateRpc = defineRpc({ name: "ui.tasks.create", input: tasksCreateRpc.input, output: tasksCreateRpc.output });
 
+/** The task screen's Manual only switch (03-model.md, Manual only): on, nothing starts the task on its own. */
+export const uiTasksManualRpc = defineRpc({
+  name: "ui.tasks.manual",
+  input: z.object({ task: taskId, manual_only: z.boolean() }),
+  output: z.object({ ok: z.boolean(), error: z.string() }),
+});
+
+/** The form's Start choice of a new task: start once ready, To Do only, or "" for this Mac's setting. */
+export type StartChoice = "start" | "todo" | "";
+
+/**
+ * What the form sends as `start`. Without a project the choice is not shown, so nothing is sent: a
+ * hidden "To Do only" would mark a draft manual only.
+ */
+export function createStart(choice: StartChoice, project: string): boolean | undefined {
+  if (!project || !choice) return undefined;
+  return choice === "start";
+}
+
 export const uiStartRpc = defineRpc({
   name: "ui.start",
   input: z.object({

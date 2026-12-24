@@ -4,7 +4,7 @@ import { Modal, useToast } from "@getpaseo/plugin/client/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Text, View } from "react-native";
-import { autopilotReadRpc, autopilotSetRpc, tasksNextRpc, tasksStartReadyRpc } from "../shared/ui.ts";
+import { autopilotReadRpc, autopilotSetRpc, tasksNextRpc, tasksStartReadyRpc, uiTasksManualRpc } from "../shared/ui.ts";
 import { CANDIDATE_GROUPS, startCandidatesRpc } from "../shared/api.ts";
 import { Actions, StartDialog } from "./actions.tsx";
 import { Button, FoldSection, ItemRow, REFRESH_MS, type Styles, Toggle } from "./common.tsx";
@@ -67,6 +67,25 @@ function useSetAutopilot() {
       refresh();
     }
   };
+}
+
+/** Keeps one task manual only, or lets automatic starts take it again (03-model.md, Manual only). */
+export function ManualOnlyToggle({ task, value, theme }: { task: string; value: boolean; theme: Theme }) {
+  const set = useRpc(uiTasksManualRpc);
+  const toast = useToast();
+  const refresh = useRefresh();
+  const change = async (manual_only: boolean) => {
+    try {
+      const answer = await set({ task, manual_only });
+      if (!answer.ok) toast.error(answer.error);
+      else toast.show(manual_only ? `${task} is manual only: nothing starts it on its own` : `${task}: automatic starts may take it again`, { variant: "success" });
+    } catch (failure) {
+      toast.error(`Unknown whether it changed: ${String((failure as Error)?.message ?? failure)}`);
+    } finally {
+      refresh();
+    }
+  };
+  return <Toggle label="Manual only: nothing on any Mac starts it on its own" value={value} onChange={(on) => void change(on)} theme={theme} />;
 }
 
 /** The autopilot switch of one task or one project, with what it waits for. */
@@ -133,7 +152,7 @@ const GROUP_TITLES: Record<(typeof CANDIDATE_GROUPS)[number], string> = {
   decision: "Waits for a decision",
   qa_environment: "Waits for QA, an environment, a device or access",
   merged: "Merged already: acceptance left",
-  person: "A person's work",
+  person: "Left to a person",
   dependencies: "Waits for other tasks",
   not_here: "Project not on this Mac",
 };

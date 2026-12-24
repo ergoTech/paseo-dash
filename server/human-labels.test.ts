@@ -306,7 +306,7 @@ test("a label that lands after the dialog showed the task refuses the confirmed 
     await s.sync().sync();
     const confirmed = await startTask(s.ctx, { task: "TST-FX001" }, { shown: { project: shown.project, branch: shown.branch, workspace: shown.workspace, profile: shown.profile, issue: shown.issue, human: shown.human } });
     assert.equal(confirmed.ok, false);
-    assert.match(confirmed.error, /the person's-work mark is now Label manual/);
+    assert.match(confirmed.error, /the hold on automatic starts is now Label manual/);
   } finally {
     s.stop();
   }

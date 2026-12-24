@@ -27,6 +27,8 @@ export { openQuestion };
  * names the one step left, start_task of that task, whose read-back the user answers. And while the
  * provider's limit is short of the usage floor (server/rate-limit.ts floorVerdict), the task is only added
  * to To Do: no flag, so nothing here starts it once the limit is back (the owner's choice, 2026-12-20).
+ * Only an explicit To Do only (`start: false`) is written to the task itself, as `manual_only`
+ * (createTask): it holds on every machine. This Mac's switch and the usage floor hold just this create.
  * What is left being unknown only keeps the flag waiting: a read that failed once costs no task its start.
  */
 
@@ -53,9 +55,12 @@ export type CreatedBy = "dashboard" | "chatgpt";
 export async function startNew(ctx: WriteContext, space: SpaceEntry, id: string, by: CreatedBy, asked: boolean | undefined): Promise<NewStart> {
   const loaded = space.sync.plan.entities.get(id);
   const task = loaded?.entity;
-  if (task?.type !== "task" || task.status !== "todo") return { start: "", note: "" };
+  if (task?.type !== "task" || task.status !== "todo") {
+    // A draft keeps the mark once accepted: said now, as nothing else will.
+    return { start: "", note: task?.type === "task" && task.manual_only ? "marked manual only: once accepted, nothing starts it on its own" : "" };
+  }
   const autopilot = ctx.dashboard.autopilot;
-  if (asked === false) return { start: "todo_only", note: "kept in To Do as asked: nothing starts it; start it when you want" };
+  if (asked === false) return { start: "todo_only", note: "kept in To Do as asked, marked manual only: nothing starts it on its own; start it when you want" };
   if (!autopilot) return { start: "todo_only", note: "Paseo Dash has not started its autopilot on this Mac; start it when you want" };
   const defaults = autopilot.startDefaults();
   if (asked === undefined && !defaults.new_tasks) {

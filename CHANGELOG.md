@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+### "To Do only" holds against automatic starts (JOBBY-RWNJA)
+
+- A task created with `start: false` (the form's "To Do only", `create_task` with `start:false`, a draft
+  included) is now marked `manual_only: true` in the plan. Before, a project's autopilot flag or the
+  managed queue could still start it once its instructions were seen.
+- The autopilot's flags, Start next, Start ready tasks, `start_tasks` and the managed queue leave such a
+  task on every machine and say why; the claim checks the plan it fetched, so a mark that arrived
+  meanwhile stops an automatic start. A start of that one task still goes and says so; neither it nor a
+  release removes the mark.
+- New switch "Manual only" on the task screen puts the mark on or takes it off. `update_task` and the
+  other God Mode arguments are unchanged; `start_plan` may answer `needs: manual_only`.
+- A create with `start` omitted or true, this Mac's "Start new ready tasks" off and the usage floor
+  write no mark. Cards created earlier carry none.
+- A machine with an older Paseo Dash does not read the field and may still start the task; it keeps the
+  line when it edits the card.
+
 ### The model pick moves to Claude 5.6
 
 - Where no profile, model or effort says otherwise, a start now picks `claude-sonnet-5-6` (medium or

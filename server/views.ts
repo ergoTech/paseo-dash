@@ -96,6 +96,7 @@ export function taskView(dashboard: Dashboard, input: RpcInput<typeof taskViewRp
     requires: [],
     readiness: "",
     hold: "",
+    manual_only: false,
     delivery: false,
     archived: "",
     actions: {
@@ -212,6 +213,7 @@ export function taskView(dashboard: Dashboard, input: RpcInput<typeof taskViewRp
     requires: task.requires.map(requirementText),
     readiness: task.readiness_checked ? `${task.readiness_checked.slice(0, 10)}: ${task.readiness_note ?? "checked"}` : "",
     hold: startable(task) ? agentHold(dashboard, plan, task) : "",
+    manual_only: Boolean(task.manual_only),
     delivery: hasDelivery(dashboard, plan, task),
     archived: isArchived(task) ? spokenTime(task.archived, now) : "",
     actions: {

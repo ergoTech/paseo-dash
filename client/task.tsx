@@ -24,7 +24,7 @@ import { DelegatedChanges } from "./delegation.tsx";
 import type { ScreenLocation } from "./history.ts";
 import { useArrival, useShow } from "./nav.ts";
 import { RankButtons } from "./rank.tsx";
-import { AutopilotToggle } from "./queue.tsx";
+import { AutopilotToggle, ManualOnlyToggle } from "./queue.tsx";
 
 /**
  * One task (04-ux.md, Surfaces): what it is, where its run is, what its agent said last, its PR/MR,
@@ -480,6 +480,7 @@ function TaskActions({
         {a.unarchive ? <Button label="Unarchive" ghost onPress={() => setDialog({ kind: "archive-task", archived: false })} styles={styles} /> : null}
         {a.archive ? <Button label="Archive workspace…" ghost onPress={() => setDialog({ kind: "archive" })} styles={styles} /> : null}
       </View>
+      {(t.status === "todo" && !t.run) || t.status === "inbox" ? <ManualOnlyToggle task={t.id} value={t.manual_only} theme={theme} /> : null}
       {t.status === "todo" && !t.run ? <AutopilotToggle space={t.space} task={t.id} styles={styles} theme={theme} /> : null}
       {notice ? <Text style={styles.muted}>{notice}</Text> : null}
       {(t.status === "todo" || a.unheld) && a.start ? <Text style={styles.muted}>{`Cannot start from here: ${a.start}.`}</Text> : null}

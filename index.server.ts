@@ -21,6 +21,7 @@ import {
   updateFeature,
   updateMilestone,
   updateTask,
+  setManualOnly,
 } from "./server/api/writes.ts";
 import { describeDashboard, describeRpc } from "./server/capabilities.ts";
 import { startPlan, startSet } from "./server/api/start-set.ts";
@@ -150,6 +151,7 @@ import {
   uiStartCheckRpc,
   uiStartRpc,
   uiTasksCreateRpc,
+  uiTasksManualRpc,
   uiTaskResultRpc,
 } from "./shared/ui.ts";
 import { acceptCheck, sendBack, taskChecks, taskResult } from "./server/result.ts";
@@ -281,6 +283,7 @@ export default function contribute(server: PluginServerContext) {
   // Actions only the dashboard's screens offer (shared/ui.ts), also not described to God Mode.
   server.handle(uiStartCheckRpc, withChats((input) => uiStartCheck(ctx, input), SHORT_WAIT_MS));
   server.handle(uiTasksCreateRpc, started((input) => createTask(ctx, input, "dashboard")));
+  server.handle(uiTasksManualRpc, started((input) => setManualOnly(ctx, input)));
   server.handle(
     uiStartRpc,
     started(({ task, profile, mode, effort, model, start_past, seen, clarification, shown, branch, chat }) =>

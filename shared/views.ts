@@ -128,6 +128,8 @@ export const taskViewRpc = defineRpc({
     readiness: z.string(),
     /** Why nothing starts it on its own (a person's label, merged work, a requirement); "" when nothing holds it. */
     hold: z.string(),
+    /** Kept manual only: the task screen's switch shows it. */
+    manual_only: z.boolean(),
     /** Whether it has a way to accepted work to show (tasks.delivery): recorded facts, a Trello card, merged work. */
     delivery: z.boolean(),
     /** When a person archived the finished task, as spoken ("2 days ago"); empty when it is not archived. */
