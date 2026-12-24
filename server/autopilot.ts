@@ -3,12 +3,13 @@ import { closed, hasLiveRun, type Task } from "../shared/model.ts";
 import { MAX_RUNNING_CAP, MAX_USAGE_FLOOR } from "../shared/ui.ts";
 import type { Dashboard } from "./dashboard.ts";
 import { readJsonFile, writeJsonFile } from "./json-file.ts";
-import { planStart } from "./api/reads.ts";
+import { instructionTexts, planStart } from "./api/reads.ts";
 import { isHumanWorkRefusal, localRun, questionHold, sortTasks, taskSection } from "./api/view.ts";
 import { agentHold, agentHoldOf } from "./api/start-verdict.ts";
 import { startTask, type StartRequest, type WriteContext } from "./api/writes.ts";
 import type { Plan } from "./plan/load.ts";
 import type { StartResult } from "./managed/queue.ts";
+import { hashText, type InstructionsPart, needsApproval, scopeKey } from "./runner/seen.ts";
 import { flat, type RunActivity, runActivity } from "./needs.ts";
 import type { RunRecord } from "./runner/runs.ts";
 import { backoffMs, type FloorVerdict, floorVerdict, isRateLimit, type ProviderUsage, readProviderUsage, readUsage, resetFrom } from "./rate-limit.ts";
@@ -36,8 +37,9 @@ import { backoffMs, type FloorVerdict, floorVerdict, isRateLimit, type ProviderU
  *   or while what is left is unknown; a new task is not flagged at all while it is
  *   known to be short (server/auto-start.ts). Only these automatic starts: Start in the UI, and a task the user asked for by name through start_task or
  *   start_tasks (`asked`), go as they always did;
- * - only instructions the person has seen as they are now: a brief someone else changed since waits
- *   until it is opened once, so another person's text never runs with this person's rights unseen;
+ * - only instructions the person approved as they are now: a brief someone else wrote or changed waits
+ *   until they approve it (showing it approves nothing), so another person's text never runs with this
+ *   person's rights on its own;
  * - a start that fails, an agent it started that fails (other than on a usage limit), or a person's
  *   release of a run it started pauses the flag with the reason.
  * A task's flag is spent by its start; a project's stays.
@@ -47,8 +49,8 @@ import { backoffMs, type FloorVerdict, floorVerdict, isRateLimit, type ProviderU
  *
  * A set of tasks the user confirmed through ChatGPT (start_tasks, 06-god-mode.md) leaves what cannot
  * start at once here as task flags, in starting order. Such a flag keeps the hashes of the
- * instructions the read-back covered: those count as seen for it, and a change after the yes waits
- * until the task is opened once, as any other unseen text does.
+ * instructions the read-back covered: those are approved for that flag alone, and a change after the
+ * yes waits until the person approves the text as it is then (server/runner/seen.ts).
  */
 
 const flagSchema = z.object({ space: z.string(), paused: z.string().optional() });
@@ -57,8 +59,10 @@ const fileSchema = z.object({
   tasks: z.array(
     flagSchema.extend({
       task: z.string(),
-      /** The instruction hashes a read-back through ChatGPT covered; a start of this flag records none of them as seen. */
+      /** The instruction hashes a read-back through ChatGPT covered; no start of this flag marks anything seen or approved. */
       accepted: z.array(z.string()).optional(),
+      /** The task's title and project (scopeKey) when `accepted` was confirmed: under another, it covers nothing. */
+      scope: z.string().optional(),
       /** The user asked for this start now and only the call's time left it to the autopilot (start_tasks): no usage floor. */
       asked: z.boolean().optional(),
     }),
@@ -178,6 +182,9 @@ export function holdsPlace(run: Pick<RunRecord, "activity">, task: Pick<Task, "s
   }
 }
 
+/** What a confirmation's consent is bound to on a flag. */
+export const flagScope = (task: Pick<Task, "project" | "title">): string => scopeKey({ project: task.project ?? "", title: task.title });
+
 /** A task flag the autopilot has nothing left to do for: it finished, was canceled, or is held or in review. */
 function spent(task: Task): boolean {
   return task.status === "done" || task.status === "canceled" || task.status === "review" || task.status === "in_progress" || hasLiveRun(task);
@@ -270,17 +277,29 @@ export class Autopilot {
    * confirmation covered. A task already flagged keeps its place; its accepted instructions are replaced.
    * `asked`: the user asked for it to start now, so the usage floor does not hold it.
    */
-  queue(space: string, tasks: { task: string; accepted: string[]; asked?: boolean }[]): void {
+  queue(space: string, tasks: { task: string; accepted: string[]; scope?: string; asked?: boolean }[]): void {
     const key = space.trim().toUpperCase();
-    for (const { task, accepted, asked } of tasks) {
+    for (const { task, accepted, scope, asked } of tasks) {
       const flag = this.file.tasks.find((f) => f.space === key && f.task === task);
       if (flag) {
         flag.accepted = accepted;
+        flag.scope = scope;
         if (asked) flag.asked = true;
         else delete flag.asked;
-      } else this.file.tasks.push({ space: key, task, accepted, ...(asked ? { asked } : {}) });
+      } else this.file.tasks.push({ space: key, task, accepted, scope, ...(asked ? { asked } : {}) });
     }
     this.save();
+  }
+
+  /** The instruction hashes a confirmation covered for this task's flag, while the task keeps the title and project it had then. */
+  confirmed(space: string, task: Task): string[] {
+    const flag = this.file.tasks.find((f) => f.space === space && f.task === task.id);
+    return flag && (flag.scope === undefined || flag.scope === flagScope(task)) ? (flag.accepted ?? []) : [];
+  }
+
+  /** This Mac's flag of a project's line, when it is on. */
+  lineFlag(space: string, project: string): { paused?: string } | undefined {
+    return this.file.projects.find((f) => f.space === space && f.project === project);
   }
 
   /** Why the task's flag on this Mac is paused; undefined when it has none or it is not paused. */
@@ -467,7 +486,12 @@ export class Autopilot {
         this.waits.set(key, "waits: the task is not in the plan");
         continue;
       }
-      if (await this.tryStart(ctx, flag.space, task, key, "task", flag.accepted, flag.asked)) return true;
+      // A flag saved before scopes were kept is bound to the task as this first check finds it.
+      if (flag.accepted?.length && flag.scope === undefined) {
+        flag.scope = flagScope(task);
+        this.save();
+      }
+      if (await this.tryStart(ctx, flag.space, task, key, "task", flag.asked)) return true;
     }
     for (const flag of [...this.file.projects]) {
       if (flag.paused) continue;
@@ -516,18 +540,25 @@ export class Autopilot {
 
   /**
    * A start for the managed queue: what the autopilot checks for any card (an ordinary start would go,
-   * instructions seen as they are), then the claim, with the queue's own checks asked again in it.
+   * instructions approved as they are), then the claim, with the queue's own checks asked again in it.
    * Another machine that won the claim is no failure: the card is its run's now.
    */
   private async startQueued(ctx: WriteContext, space: string, task: Task, guard: (fresh: Plan) => string | undefined): Promise<StartResult> {
     // Paseo or git failing before any claim: nothing started, the card is tried again later.
     const plan = await planStart(ctx, { task: task.id }, { automatic: true }).catch((error: unknown) => ({ error: `its start could not be checked: ${String((error as Error)?.message ?? error)}` }));
     if (!("found" in plan)) return { ok: false, kind: "skip", reason: plan.error, note: true };
-    const unseen = plan.instructions.filter((part) => part.state !== "unchanged");
-    if (unseen.length) return { ok: false, kind: "skip", reason: `open ${task.id} once: ${unseen.map((p) => p.name).join(", ")} ${unseen.length === 1 ? "is" : "are"} not seen by you as ${unseen.length === 1 ? "it is" : "they are"} now` };
+    const waiting = plan.parts.filter((part) => !this.dashboard.seen?.approved(space, part));
+    if (waiting.length) return { ok: false, kind: "skip", reason: needsApproval(task.id, waiting) };
     // What the guard objected to is no failure of the start: the card or the queue changed since it was planned.
     let objection = "";
-    const request: StartRequest = { seen: plan.instructions.map((part) => part.hash), automatic: true, guard: (fresh) => (objection = guard(fresh) ?? "") || undefined };
+    // The approval is asked again on that plan too: a rename since the check leaves the texts as they were.
+    const consent = (fresh: Plan): string => {
+      const loaded = fresh.entities.get(task.id);
+      const root = this.dashboard.spaces.get(space)!.sync.root;
+      const left = loaded ? instructionTexts(root, loaded).filter((part) => !this.dashboard.seen?.approved(space, part)) : [];
+      return left.length ? needsApproval(task.id, left) : "";
+    };
+    const request: StartRequest = { seen: plan.instructions.map((part) => part.hash), recordSeen: false, automatic: true, guard: (fresh) => (objection = guard(fresh) || consent(fresh)) || undefined };
     const started = await startTask(ctx, { task: task.id }, request).catch((error: unknown) => ({ ok: false as const, unknown: true, error: String((error as Error)?.message ?? error) }));
     if (!started.ok) {
       const reason = started.error;
@@ -602,8 +633,8 @@ export class Autopilot {
     return `waits: a usage limit holds every start until ${limit.until} (${limit.source})`;
   }
 
-  /** Starts `task` when an ordinary start would and its instructions are seen as they are; true when it started. */
-  private async tryStart(ctx: WriteContext, space: string, task: Task, key: string, by: "task" | "project", accepted: string[] = [], asked = false): Promise<boolean> {
+  /** Starts `task` when an ordinary start would and its instructions are approved as they are; true when it started. */
+  private async tryStart(ctx: WriteContext, space: string, task: Task, key: string, by: "task" | "project", asked = false): Promise<boolean> {
     if (taskSection(this.dashboard.spaces.get(space)!.sync.plan, task) !== "ready") {
       this.waits.set(key, `waits: ${task.id} is ${taskSection(this.dashboard.spaces.get(space)!.sync.plan, task)}`);
       return false;
@@ -623,17 +654,32 @@ export class Autopilot {
       this.waits.set(key, `waits: ${plan.error}`);
       return false;
     }
-    const unseen = plan.instructions.filter((part) => part.state !== "unchanged" && !accepted.includes(part.hash));
-    if (unseen.length) {
-      this.waits.set(key, `waits: open ${task.id} once: ${unseen.map((p) => p.name).join(", ")} ${unseen.length === 1 ? "is" : "are"} not seen by you as ${unseen.length === 1 ? "it is" : "they are"} now`);
+    // Only a task's own flag carries a confirmation; a line's flag starts on approvals alone.
+    const unapproved = (now: Task, parts: InstructionsPart[] | Omit<InstructionsPart, "author">[]) => {
+      const accepted = by === "task" ? this.confirmed(space, now) : [];
+      const waiting = parts.filter((part) => !this.dashboard.seen?.approved(space, part) && !accepted.includes(hashText(part.text)));
+      return waiting.length ? needsApproval(now.id, waiting) : "";
+    };
+    const waiting = unapproved(plan.found.entity, plan.parts);
+    if (waiting) {
+      this.waits.set(key, `waits: ${waiting}`);
       return false;
     }
     // The person may have turned the flag off, or it was paused, while this pass read git.
     if (!this.flagOn(key)) return true;
-    // A read-back through ChatGPT is not the person seeing the text in Paseo: it marks nothing seen.
-    const started = await startTask(ctx, { task: task.id }, { seen: plan.instructions.map((part) => part.hash), recordSeen: !accepted.length, automatic: true }).catch((error: unknown) => ({ ok: false, error: String((error as Error)?.message ?? error), id: task.id }));
+    // Nothing was shown to anyone here: an unattended start marks nothing seen.
+    // Asked again on the plan the claim fetched: a move or a rename since the check carries no consent.
+    let objection = "";
+    const guard = (fresh: Plan): string | undefined => {
+      const loaded = fresh.entities.get(task.id);
+      const root = this.dashboard.spaces.get(space)!.sync.root;
+      objection = loaded?.entity.type === "task" ? unapproved(loaded.entity, instructionTexts(root, loaded)) : "";
+      return objection || undefined;
+    };
+    const started = await startTask(ctx, { task: task.id }, { seen: plan.instructions.map((part) => part.hash), recordSeen: false, automatic: true, guard }).catch((error: unknown) => ({ ok: false, error: String((error as Error)?.message ?? error), id: task.id }));
     if (!started.ok) {
-      if (/instructions changed after the confirmation/.test(started.error)) this.waits.set(key, `waits: ${task.id}'s instructions changed while the autopilot read them; open it once`);
+      if (objection) this.waits.set(key, `waits: ${objection}`);
+      else if (/instructions changed after the confirmation/.test(started.error)) this.waits.set(key, `waits: ${task.id}'s instructions changed while the autopilot read them; approve them as they are now`);
       // A label, an open question or a manual-only mark that arrived with the claim's fetch: the task waits, nothing failed.
       else if (isHumanWorkRefusal(started.error, task.id)) this.waits.set(key, `waits: ${started.error}`);
       else this.pause(space, key, `paused: starting ${task.id} failed: ${started.error}`);

@@ -1,6 +1,7 @@
 import type { RpcInput, RpcOutput } from "@getpaseo/plugin";
 import type { Task } from "../../shared/model.ts";
 import type { startPlanRpc, tasksStartSetRpc } from "../../shared/api.ts";
+import { flagScope } from "../autopilot.ts";
 import { startWithoutAsking } from "../godmode-settings.ts";
 import type { Plan } from "../plan/load.ts";
 import { START_READY_BUDGET_MS } from "../queue.ts";
@@ -210,7 +211,7 @@ export async function startSet(ctx: WriteContext, input: RpcInput<typeof tasksSt
   if (owner) return { ...out, error: owner };
   const until = Date.now() + START_READY_BUDGET_MS;
   const members = await evaluate(ctx, input.tasks);
-  const queue = new Map<string, { task: string; accepted: string[]; asked?: boolean }[]>();
+  const queue = new Map<string, { task: string; accepted: string[]; scope?: string; asked?: boolean }[]>();
   const left = (m: Member, reason = m.verdict.reason, decision: string = m.verdict.decision, next = m.verdict.next): false => {
     out.not_started.push({ id: m.task?.id ?? m.asked, title: m.task?.title ?? m.asked, decision, reason, next });
     return false;
@@ -223,7 +224,7 @@ export async function startSet(ctx: WriteContext, input: RpcInput<typeof tasksSt
     const paused = autopilot.pausedFlag(key, m.task!.id);
     // A flag the autopilot paused stays paused: the user resumes it in Paseo Dash, a yes here does not.
     if (paused) return left(m, `its flag on this Mac's autopilot is ${paused}`, "refused", "the user resumes it in Paseo Dash (Live, autopilot)");
-    queue.set(key, [...(queue.get(key) ?? []), { task: m.task!.id, accepted: m.start!.instructions.map((part) => part.hash), asked }]);
+    queue.set(key, [...(queue.get(key) ?? []), { task: m.task!.id, accepted: m.start!.instructions.map((part) => part.hash), scope: flagScope(m.task!), asked }]);
     out.queued.push({ id: m.task!.id, title: m.task!.title, waits_for: waits });
     return true;
   };

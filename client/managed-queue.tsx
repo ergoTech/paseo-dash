@@ -7,6 +7,7 @@ import { Text, View } from "react-native";
 import { MAX_QUEUE_STARTS, type QueueAction, queuePreviewRpc, queueReadRpc, queueSetRpc } from "../shared/managed-queue.ts";
 import { Button, Chip, FoldSection, ItemRow, REFRESH_MS, type Styles } from "./common.tsx";
 import { useShow } from "./nav.ts";
+import { useAutopilot } from "./queue.tsx";
 
 type Theme = PluginScreenProps["theme"];
 
@@ -59,9 +60,13 @@ export function ManagedQueueSection({ space, styles, theme }: { space?: string; 
     enabled: Boolean(picked),
     refetchInterval: REFRESH_MS,
   });
+  const autopilot = useAutopilot().data;
   if (!data || !projects.length) return null;
   const r = report.data;
   const policy = data.policies.find((p) => picked && p.space === picked.space && p.project === picked.project);
+  // The line autopilot starts cards of the project whatever their labels: said beside the queue's scope.
+  const line = autopilot?.flags.find((f) => picked && f.space === picked.space && f.project === picked.project && !f.task);
+  const scope = policy?.labels.length ? `cards with any of the labels ${policy.labels.join(", ")}` : "every card of the project";
   const change = (input: { enabled?: boolean; paused?: boolean }) => picked && set.mutate({ space: picked.space, project: picked.project, revision: data.revision, ...input });
   const next = r?.cards.filter((c) => c.action === "next" || c.action === "queued" || c.action === "read_first" || c.action === "after_dependency") ?? [];
   const owner = r?.cards.filter((c) => c.action === "needs_owner" || c.action === "duplicate") ?? [];
@@ -98,6 +103,10 @@ export function ManagedQueueSection({ space, styles, theme }: { space?: string; 
           <Text style={styles.muted}>
             {`${r.limits.running} of ${r.limits.max_running} places at work on this Mac · ${r.limits.starts_used} of ${r.limits.max_starts} starts in ${r.limits.window_hours} h · ${r.preparer}`}
           </Text>
+          <Text style={styles.muted}>{`Takes ${scope}.`}</Text>
+          {line ? (
+            <Text style={styles.muted}>{`The line autopilot of ${picked!.project} is also on${line.paused ? " (paused)" : ""}: it can start this project's ready cards, also ones the queue does not take.`}</Text>
+          ) : null}
           {r.hold ? <Text style={styles.error}>{`Starts nothing now: ${r.hold}`}</Text> : null}
           {r.state === "off" ? <Text style={styles.muted}>Off: this is only a preview. Nothing starts until you turn it on; the queue then starts these cards within the limits, one at a time, as the autopilot does.</Text> : null}
         </>
@@ -151,7 +160,7 @@ export function ManagedQueueSettings() {
         />
         <SettingsSwitch
           label="Start this project's ready cards on this Mac"
-          hint="Off by default. The autopilot then starts the project's ready cards, one per check, within the limits below and Settings → Autopilot's places, usage limit and usage floor. It never starts a card that waits for a card, a person, a decision, access or QA, one whose work looks done, a duplicate, or one whose instructions you have not seen as they are now. Text on a card gives it no permission. Turning it off or pausing counts at once, also for a start that is waiting."
+          hint="Off by default. The autopilot then starts the project's ready cards, one per check, within the limits below and Settings → Autopilot's places, usage limit and usage floor. It never starts a card that waits for a card, a person, a decision, access or QA, one whose work looks done, a duplicate, or one whose instructions you have not approved for unattended starts as they are now (opening a card approves nothing). Text on a card gives it no permission. Turning it off or pausing counts at once, also for a start that is waiting."
           value={policy?.enabled === true}
           disabled={!picked || set.isPending}
           onValueChange={(value) => send({ enabled: value })}
@@ -167,14 +176,14 @@ export function ManagedQueueSettings() {
         />
         <SettingsInput
           key={`${picked?.space}/${picked?.project}/${policy?.labels.join(",") ?? ""}`}
-          label="Only cards with these labels"
-          hint="Comma separated; empty means every card of the project. Cards without them are not the queue's."
+          label="Only cards with any of these labels"
+          hint="Comma separated. A card with at least one of them is in the queue's scope; it need not carry all. Empty means every card of the project. This narrows only the queue: the autopilot switch of a card or of its line can still start a card without them."
           initialValue={policy?.labels.join(", ") ?? ""}
           placeholder="pilot"
           disabled={!picked}
           onChangeText={setLabels}
         />
-        <SettingsAction label="Save the labels" hint={wanted.length ? wanted.join(", ") : "every card"} actionLabel="Save" disabled={!picked || set.isPending} onPress={() => send({ labels: wanted })} />
+        <SettingsAction label="Save the labels" hint={wanted.length ? `cards with any of: ${wanted.join(", ")}` : "every card"} actionLabel="Save" disabled={!picked || set.isPending} onPress={() => send({ labels: wanted })} />
         {policy?.paused ? <SettingsRow label="Paused" hint={policy.paused} error={policy.paused} /> : null}
       </SettingsCard>
     </SettingsSection>

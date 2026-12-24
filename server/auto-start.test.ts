@@ -115,7 +115,7 @@ test("while the usage floor holds, a new task is only added to To Do: no flag, s
     autopilot.setFloor(80);
     const low = "claude has less of its usage limit left than the 80% automatic starts need (Settings → Autopilot): Weekly 40% left, no reset time given";
     const kept = await ready(s);
-    assert.deepEqual([kept.ok, kept.status, kept.start, kept.start_note], [true, "todo", "todo_only", `only added to To Do, not started: ${low}. Start it when you want`]);
+    assert.deepEqual([kept.ok, kept.status, kept.start, kept.start_note], [true, "todo", "todo_only", `only added to To Do, not started, no autopilot flag saved: ${low}. The limit coming back does not wake this request: press Start then, or use its Autopilot switch.`]);
     const asked = await ready(s, { title: "Asked to start", start: true });
     assert.equal(asked.start, "todo_only", "also when its start was asked for with the create");
     // Through ChatGPT too, whether or not this Mac lets it start without asking: no start_task is proposed.

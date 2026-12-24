@@ -1092,7 +1092,7 @@ Under `$PASEO_HOME/plugin-data/dashboard/` (`~/.paseo` when `PASEO_HOME` is unse
 | `journal.json` | Operations written locally and not yet on origin, each with its `op_id` (see [sync](05-architecture.md#sync-and-concurrency)) |
 | `runs.json` | One entry per task run started or tracked on this machine: run id, ids of workspace and agent, activity, last agent message excerpt, last report, PR/MR snapshot, the start job with its attempts and their exact stored requests; for a tracked workspace, its kind, directory and trunk and the last landed reading ([05-architecture.md](05-architecture.md#tracking-a-paseo-workspace-as-a-task)) |
 | `card-repos.json` | Which repositories' PR/MR lists ever answered on this machine: one that stops answering then holds the closing of the cards it is read for ([PR/MRs across repositories](#prmrs-across-repositories-runtime-per-machine)) |
-| `seen.json` | Per task and per space template: hash of the instructions the local user last saw in Paseo or wrote |
+| `seen.json` | Per task and per space template: hash of the instructions the local user last saw in Paseo or wrote, and apart from it of those approved for unattended starts (text, title and project) |
 | `laconote.json` | This machine's Laconote API URL and web URL |
 | `imports.json` | Per Laconote meeting (the API's meeting id, or a hash of a pasted export's title and date), the action items already made drafts, by their words |
 | `secrets.json` | The Laconote API key; mode 0600; never returned by any RPC |

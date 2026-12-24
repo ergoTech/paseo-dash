@@ -425,12 +425,12 @@ export function TaskForm({
             <Choice
               label="Start"
               options={[
-                { value: "start" as const, label: "Start once ready" },
+                { value: "start" as const, label: "Start if ready now" },
                 { value: "todo" as const, label: "To Do only" },
               ]}
               value={startChoice}
               onChange={setStartChoice}
-              none={macStart ? `This Mac's setting (${macStart.new_tasks ? "start once ready" : "To Do only"})` : "This Mac's setting"}
+              none={macStart ? `This Mac's setting (${macStart.new_tasks ? "start if ready now" : "To Do only"})` : "This Mac's setting"}
               styles={styles}
             />
             <Text style={styles.muted}>
@@ -438,7 +438,7 @@ export function TaskForm({
                 ? "Saved in To Do as manual only: nothing on any Mac starts it on its own until you turn Manual only off."
                 : startChoice === "" && macStart && !macStart.new_tasks
                   ? "Saved in To Do; this Mac does not start it on creation."
-                  : `Once a slot of the autopilot is free, it starts once${macStart ? ` in mode ${macStart.mode}, effort ${macStart.effort} unless its agent profile or the space names others` : ""}. Not when it waits for other tasks, its brief lists open questions, a label marks it as a person's work or less of the limit is left than the usage floor: start such a task yourself when it is ready.`}
+                  : `Checked once, when you press Create. If it can start then, an autopilot flag is saved on this Mac and it starts once a place is free${macStart ? `, in mode ${macStart.mode}, effort ${macStart.effort} unless its agent profile or the space names others` : ""}. No flag is saved if it waits for other tasks, its brief lists open questions, it is a person's work, its project is not mapped here or less of the limit is left than the usage floor: finishing the other task or a new limit then starts nothing, press Start or turn Autopilot on later. If what is left of the limit cannot be read, the flag is saved and waits.`}
             </Text>
           </View>
         )}

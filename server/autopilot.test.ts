@@ -14,22 +14,22 @@ import type { RunRecord } from "./runner/runs.ts";
 
 const PROFILE = { id: "p1", name: "Review", provider: "claude", model: "claude-haiku-5-5", modeId: "default" };
 
-/** The person opens the task: its instructions are seen as they are now. */
+/** The person approves the task's instructions as they are now. */
 async function see(s: Awaited<ReturnType<typeof setup>>, task: string) {
   const plan = await planStart(s.ctx, { task });
   assert.ok("found" in plan, "error" in plan ? plan.error : "");
-  for (const part of plan.parts) s.dashboard.seen!.mark("TST", part);
+  for (const part of plan.parts) s.dashboard.seen!.approve("TST", part);
 }
 
 const flag = (s: Awaited<ReturnType<typeof setup>>, key: string) => readAutopilot(s.ctx).flags.find((f) => f.task === key || f.project === key);
 
-test("a task on autopilot starts once it is ready and its instructions were seen as they are; the flag is spent", async () => {
+test("a task on autopilot starts once it is ready and its instructions were approved as they are; the flag is spent", async () => {
   const s = await setup({ profiles: [PROFILE] });
   try {
     assert.equal(setAutopilot(s.ctx, { space: "TST", task: "TST-RD002", on: true }).error, "TST-RD002 is in_progress; the autopilot starts only a todo task.");
     assert.equal(setAutopilot(s.ctx, { space: "TST", task: "TST-TASK1", on: true }).ok, true);
     await s.dashboard.autopilot!.pass(s.ctx);
-    assert.match(flag(s, "TST-TASK1")?.state ?? "", /open TST-TASK1 once: .* not seen by you/, "another person's text never runs unseen");
+    assert.match(flag(s, "TST-TASK1")?.state ?? "", /TST-TASK1: approve .* for unattended starts/, "another person's text never runs unapproved");
     assert.equal(s.task("TST-TASK1")?.status, "todo");
     await see(s, "TST-TASK1");
     await s.dashboard.autopilot!.pass(s.ctx);
@@ -49,7 +49,7 @@ test("after a restart, before its first pass, a flag says it was not checked yet
     s.dashboard.autopilot = new Autopilot(s.dashboard, join(s.dashboard.dataDir, "autopilot.json"));
     assert.equal(flag(s, "TST-TASK1")?.state, NOT_CHECKED);
     await s.dashboard.autopilot.pass(s.ctx);
-    assert.match(flag(s, "TST-TASK1")?.state ?? "", /open TST-TASK1 once/);
+    assert.match(flag(s, "TST-TASK1")?.state ?? "", /TST-TASK1: approve /);
   } finally {
     s.stop();
   }

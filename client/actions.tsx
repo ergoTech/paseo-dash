@@ -42,7 +42,7 @@ export function Actions({ children, styles }: { children: ReactNode; styles: Sty
 const DIFF_MARK = { "+": "+", "-": "−", " ": " ", "…": "…" } as const;
 
 /** A part's changed lines: added and removed lines carry their sign as well as a color. */
-function Diff({ lines, theme, styles }: { lines: { op: "+" | "-" | " " | "…"; text: string }[]; theme: Theme; styles: Styles }) {
+export function Diff({ lines, theme, styles }: { lines: { op: "+" | "-" | " " | "…"; text: string }[]; theme: Theme; styles: Styles }) {
   return (
     <View style={[styles.card, { gap: 2 }]}>
       {lines.map((line, index) => (

@@ -164,7 +164,7 @@ test("a queued task starts once its prerequisite is done, with the instructions 
       await s.dashboard.autopilot!.pass(s.ctx);
       if (edited) {
         assert.equal(s.task("TST-DEP01")?.status, "todo");
-        assert.match(readAutopilot(s.ctx).flags.find((f) => f.task === "TST-DEP01")?.state ?? "", /open TST-DEP01 once/);
+        assert.match(readAutopilot(s.ctx).flags.find((f) => f.task === "TST-DEP01")?.state ?? "", /TST-DEP01: approve /);
       } else {
         await settled(() => s.task("TST-DEP01")?.status === "in_progress");
         assert.deepEqual(flags(s), [], "the flag is spent by its start");

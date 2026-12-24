@@ -3,12 +3,28 @@ import { z } from "zod";
 import { readJsonFile, writeJsonFile } from "../json-file.ts";
 
 /**
- * The instructions the local user last saw or wrote in Paseo (05-architecture.md, Security): per
- * task, its brief, acceptance list and latest handoff; per space, its start template. A start says whether they
- * changed since, and the Paseo UI shows the diff. Only Paseo's own task screen, the user's own edits
- * there and the start confirmation that showed them mark them seen; reads through God Mode and writes
- * through ChatGPT, an import or a run's agent do not, since they carry other people's words.
+ * What the local user saw of the instructions, and what they approved (05-architecture.md, Security):
+ * per task, its brief, acceptance list and latest handoff; per space, its start template.
+ *
+ * Seen: Paseo's own task screen showed them, or the start confirmation did. A start says whether they
+ * changed since, and the Paseo UI shows the diff. Reads through God Mode and writes through ChatGPT, an
+ * import or a run's agent do not count, since they carry other people's words.
+ *
+ * Approved: the user's explicit yes to unattended execution of exactly this text in this project:
+ * "Approve for unattended starts" on the task screen, or a brief they typed themselves in a new task
+ * that asks for its start. Showing a text approves nothing. An approval covers exactly that text, title
+ * and project: under another of any of them it covers nothing.
  */
+
+export interface Scope {
+  project: string;
+  title: string;
+}
+
+/** A scope as one comparable string; "" for a part that has none (the space's template). */
+export function scopeKey(scope: Scope | undefined): string {
+  return scope ? JSON.stringify([scope.project, scope.title]) : "";
+}
 
 /** One part of the instructions: a task's brief, acceptance and handoff, or a space's start template. */
 export interface InstructionsPart {
@@ -19,6 +35,24 @@ export interface InstructionsPart {
   text: string;
   /** The git author of its file's last change, a hint only. */
   author: string;
+  /** What else an approval is bound to: the task's title, sent in the prompt, and its project, whose repository the agent works in. */
+  scope?: Scope;
+}
+
+/** A part as an approval looks at it; `hash` names this text in this scope, as `approve` expects it. */
+export interface ApprovalFact {
+  key: string;
+  name: string;
+  hash: string;
+  /** none: never approved; changed: approved as another text, under another title or in another project. */
+  state: "approved" | "changed" | "none";
+  author: string;
+  scope?: Scope;
+  /**
+   * Changed text: what changed since the approval; otherwise the whole text; empty once approved.
+   * Never cut: the person approves all of it.
+   */
+  diff: DiffLine[];
 }
 
 export interface DiffLine {
@@ -41,9 +75,11 @@ const entry = z.object({ hash: z.string(), text: z.string().nullable() });
 type Entry = z.output<typeof entry>;
 // Version 1 kept one hash for the brief, acceptance and template together, which cannot show what
 // changed; its records are dropped, so everything reads as not seen once.
+// `approved` is absent in files written before approvals existed. Their records only say what was
+// shown, so none of them becomes an approval.
 const fileSchema = z.union([
-  z.object({ version: z.literal(2), seen: z.record(z.string(), entry).default({}) }),
-  z.object({ version: z.literal(1) }).transform(() => ({ version: 2 as const, seen: {} as Record<string, Entry> })),
+  z.object({ version: z.literal(2), seen: z.record(z.string(), entry).default({}), approved: z.record(z.string(), entry).default({}) }),
+  z.object({ version: z.literal(1) }).transform(() => ({ version: 2 as const, seen: {} as Record<string, Entry>, approved: {} as Record<string, Entry> })),
 ]);
 
 /** A seen text longer than this is kept as its hash only, and a change of it shows no diff. */
@@ -57,6 +93,11 @@ const MAX_PAIRS = 4_000_000;
 
 export function hashText(text: string): string {
   return createHash("sha256").update(text).digest("hex").slice(0, 24);
+}
+
+/** The hash of a text in its scope: what an approval covers. */
+export function approvalHash(part: Pick<InstructionsPart, "text" | "scope">): string {
+  return hashText(JSON.stringify([scopeKey(part.scope), part.text]));
 }
 
 export const TEMPLATE_PART = "template";
@@ -90,18 +131,49 @@ export function taskPartName(handoff: string | undefined, clarifications?: strin
 export class SeenStore {
   private readonly path: string;
   private readonly seen: Record<string, Entry>;
+  private readonly approvals: Record<string, Entry>;
   readonly movedAside: string | undefined;
 
   constructor(path: string) {
     this.path = path;
-    const read = readJsonFile(path, fileSchema, () => ({ version: 2 as const, seen: {} }));
+    const read = readJsonFile(path, fileSchema, () => ({ version: 2 as const, seen: {}, approved: {} }));
     this.seen = read.value.seen;
+    this.approvals = read.value.approved;
     this.movedAside = read.movedAside;
   }
 
+  /** The user was shown this text. It approves nothing. */
   mark(space: string, part: Pick<InstructionsPart, "key" | "text">): void {
-    this.seen[`${space}/${part.key}`] = { hash: hashText(part.text), text: part.text.length <= MAX_KEPT ? part.text : null };
-    writeJsonFile(this.path, { version: 2, seen: this.seen });
+    this.seen[`${space}/${part.key}`] = { hash: hashText(part.text), text: kept(part.text) };
+    this.save();
+  }
+
+  /** The user's explicit yes to unattended execution of this part; it was seen too. */
+  approve(space: string, part: Pick<InstructionsPart, "key" | "text" | "scope">): void {
+    this.approvals[`${space}/${part.key}`] = { hash: approvalHash(part), text: kept(part.text) };
+    this.mark(space, part);
+  }
+
+  approved(space: string, part: Pick<InstructionsPart, "key" | "text" | "scope">): boolean {
+    return this.approvals[`${space}/${part.key}`]?.hash === approvalHash(part);
+  }
+
+  approvalFacts(space: string, parts: InstructionsPart[]): ApprovalFact[] {
+    return parts.map((part): ApprovalFact => {
+      const hash = approvalHash(part);
+      const last = this.approvals[`${space}/${part.key}`];
+      const base = { key: part.key, name: part.name, hash, author: part.author, ...(part.scope ? { scope: part.scope } : {}) };
+      if (last?.hash === hash) return { ...base, state: "approved", diff: [] };
+      const whole = () => part.text.split("\n").map((text): DiffLine => ({ op: "+", text }));
+      if (!last) return { ...base, state: "none", diff: whole() };
+      // Only the changed lines when the title and project are the approved ones; else all of it again.
+      const sameScope = last.text !== null && last.text !== part.text && approvalHash({ text: last.text, scope: part.scope }) === last.hash;
+      return { ...base, state: "changed", diff: sameScope ? lineDiff(last.text!, part.text, Infinity) : whole() };
+    });
+  }
+
+  private save(): void {
+    writeJsonFile(this.path, { version: 2, seen: this.seen, approved: this.approvals });
   }
 
   /** Whether each part changed since the local user last saw it, with what changed. */
@@ -116,6 +188,11 @@ export class SeenStore {
       return { ...base, state: "changed", diff };
     });
   }
+}
+
+/** What an unattended start of `task` waits for. */
+export function needsApproval(task: string, parts: { name: string }[]): string {
+  return `${task}: approve ${parts.map((part) => part.name).join(", ")} for unattended starts on its screen; showing a text does not approve it`;
 }
 
 /**
@@ -134,13 +211,17 @@ export function factText(facts: PartFact[]): string {
   return facts.map((fact, index) => `${fact.name}: ${phrases[index]}`).join("; ");
 }
 
-function cap(lines: DiffLine[]): DiffLine[] {
-  if (lines.length <= MAX_DIFF_LINES) return lines;
-  return [...lines.slice(0, MAX_DIFF_LINES), { op: "…", text: `${lines.length - MAX_DIFF_LINES} more lines` }];
+function kept(text: string): string | null {
+  return text.length <= MAX_KEPT ? text : null;
+}
+
+function cap(lines: DiffLine[], max = MAX_DIFF_LINES): DiffLine[] {
+  if (lines.length <= max) return lines;
+  return [...lines.slice(0, max), { op: "…", text: `${lines.length - max} more lines` }];
 }
 
 /** A line diff of two texts: the changed lines with a little context, each gap marked "…". */
-export function lineDiff(before: string, after: string): DiffLine[] {
+export function lineDiff(before: string, after: string, max = MAX_DIFF_LINES): DiffLine[] {
   const a = before.split("\n");
   const b = after.split("\n");
   let full: DiffLine[];
@@ -179,5 +260,5 @@ export function lineDiff(before: string, after: string): DiffLine[] {
     if (near) out.push(line);
     else if (out.at(-1)?.op !== "…") out.push({ op: "…", text: "" });
   });
-  return cap(out);
+  return cap(out, max);
 }
