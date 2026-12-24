@@ -568,12 +568,13 @@ except lists: lists of strings (`depends_on`, `projects`) and one list of small 
 
 **What ChatGPT is given of them (JOBBY-NY4D4).** God Mode puts every operation's arguments next to
 every read, as `name: type – description` with the description cut at 80 characters, and never
-shows bounds; nested properties are not shown at all. So `meta.describe` stays within 17.5 KiB
-(`fixtures/response-budget.ts`; 16 KiB until the user raised it for `resume_task`, JOBBY-TGHP0), and `compactSchema` in `server/capabilities.ts` renders names,
-types, enums, `required` and descriptions, without `minLength`, `maxLength`, `minItems`,
+shows bounds; nested properties are not shown at all. So `meta.describe` stays within the ceiling in
+`fixtures/response-budget.ts`, and `compactSchema` in `server/capabilities.ts` renders names,
+types, enums, `required` and the arguments' own descriptions, without nested descriptions, `minLength`, `maxLength`, `minItems`,
 `maxItems`, `minimum`, `maximum`, `pattern` and `default`, and without `type` beside an `enum`. The
 handler's zod contract still enforces each bound, and the daemon's refusal names the field and the
-bound. An argument has a description only where its name does not say what it takes; a name of a
+bound. An argument has a description only where its name does not say what it takes, and none on a
+read that only reads back an action's target (`bareArgs`): the action's line says it. A name of a
 task, feature, release, project or person takes its id or the words of its title. A rule ChatGPT has
 to follow at a given moment travels with the answer that meets that moment: a question's `next`
 (`QUESTION_NEXT` in `server/needs.ts`), events' `next`, `start_plan`'s `rules`. Shown below as TypeScript-like types for brevity; the order
