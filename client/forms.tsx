@@ -438,7 +438,7 @@ export function TaskForm({
                 ? "Saved in To Do as manual only: nothing on any Mac starts it on its own until you turn Manual only off."
                 : startChoice === "" && macStart && !macStart.new_tasks
                   ? "Saved in To Do; this Mac does not start it on creation."
-                  : `Checked once, when you press Create. If it can start then, an autopilot flag is saved on this Mac and it starts once a place is free${macStart ? `, in mode ${macStart.mode}, effort ${macStart.effort} unless its agent profile or the space names others` : ""}. No flag is saved if it waits for other tasks, its brief lists open questions, it is a person's work, its project is not mapped here or less of the limit is left than the usage floor: finishing the other task or a new limit then starts nothing, press Start or turn Autopilot on later. If what is left of the limit cannot be read, the flag is saved and waits.`}
+                  : `Checked once, when you press Create. If it can start then, an autopilot flag is saved on this Mac and it starts once a place is free${macStart ? macStart.strict_auto ? `, only in Auto mode (required on this Mac), effort ${macStart.effort} unless its agent profile names another` : `, in mode ${macStart.mode}, effort ${macStart.effort} unless its agent profile or the space names others` : ""}. No flag is saved if it waits for other tasks, its brief lists open questions, it is a person's work, its project is not mapped here or less of the limit is left than the usage floor: finishing the other task or a new limit then starts nothing, press Start or turn Autopilot on later. If what is left of the limit cannot be read, the flag is saved and waits.`}
             </Text>
           </View>
         )}

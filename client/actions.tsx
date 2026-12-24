@@ -404,6 +404,10 @@ export function StartDialog({
                 <Text style={styles.error}>{f.error}</Text>
               )
             ) : null}
+            {profile && f.error ? (
+              // The profile chips are hidden with a refusal: without this the pick could not be undone.
+              <Button label="Use the default profile" ghost disabled={busy} onPress={() => { setProfile(undefined); setModel(undefined); setMode(undefined); setEffort(undefined); }} styles={styles} />
+            ) : null}
             {branch ? (
               <View style={[styles.row, { flexWrap: "wrap" }]}>
                 <Text style={[styles.muted, { flex: 1 }]}>{branch === "continue" ? "Continuing on the existing branch, as you chose." : "On a fresh branch, as you chose."}</Text>

@@ -951,6 +951,7 @@ export async function planStart(
       mode: { asked: options.mode, space: space.sync.plan.space?.defaults.mode, mac: macStart && { id: macStart.mode, provider: macStart.mode_provider } },
       effort: options.effort,
       macEffort: macStart?.effort,
+      strictAuto: macStart?.strict_auto,
       model: options.model,
       // The same pick for the confirmation, the autopilot and God Mode (server/runner/model-policy.ts); on until this Mac turns it off.
       policy: macStart?.auto_model === false ? undefined : pickForTask(taskSignals(task, loaded)),

@@ -585,7 +585,7 @@ export const autopilotReadRpc = defineRpc({
      * autopilot to start it, and the mode and effort ids every start passes when nothing more specific names one.
      * `auto_model`: Claude's model and effort are picked per task where no profile names them (server/runner/model-policy.ts).
      */
-    start: z.object({ new_tasks: z.boolean(), mode: z.string(), mode_provider: z.string(), effort: z.string(), auto_model: z.boolean() }),
+    start: z.object({ new_tasks: z.boolean(), mode: z.string(), mode_provider: z.string(), effort: z.string(), auto_model: z.boolean(), strict_auto: z.boolean() }),
     error: z.string(),
   }),
 });
@@ -630,6 +630,8 @@ export const autopilotSetRpc = defineRpc({
     start_effort: z.string().trim().min(1).max(100).optional(),
     /** Pick Claude's model and effort per task where no profile names them. */
     start_auto_model: z.boolean().optional(),
+    /** Require the provider's Auto mode for every start on this Mac, or refuse it. */
+    start_strict_auto: z.boolean().optional(),
   }),
   output: z.object({ ok: z.boolean(), error: z.string() }),
 });

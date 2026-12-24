@@ -1,3 +1,4 @@
+import { cut } from "../api/view.ts";
 import type { PaseoApi } from "../paseo.ts";
 import { OFFERED_MODELS, POLICY_PROVIDER, type PolicyPick, TIER_SETTINGS } from "./model-policy.ts";
 
@@ -19,6 +20,11 @@ import { OFFERED_MODELS, POLICY_PROVIDER, type PolicyPick, TIER_SETTINGS } from 
  * this Mac's provider is Claude, the one the task's policy picks (server/runner/model-policy.ts) with
  * its effort just below the profile's, else the provider's default model. A policy model Paseo does
  * not offer here leaves the provider's default model and the efforts below the policy, and says so.
+ *
+ * This Mac may require Auto mode (Settings → Autopilot, off until a person turns it on). The mode is
+ * then the provider's own Auto mode (AUTO_MODES) as Paseo lists it now, or the start is refused: a
+ * picked or profile mode that differs, a list that cannot be read and a provider without such a mode
+ * are all refusals, never a fallback. The space's and this Mac's default modes are not used then.
  */
 
 /** A provider's mode as the start confirmation offers it; `asks` when it stops for the user. */
@@ -32,6 +38,17 @@ export interface ModeOption {
 const ASKING_TIERS = new Set(["safe", "planning"]);
 /** The tier of modes that skip permission prompts ("Bypass", "Full Access"): never taken from a plan file. */
 const DANGEROUS_TIER = "dangerous";
+
+/**
+ * The modes that count as Auto, by id and label together: Codex names its "Default Permissions" `auto`,
+ * so an id alone proves nothing. Claude's (and a provider derived from it) and Codex's Auto-review.
+ */
+const AUTO_MODES = [
+  { id: "auto", label: "Auto mode" },
+  { id: "auto-review", label: "Auto-review" },
+];
+/** The colour tier those modes have: neither stops for the user nor skips permission prompts. */
+const AUTO_TIER = "moderate";
 
 /** One of the chosen model's efforts (thinking options), as the start confirmation offers it. */
 export interface EffortOption {
@@ -107,6 +124,11 @@ export interface MacMode {
 /** Where a mode or effort from Settings → Autopilot comes from, as a person hears it. */
 const MAC_DEFAULT = "this Mac's default";
 
+/** Short: God Mode cuts a refusal at 300 characters, and the next step must survive. */
+function refuseAuto(why: string, step: string): { error: string } {
+  return { error: `Auto mode is required on this Mac (Settings → Autopilot), but ${why}. ${step}. Nothing was started.` };
+}
+
 export class Profiles {
   private cached: { at: number; profiles: AgentProfile[]; firstProvider: string | undefined; providers: Map<string, string | null> | undefined } | undefined;
   private readonly now: () => number;
@@ -176,6 +198,8 @@ export class Profiles {
       mode?: { asked?: string; space?: string; mac?: MacMode };
       effort?: string;
       macEffort?: string;
+      /** This Mac requires Auto mode: resolve it or refuse (mode). */
+      strictAuto?: boolean;
       /** A model id picked at the start: one of the chosen provider's. */
       model?: string;
       /** The task's pick (server/runner/model-policy.ts); absent when this Mac turned the policy off. */
@@ -186,17 +210,18 @@ export class Profiles {
     const find = (name: string) => profiles.find((p) => p.name.toLowerCase() === name.trim().toLowerCase());
     const names = profiles.map((p) => p.name);
     const model = { asked: levels.model };
+    const mode = { ...levels.mode, strictAuto: levels.strictAuto };
     if (levels.asked) {
       const found = find(levels.asked);
       if (!found) return { ok: false, error: `There is no agent profile «${levels.asked}» on this Mac${profiles.length ? `; profiles: ${names.join(", ")}` : ""}.` };
-      return this.settings(paseo, found, `${found.name} (asked for)`, levels.mode, levels.effort, levels.macEffort, model, names);
+      return this.settings(paseo, found, `${found.name} (asked for)`, mode, levels.effort, levels.macEffort, model, names);
     }
     for (const [name, where] of [
       [levels.task, "the task's"],
       [levels.space, "the space's"],
     ] as const) {
       const found = name ? find(name) : undefined;
-      if (found) return this.settings(paseo, found, `${found.name} (${where})`, levels.mode, levels.effort, levels.macEffort, model, names);
+      if (found) return this.settings(paseo, found, `${found.name} (${where})`, mode, levels.effort, levels.macEffort, model, names);
     }
     if (!firstProvider) return { ok: false, error: "No agent provider is available on this Mac." };
     const skipped = [levels.task, levels.space].filter(Boolean);
@@ -207,7 +232,7 @@ export class Profiles {
       paseo,
       { id: "", name: firstProvider, provider: firstProvider },
       `${firstProvider} with its defaults (this Mac's${note})`,
-      levels.mode,
+      mode,
       levels.effort,
       levels.macEffort,
       { ...model, policy },
@@ -269,7 +294,7 @@ export class Profiles {
     paseo: PaseoApi,
     profile: AgentProfile,
     label: string,
-    wanted: { asked?: string; space?: string; mac?: MacMode } = {},
+    wanted: { asked?: string; space?: string; mac?: MacMode; strictAuto?: boolean } = {},
     effortAsked?: string,
     macEffort?: string,
     modelWanted: { asked?: string; policy?: PolicyPick } = {},
@@ -414,7 +439,7 @@ export class Profiles {
   private async mode(
     paseo: PaseoApi,
     profile: AgentProfile,
-    wanted: { asked?: string; space?: string; mac?: MacMode },
+    wanted: { asked?: string; space?: string; mac?: MacMode; strictAuto?: boolean },
   ): Promise<{ id?: string; text: string; modes: ModeOption[]; asks: boolean } | { error: string }> {
     let entries;
     try {
@@ -428,6 +453,7 @@ export class Profiles {
       }
       entries = this.snapshot!.entries;
     } catch (error) {
+      if (wanted.strictAuto) return refuseAuto(`Paseo's modes could not be read (${cut(String((error as Error)?.message ?? error), 60)})`, "Try again");
       const unread = { modes: [], asks: false };
       if (wanted.asked) return { id: wanted.asked, text: `${wanted.asked} (picked)`, ...unread };
       if (profile.modeId) return { id: profile.modeId, text: `${profile.modeId} (the profile's)`, ...unread };
@@ -443,6 +469,17 @@ export class Profiles {
     const asks = (id: string | undefined) => Boolean(id && modes.find((m) => m.id === id)?.asks);
     const spoken = (id: string, where: string) => (labelOf(id) && labelOf(id) !== id ? `${labelOf(id)} (${id}, ${where})` : `${id} (${where})`);
     const chosen = (id: string, where: string) => ({ id, text: spoken(id, where), modes, asks: asks(id) });
+    if (wanted.strictAuto) {
+      if (entry?.status === "loading") return refuseAuto(`Paseo is still loading ${profile.provider}'s modes`, "Try again shortly");
+      const auto = entry?.modes?.find((m) => m.colorTier === AUTO_TIER && AUTO_MODES.some((a) => a.id === m.id && a.label === m.label));
+      if (!auto) return refuseAuto(`Paseo lists no Auto mode for ${profile.provider}`, "Use a Claude or Codex profile, or turn it off");
+      const other = wanted.asked ?? profile.modeId;
+      if (other && other !== auto.id) {
+        return refuseAuto(`${wanted.asked ? "the picked mode" : `the profile «${profile.name}»`} asks for «${other}»`, wanted.asked ? "Pick Auto, or turn it off" : "Change the profile, pick another, or turn it off");
+      }
+      // Only this mode is offered: the confirmation has nothing else to pick.
+      return { ...chosen(auto.id, "required on this Mac"), modes: modes.filter((m) => m.id === auto.id) };
+    }
     if (wanted.asked) {
       // Picked from this provider's list in the confirmation; anything else is refused, not guessed.
       if (modes.length && !has(wanted.asked)) return { error: `${profile.provider} has no mode «${wanted.asked}»; its modes: ${modes.map((m) => m.id).join(", ")}.` };

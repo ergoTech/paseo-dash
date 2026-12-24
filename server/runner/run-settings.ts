@@ -1,9 +1,10 @@
 import type { RunRecord } from "./runs.ts";
 
 /**
- * The mode and effort a run's agent runs with, as a person reads it on the task screen: what the start
- * passed to `agents.create`, then what Paseo reports of the agent where that differs (a person changed
- * it in the chat, or the provider did not take it). Nothing is filled in: a value no one reported is not said.
+ * The model, mode and effort of a run's agent, as a person reads them on the task screen: what the start
+ * passed to `agents.create`, then what Paseo reports of the agent now (a person may have changed it in
+ * the chat, or the provider did not take it). A value nobody recorded or reported is said as unknown,
+ * never assumed to match. "" for a run with neither: another machine's, or one older than the record.
  */
 export function runSettingsText(run: Pick<RunRecord, "asked" | "reported" | "pilot">): string {
   const base = settingsText(run);
@@ -33,12 +34,10 @@ function pilotText(pilot: NonNullable<RunRecord["pilot"]>, reported: RunRecord["
 
 function settingsText(run: Pick<RunRecord, "asked" | "reported">): string {
   const { asked, reported } = run;
-  const differs = (want: string | undefined, got: string | undefined) => Boolean(got) && got !== want;
-  const now = [
-    reported?.modeId && differs(asked?.modeId, reported.modeId) ? `mode ${reported.modeId}` : "",
-    reported?.effortId && differs(asked?.effortId, reported.effortId) ? `effort ${reported.effortId}` : "",
-  ].filter(Boolean);
-  if (!asked) return reported ? `Paseo reports ${[reported.modeId ? `mode ${reported.modeId}` : "", reported.effortId ? `effort ${reported.effortId}` : ""].filter(Boolean).join(", ")}` : "";
-  const started = `Started${asked.modelId ? ` on ${asked.modelId}` : ""} in ${asked.mode} · effort ${asked.effort}`;
-  return now.length ? `${started}. Paseo now reports the agent in ${now.join(", ")}` : started;
+  if (!asked && !reported) return "";
+  const requested = asked ? `model ${asked.modelId || "unknown"}, mode ${asked.mode || "unknown"}, effort ${asked.effort || "unknown"}` : "unknown";
+  const said = (what: string, want: string | undefined, got: string | undefined) =>
+    `${what} ${got || "unknown"}${got && want && got !== want ? " (not the requested one)" : ""}`;
+  const now = [said("model", asked?.modelId, reported?.modelId), said("mode", asked?.modeId, reported?.modeId), said("effort", asked?.effortId, reported?.effortId)];
+  return `Requested: ${requested}. Paseo reports: ${now.join(", ")}`;
 }

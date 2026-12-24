@@ -118,6 +118,8 @@ const fileSchema = z.object({
       effort: z.string(),
       /** Claude's model and effort picked per task (server/runner/model-policy.ts); absent in files written before it: on. */
       auto_model: z.boolean().optional(),
+      /** Every start runs in its provider's Auto mode or is refused (server/runner/profiles.ts); absent: off. */
+      strict_auto: z.boolean().optional(),
     })
     .optional(),
 });
@@ -129,8 +131,8 @@ export const DEFAULT_MAX_RUNNING = 3;
  * "Auto mode" with effort "High". A provider or model without that id falls through, saying so
  * (server/runner/profiles.ts).
  */
-export const DEFAULT_START = { new_tasks: true, mode: "auto", mode_provider: "claude", effort: "high", auto_model: true } as const;
-export type StartDefaults = { new_tasks: boolean; mode: string; mode_provider: string; effort: string; auto_model: boolean };
+export const DEFAULT_START = { new_tasks: true, mode: "auto", mode_provider: "claude", effort: "high", auto_model: true, strict_auto: false } as const;
+export type StartDefaults = { new_tasks: boolean; mode: string; mode_provider: string; effort: string; auto_model: boolean; strict_auto: boolean };
 /**
  * A flag no finished pass has checked: Paseo Dash just woke up (daemon or plugin restart) and has not
  * synced the plans yet, or the flag was set after the last pass.
@@ -265,6 +267,7 @@ export class Autopilot {
     }
     if (input.effort) next.effort = input.effort;
     if (input.auto_model !== undefined) next.auto_model = input.auto_model;
+    if (input.strict_auto !== undefined) next.strict_auto = input.strict_auto;
     this.file.start = next;
     this.save();
   }

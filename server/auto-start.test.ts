@@ -56,7 +56,7 @@ test("a ready task created in Paseo Dash starts once, in Auto with effort High p
       [["auto", "high"]],
       "High is passed to the agent, not the model's Medium",
     );
-    assert.equal(taskView(s.dashboard, { task: created.id }).run?.settings, "Started on claude-default in Auto mode (auto, this Mac's default) · effort High (high, this Mac's default)");
+    assert.equal(taskView(s.dashboard, { task: created.id }).run?.settings, "Requested: model claude-default, mode Auto mode (auto, this Mac's default), effort High (high, this Mac's default). Paseo reports: model unknown, mode unknown, effort unknown");
     // Another pass starts nothing more: the flag was spent by the start.
     await s.dashboard.autopilot!.pass(s.ctx);
     assert.equal(s.fake.agents.size, 1);
@@ -195,7 +195,7 @@ test("an explicit effort wins over this Mac's default: the profile's, or a new d
     assert.match(quick.start_note, /effort Low \(low, the profile's\)/);
     await launched(s, quick.id);
     assert.equal(configs(s)[0]!.thinkingOptionId, "low");
-    assert.match(taskView(s.dashboard, { task: quick.id }).run?.settings ?? "", /effort Low \(low, the profile's\)$/);
+    assert.match(taskView(s.dashboard, { task: quick.id }).run?.settings ?? "", /effort Low \(low, the profile's\)\. Paseo reports:/);
 
     await spaceDefaults(s, "  priority: medium\n");
     setAutopilot(s.ctx, { start_effort: "medium" });
@@ -268,12 +268,11 @@ test("an open question is a non-empty entry under an Open questions heading or l
 
 test("the task screen says what Paseo reports when the agent runs with another mode or effort than the start passed", () => {
   const asked = { modeId: "auto", mode: "Auto mode (auto, this Mac's default)", effortId: "high", effort: "High (high, this Mac's default)" };
-  assert.equal(runSettingsText({ asked, reported: { modeId: "auto", effortId: "high" } }), "Started in Auto mode (auto, this Mac's default) · effort High (high, this Mac's default)");
-  assert.equal(
-    runSettingsText({ asked, reported: { modeId: "auto", effortId: "medium" } }),
-    "Started in Auto mode (auto, this Mac's default) · effort High (high, this Mac's default). Paseo now reports the agent in effort medium",
-  );
-  assert.equal(runSettingsText({ reported: { modeId: "default" } }), "Paseo reports mode default");
+  const requested = "Requested: model unknown, mode Auto mode (auto, this Mac's default), effort High (high, this Mac's default). Paseo reports: ";
+  assert.equal(runSettingsText({ asked, reported: { modeId: "auto", effortId: "high", modelId: "claude-x" } }), `${requested}model claude-x, mode auto, effort high`);
+  assert.equal(runSettingsText({ asked, reported: { modeId: "auto", effortId: "medium" } }), `${requested}model unknown, mode auto, effort medium (not the requested one)`);
+  assert.equal(runSettingsText({ asked }), `${requested}model unknown, mode unknown, effort unknown`);
+  assert.equal(runSettingsText({ reported: { modeId: "default" } }), "Requested: unknown. Paseo reports: model unknown, mode default, effort unknown");
   assert.equal(runSettingsText({}), "");
   assert.deepEqual(reportedSettings({ currentModeId: "auto", thinkingOptionId: "medium", effectiveThinkingOptionId: "high" }), { modeId: "auto", effortId: "high" });
   assert.equal(reportedSettings({ currentModeId: null }), undefined);

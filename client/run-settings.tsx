@@ -106,7 +106,7 @@ function UsageFloor() {
   );
 }
 
-type StartChange = { start_new_tasks?: boolean; start_mode?: string; start_mode_provider?: string; start_effort?: string; start_auto_model?: boolean };
+type StartChange = { start_new_tasks?: boolean; start_mode?: string; start_mode_provider?: string; start_effort?: string; start_auto_model?: boolean; start_strict_auto?: boolean };
 
 /**
  * This Mac's start defaults (server/autopilot.ts DEFAULT_START): whether a new ready task starts on its
@@ -127,7 +127,7 @@ function StartDefaults() {
   const a = state.data;
   const o = options.data;
   const pending = saving.isPending ? saving.variables : undefined;
-  const start = a && !a.error ? { ...a.start, ...(pending?.start_new_tasks !== undefined ? { new_tasks: pending.start_new_tasks } : {}), ...(pending?.start_mode ? { mode: pending.start_mode } : {}), ...(pending?.start_effort ? { effort: pending.start_effort } : {}), ...(pending?.start_auto_model !== undefined ? { auto_model: pending.start_auto_model } : {}) } : undefined;
+  const start = a && !a.error ? { ...a.start, ...(pending?.start_new_tasks !== undefined ? { new_tasks: pending.start_new_tasks } : {}), ...(pending?.start_mode ? { mode: pending.start_mode } : {}), ...(pending?.start_effort ? { effort: pending.start_effort } : {}), ...(pending?.start_auto_model !== undefined ? { auto_model: pending.start_auto_model } : {}), ...(pending?.start_strict_auto !== undefined ? { strict_auto: pending.start_strict_auto } : {}) } : undefined;
   const error = (saving.data && !saving.data.ok ? saving.data.error : "") || (saving.isError ? `Unknown whether it changed: ${String(saving.error)}` : "");
   const listError = o?.error || (options.isError ? String(options.error) : "");
   // A stored id the provider no longer lists stays shown, so the setting never looks changed when it is not.
@@ -148,12 +148,19 @@ function StartDefaults() {
         onValueChange={(value) => saving.mutate({ start_new_tasks: value })}
         error={error || null}
       />
+      <SettingsSwitch
+        label="Require Auto mode"
+        hint="Every start on this Mac runs in its provider's Auto mode (Claude's Auto mode, Codex's Auto-review), or is refused before anything is created: when the agent profile or your pick names another mode, the provider has no Auto mode, or Paseo's modes cannot be read. The space's mode and the mode below are not used then. Agents already running are not changed."
+        value={start?.strict_auto === true}
+        disabled={disabled}
+        onValueChange={(value) => saving.mutate({ start_strict_auto: value })}
+      />
       <SettingsSelect
         label="Mode of every start"
         hint={`Unless the task's or space's agent profile, or the space, names one, or you pick another when starting. Modes that skip permission prompts are picked per start only.${provider ? ` Modes of ${provider}; agents of another provider start in that provider's default.` : ""}`}
         value={start && start.mode_provider === provider ? start.mode : ""}
         options={modes.map((m) => ({ label: m.label, value: m.id }))}
-        disabled={disabled || !modes.length || !provider}
+        disabled={disabled || !modes.length || !provider || start?.strict_auto === true}
         onValueChange={(value) => saving.mutate({ start_mode: value, start_mode_provider: provider })}
         error={listError || null}
       />
