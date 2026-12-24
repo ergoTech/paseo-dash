@@ -626,7 +626,12 @@ agent ends as stopped, not failed.
   assumed: a provider that declares no default gets no `modeId` and Paseo decides; when the snapshot
   cannot be read, a picked mode or the profile's is passed as it is (nothing to check it against, and
   no chips are offered), else none. The confirmation and `start_check` name the mode (`mode`) and where it comes
-  from. A mode Paseo lists with the colour tier `safe` ("Always Ask") or `planning` ("Plan Mode") stops
+  from. A machine may require Auto mode (Settings → Autopilot, off by default). Then the only mode is
+  the provider's Auto mode as the snapshot lists it (`auto` «Auto mode», or `auto-review`
+  «Auto-review», colour tier `moderate`; id and label together, since Codex's `auto` is something
+  else), and the start is refused before anything is created when the picked or the profile's mode
+  differs, the snapshot cannot be read or is still loading, or the provider lists no such mode. The
+  space's and the machine's default modes are not used then. A mode Paseo lists with the colour tier `safe` ("Always Ask") or `planning` ("Plan Mode") stops
   for the user's approval, so its agent waits: the confirmation warns in red, and `mode` says so for
   God Mode's read-back. The confirmation offers the provider's modes as chips to switch before
   starting, and the start passes the mode the confirmation showed. The effort (Paseo's thinking

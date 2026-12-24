@@ -102,7 +102,7 @@ test("the confirmation, the start and God Mode's check pick the same model and e
     assert.deepEqual([config(s).provider, config(s).thinkingOptionId], ["claude/claude-sonnet-5-6", "medium"]);
     const run = s.dashboard.runs!.byTask(clear)!;
     assert.equal(run.asked?.modelId, "claude-sonnet-5-6");
-    assert.match(runSettingsText(run), /^Started on claude-sonnet-5-6 in /);
+    assert.match(runSettingsText(run), /^Requested: model claude-sonnet-5-6, mode /);
 
     // God Mode's start and the autopilot's go through the same planStart: no pick of their own.
     const godMode = await startTask(s.ctx, { task: risky });
@@ -219,7 +219,7 @@ test("a policy model this Mac does not offer leaves the provider's default and s
 });
 
 test("a run recorded before the model was kept reads as it did", () => {
-  assert.equal(runSettingsText({ asked: { mode: "Auto mode (auto, this Mac's default)", effort: "High (high, this Mac's default)" } }), "Started in Auto mode (auto, this Mac's default) · effort High (high, this Mac's default)");
+  assert.equal(runSettingsText({ asked: { mode: "Auto mode (auto, this Mac's default)", effort: "High (high, this Mac's default)" } }), "Requested: model unknown, mode Auto mode (auto, this Mac's default), effort High (high, this Mac's default). Paseo reports: model unknown, mode unknown, effort unknown");
 });
 
 test("ChatGPT's read-back of a set keeps the mode, its warning and every task's model within 200 characters", async () => {

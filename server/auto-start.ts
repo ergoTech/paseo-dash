@@ -145,11 +145,15 @@ async function queuedNote(ctx: WriteContext, space: SpaceEntry, task: Task, load
           space: space.sync.plan.space?.defaults.agent_profile,
           mode: { space: space.sync.plan.space?.defaults.mode, mac: { id: macStart.mode, provider: macStart.mode_provider } },
           macEffort: macStart.effort,
+          strictAuto: macStart.strict_auto,
           // As every start picks (server/api/reads.ts planStart): the note says what the start will use.
           policy: macStart.auto_model ? pickForTask(taskSignals(task, loaded)) : undefined,
         })
         .catch(() => undefined)
     : undefined;
   const settings = choice?.ok ? ` on ${choice.settings.modelId} in ${choice.settings.mode}, effort ${choice.settings.effort}` : "";
+  // Under a required Auto mode a refusal is not a passing state: said now, not only in Live.
+  // It leads, without "it starts once": the reason and the next step must survive a cut.
+  if (macStart.strict_auto && choice && !choice.ok) return `queued, autopilot flag saved on this Mac, but it cannot start: ${choice.error} The flag stays until you turn it off.`;
   return `queued, autopilot flag saved on this Mac: it starts once${settings}, checked after each sync of the plans and when a run here stops, and stays until then or until you turn it off${slots}${unknown ? `; not yet: ${unknown}` : ""}`;
 }

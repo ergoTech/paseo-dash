@@ -150,14 +150,13 @@ interface AgentSettingsSnapshot {
 }
 
 /**
- * The mode and effort a snapshot reports, and with `withModel` its provider and model; undefined when it
- * reports none of them.
+ * The mode, effort, provider and model a snapshot reports; undefined when it reports none of them.
  */
-export function reportedSettings(agent: AgentSettingsSnapshot, withModel = true): { modeId?: string; effortId?: string; providerId?: string; modelId?: string } | undefined {
+export function reportedSettings(agent: AgentSettingsSnapshot): { modeId?: string; effortId?: string; providerId?: string; modelId?: string } | undefined {
   const modeId = agent.currentModeId || undefined;
   const effortId = agent.effectiveThinkingOptionId || agent.thinkingOptionId || undefined;
-  const providerId = withModel ? agent.provider || undefined : undefined;
-  const modelId = withModel ? agent.runtimeInfo?.model || agent.model || undefined : undefined;
+  const providerId = agent.provider || undefined;
+  const modelId = agent.runtimeInfo?.model || agent.model || undefined;
   if (!modeId && !effortId && !providerId && !modelId) return undefined;
   return { ...(modeId ? { modeId } : {}), ...(effortId ? { effortId } : {}), ...(providerId ? { providerId } : {}), ...(modelId ? { modelId } : {}) };
 }
@@ -456,10 +455,9 @@ export class Tracker {
     }
   }
 
-  /** Keeps the mode and effort Paseo reports for the run's agent, so a screen can say what it actually runs with. */
+  /** Keeps the model, mode and effort Paseo reports for the run's agent, so a screen can say what it actually runs with. */
   private noteSettings(run: RunRecord, agent: AgentSettingsSnapshot): void {
-    // The provider and model are kept for a consult pilot's run only (server/runner/pilot.ts): other runs are recorded as before.
-    const reported = reportedSettings(agent, Boolean(run.pilot));
+    const reported = reportedSettings(agent);
     const before = run.reported;
     if (!reported || (reported.modeId === before?.modeId && reported.effortId === before?.effortId && reported.providerId === before?.providerId && reported.modelId === before?.modelId)) return;
     run.reported = reported;

@@ -209,7 +209,7 @@ test("the run says what Paseo reports against the pin; what it does not report i
   assert.match(runSettingsText({ pilot, reported: { effortId: "medium" } }), /Paseo has not reported provider, model yet; the rest match$/);
   assert.match(runSettingsText({ pilot, reported: { providerId: "claude", modelId: "claude-sonnet-5-6", effortId: "medium" } }), /Paseo reports exactly that$/);
   assert.match(runSettingsText({ pilot, reported: { providerId: "claude", modelId: "claude-opus-5-6", effortId: "medium" } }), /Paseo reports model claude-opus-5-6, not claude-sonnet-5-6: it is not what the pilot pinned, check the chat$/);
-  assert.equal(runSettingsText({ reported: { modeId: "default" } }), "Paseo reports mode default", "a run without a pilot reads as before");
+  assert.doesNotMatch(runSettingsText({ reported: { modeId: "default" } }), /pilot/);
   assert.deepEqual(reportedSettings({ provider: "claude", model: "claude-sonnet-5-6", runtimeInfo: { model: "claude-opus-5-6" } }), { providerId: "claude", modelId: "claude-opus-5-6" });
 });
 
@@ -254,7 +254,6 @@ test("beside a person's-work mark the read-back still fits the 200 characters Go
   }
 });
 
-test("a run that is not a pilot records the provider and model of no snapshot, as before", () => {
-  assert.deepEqual(reportedSettings({ currentModeId: "auto", provider: "claude", model: "claude-opus-5-6" }, false), { modeId: "auto" });
-  assert.equal(reportedSettings({ provider: "claude", model: "claude-opus-5-6" }, false), undefined);
+test("every run records the provider and model Paseo reports, a pilot or not", () => {
+  assert.deepEqual(reportedSettings({ currentModeId: "auto", provider: "claude", model: "claude-opus-5-6" }), { modeId: "auto", providerId: "claude", modelId: "claude-opus-5-6" });
 });
