@@ -12,6 +12,7 @@ import { readJsonFile, writeJsonFile } from "../json-file.ts";
 import { needOf, runActivity } from "../needs.ts";
 import { opaqueId } from "../plan/ids.ts";
 import { stoppedReading } from "../reconcile/stopped.ts";
+import { ambiguousAgents } from "../runner/runner.ts";
 import type { RunRecord } from "../runner/runs.ts";
 import type { Operation } from "../sync/ops.ts";
 import type { ReadContext } from "./reads.ts";
@@ -234,10 +235,14 @@ const checkpointItem = z.object({
   agent: z.string().optional(),
   /** The run may have had an agent this Mac does not know, as first read: a retry says so too. */
   unidentified: z.boolean().optional(),
+  /** The several agents Paseo listed for the run, as last seen: a later failed read drops them from it. */
+  several: z.string().optional(),
   /** The status once the run ended, when someone else's release ended it. */
   after: z.string().optional(),
   error: z.string().optional(),
 });
+
+type CheckpointItem = z.output<typeof checkpointItem>;
 
 const checkpoint = z.object({
   key: z.string(),
@@ -282,6 +287,47 @@ function current(dashboard: Dashboard, id: string): { task: Task; space: SpaceEn
   return undefined;
 }
 
+/** Keeps the several agents the run names now. */
+function noteSeveral(item: CheckpointItem, run: RunRecord | undefined): void {
+  const now = run && !run.agentId ? ambiguousAgents(run) : "";
+  if (now) item.several = now;
+}
+
+/** The run with the agents seen for it before, so a warning made from it still names them. */
+function withSeveral(item: CheckpointItem, run: RunRecord | undefined): RunRecord | undefined {
+  if (!run || run.agentId || !item.several || ambiguousAgents(run)) return run;
+  return { ...run, error: `Paseo lists agents of this run (${item.several})` };
+}
+
+/**
+ * The agent line of an item whose release is not applied (queued, or refused), written anew on every
+ * answer from the run the item named, never a successor: what an earlier answer said may no longer
+ * hold. Nothing was released, so it claims no stop, and a known agent is not to be stopped by hand.
+ */
+function warnUnapplied(dashboard: Dashboard, item: CheckpointItem): void {
+  if (!item.run_id) return;
+  const run = dashboard.runs?.runs.get(item.run_id);
+  item.unidentified ||= mayHaveAgent(run);
+  if (!item.unidentified) return;
+  noteSeveral(item, run);
+  const refused = item.result === "refused";
+  if (run?.agentId) {
+    item.agent = `its agent is identified on this Mac now; this release ${refused ? "was refused" : "is not applied yet"}, so it has stopped none`;
+    return;
+  }
+  const task = current(dashboard, item.id)?.task;
+  if (refused && task && hasLiveRun(task)) {
+    // The chats of a task still held may be its holder's: look, but nothing here says to stop one.
+    const listed = item.several ? `: Paseo listed several for this run (${item.several})` : "";
+    item.agent = `its agent could not be identified${listed}; this release was refused, so it stopped none, and one or more may be at work. A run still holds the task: check Paseo for chats of this task before stopping any`;
+  } else if (refused && !item.several) {
+    item.agent = unidentifiedAgent(undefined);
+  } else {
+    // Queued, it may still land; refused with no run holding the task, what is at work there is left over.
+    item.agent = unidentifiedAgent(withSeveral(item, run));
+  }
+}
+
 export async function releaseTasks(ctx: WriteContext, input: RpcInput<typeof releaseTasksRpc>): Promise<Release> {
   const counts = { applied: 0, already: 0, refused: 0, unknown: 0 };
   const fail = (error: string): Release => ({ ok: false, key: input.key, counts, items: [], error });
@@ -315,14 +361,11 @@ export async function releaseTasks(ctx: WriteContext, input: RpcInput<typeof rel
           : { id: p.task.id, run_id: p.task.run_id!, status: p.task.status, to: input.items[index]!.to, result: "pending" as const, unidentified: mayHaveAgent(localRun(ctx.dashboard.runs, p.task)) },
       ),
     };
+    for (const item of batch.items) noteSeveral(item, ctx.dashboard.runs?.runs.get(item.run_id));
     // Durable before the plan is touched: a timeout after this point is recovered by the key.
     store.put(batch);
   }
 
-  // Refused, the release is not coming: what a queued answer said of a late stop no longer stands.
-  const settleWarning = (item: Checkpoint["items"][number]) => {
-    if (item.agent) item.agent = unidentifiedAgent(undefined);
-  };
   const stops: Promise<void>[] = [];
   // Per space, the items still to deliver: releases that name the run and the status as first read.
   const bySpace = new Map<SpaceEntry, { index: number; op: Operation; run: RunRecord | undefined; task: Task }[]>();
@@ -332,7 +375,6 @@ export async function releaseTasks(ctx: WriteContext, input: RpcInput<typeof rel
     if (!found) {
       item.result = "refused";
       item.error = `${item.id} is no longer in the plan`;
-      settleWarning(item);
       return;
     }
     const { task, space } = found;
@@ -342,13 +384,12 @@ export async function releaseTasks(ctx: WriteContext, input: RpcInput<typeof rel
       item.result = "already";
       item.after = task.status;
       delete item.error;
-      stops.push(stopReleased(ctx, task, ctx.dashboard.runs?.runs.get(item.run_id), item.to, item.unidentified).then((agent) => void (item.agent = agent)));
+      stops.push(stopReleased(ctx, task, withSeveral(item, ctx.dashboard.runs?.runs.get(item.run_id)), item.to, item.unidentified).then((agent) => void (item.agent = agent)));
       return;
     }
     if (task.run_id !== item.run_id || task.status !== item.status) {
       item.result = "refused";
       item.error = `${task.id} changed since holds read it (now ${task.status}${task.run_id !== item.run_id ? ", another run" : ""}); it was left as it is`;
-      settleWarning(item);
       return;
     }
     const op: Operation = { op_id: opaqueId("op"), kind: "release", id: task.id, run_id: item.run_id, to: item.to, at: now.toISOString(), expect_status: task.status };
@@ -357,14 +398,6 @@ export async function releaseTasks(ctx: WriteContext, input: RpcInput<typeof rel
     bySpace.set(space, list);
   });
 
-  // A queued release has stopped nothing, and the run may have asked for its agent since it was read.
-  const queued = (index: number, run: RunRecord | undefined, reason: string) => {
-    const item = batch.items[index]!;
-    item.result = "unknown";
-    item.error = reason;
-    item.unidentified ||= mayHaveAgent(run);
-    if (item.unidentified && !run?.agentId) item.agent = unidentifiedAgent(run);
-  };
   for (const [space, list] of bySpace) {
     try {
       const outcomes = await record(ctx, space, list.map((l) => l.op));
@@ -376,26 +409,30 @@ export async function releaseTasks(ctx: WriteContext, input: RpcInput<typeof rel
           item.result = "already";
           const status = current(ctx.dashboard, item.id)?.task.status;
           if (status) item.after = status;
-          stops.push(stopReleased(ctx, task, ctx.dashboard.runs?.runs.get(item.run_id), item.to, item.unidentified).then((agent) => void (item.agent = agent)));
+          stops.push(stopReleased(ctx, task, withSeveral(item, ctx.dashboard.runs?.runs.get(item.run_id)), item.to, item.unidentified).then((agent) => void (item.agent = agent)));
         } else if (reason && outcome) {
           item.result = "refused";
           item.error = `${reason}; it was left as it is`;
-          settleWarning(item);
         } else if (reason) {
-          queued(index, run, reason);
+          item.result = "unknown";
+          item.error = reason;
         } else {
           item.result = "applied";
           delete item.error;
           // The same stop as release_task's, all at once: each is bounded, so the batch waits once.
-          stops.push(stopReleased(ctx, task, run, item.to, item.unidentified).then((agent) => void (item.agent = agent)));
+          stops.push(stopReleased(ctx, task, withSeveral(item, run), item.to, item.unidentified).then((agent) => void (item.agent = agent)));
         }
       }
     } catch (failure) {
       if (!(failure instanceof Unknown)) throw failure;
-      for (const { index, run } of list) queued(index, run, failure.message);
+      for (const { index } of list) {
+        batch.items[index]!.result = "unknown";
+        batch.items[index]!.error = failure.message;
+      }
     }
   }
   await Promise.all(stops);
+  for (const item of batch.items) if (item.result === "unknown" || item.result === "refused") warnUnapplied(ctx.dashboard, item);
   store.put(batch);
 
   const items = batch.items.map((item, index): ReleaseItem => {
