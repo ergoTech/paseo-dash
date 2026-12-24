@@ -22,6 +22,7 @@ import { findLabel, personByEmail, shownLabel } from "../shared/labels.ts";
 import { landedText } from "./tracker/landed.ts";
 import { claiming, waitState } from "./needs.ts";
 import { stoppedReading } from "./reconcile/stopped.ts";
+import { shownStopProblem, taskStopWarning } from "./runner/stop.ts";
 import { goneMode, goneStep } from "./gone.ts";
 import { issueFacts, readableIssue } from "./tracker/issues.ts";
 import { issueLabel, parseIssueUrl } from "../shared/issues.ts";
@@ -135,6 +136,7 @@ export function taskView(dashboard: Dashboard, input: RpcInput<typeof taskViewRp
   const seen = dashboard.prs.seen.get(task.id);
   // An agent gone with work merged from a branch the run never recorded (reconcile/stopped.ts).
   const gone = stoppedReading(dashboard, task);
+  const stopWarning = taskStopWarning(dashboard.runs, task.id);
   const goneMerged = gone?.landed ?? [];
   const pr = live ? prText(seen, task) || (goneMerged.length ? `${goneMerged.map((p) => p.label).join(", ")} merged` : "") : (task.run_pr ?? "");
   // The link must be the PR the text names: a view seen for an earlier run is not this run's.
@@ -218,6 +220,7 @@ export function taskView(dashboard: Dashboard, input: RpcInput<typeof taskViewRp
     wait: live ? { ...waitState(dashboard, task), ...(goneNext(dashboard, task) ?? (gone && (goneMerged.length || gone.pending.length) ? { next: gone.next } : {})) } : null,
     sub_agents: dashboard.chats.of(run)?.sub_agents ?? [],
     other_chats: closed(task) ? [] : dashboard.chats.naming(task.id),
+    ...(stopWarning ? { stop_warning: stopWarning } : {}),
     requires: task.requires.map(requirementText),
     readiness: task.readiness_checked ? `${task.readiness_checked.slice(0, 10)}: ${task.readiness_note ?? "checked"}` : "",
     hold: startable(task) ? agentHold(dashboard, plan, task) : "",
@@ -273,7 +276,7 @@ export async function taskRuns(dashboard: Dashboard, input: RpcInput<typeof task
         progress: runProgress(run),
         handoff: run.handoff ? { at: spokenTime(run.handoff.at, now), text: run.handoff.text } : null,
         local: record
-          ? { agentId: record.agentId ?? "", workspaceId: record.workspaceId ?? "", activity: record.activity, lastMessage: record.lastMessage ?? "" }
+          ? { agentId: record.agentId ?? "", workspaceId: record.workspaceId ?? "", activity: record.activity, lastMessage: record.lastMessage ?? "", ...(shownStopProblem(dashboard.runs, record) ? { stop: shownStopProblem(dashboard.runs, record) } : {}) }
           : null,
         elsewhere: record ? "" : elsewhereText(run, host),
       };

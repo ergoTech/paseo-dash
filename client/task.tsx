@@ -145,6 +145,7 @@ export function TaskDetail({
             {t.feature ? <Button label="Feature" ghost onPress={() => show.feature(t.feature!.id, t.feature!.title)} styles={styles} /> : null}
           </View>
           <Chats view={t} navigation={navigation} styles={styles} />
+          {t.stop_warning ? <Text style={styles.text}>{t.stop_warning}</Text> : null}
           <TaskActions view={t} action={action} onCover={setCovered} onOpenTask={(task) => show.task(task)} navigation={navigation} styles={styles} theme={theme} />
           {t.run ? (
             <Section title="Run" styles={styles}>

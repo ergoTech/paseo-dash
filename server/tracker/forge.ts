@@ -35,6 +35,8 @@ export interface CommandResult {
   stdout: string;
   /** What the command said on failure; runners in tests may leave it out. */
   stderr?: string;
+  /** The command was ended before it answered (its time ran out). */
+  killed?: boolean;
 }
 
 export type CommandRunner = (command: string, args: string[], cwd: string, timeoutMs: number, signal?: AbortSignal) => Promise<CommandResult>;
@@ -44,7 +46,7 @@ export const systemCommand: CommandRunner = (command, args, cwd, timeoutMs, sign
     execFile(command, args, { cwd, timeout: timeoutMs, signal, maxBuffer: 4 * 1024 * 1024, env: { ...process.env, GH_PROMPT_DISABLED: "1", GIT_TERMINAL_PROMPT: "0", NO_COLOR: "1" } }, (error, stdout, stderr) => {
       const failure = error as (NodeJS.ErrnoException & { code?: number | string }) | null;
       const said = String(stderr).trim() || (failure && typeof failure.code !== "number" ? failure.message : "");
-      resolve({ code: failure ? (typeof failure.code === "number" ? failure.code : 1) : 0, stdout: String(stdout), stderr: said });
+      resolve({ code: failure ? (typeof failure.code === "number" ? failure.code : 1) : 0, stdout: String(stdout), stderr: said, ...(failure && (failure as { killed?: boolean }).killed ? { killed: true } : {}) });
     });
   });
 
