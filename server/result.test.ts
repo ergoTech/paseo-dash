@@ -5,6 +5,7 @@ import { startTask } from "./api/writes.ts";
 import { settled } from "./runner/testing.ts";
 import { acceptCheck, feedbackText, sendBack, taskChecks, taskResult } from "./result.ts";
 import { acceptCheckRpc, tasksResultRpc } from "../shared/api.ts";
+import { acceptanceBrief } from "../shared/acceptance.ts";
 import { ghChecks, gitlabIid, prDetails } from "./tracker/details.ts";
 import type { CommandRunner } from "./tracker/forge.ts";
 
@@ -298,6 +299,65 @@ test("accept check: a task in review with its PR/MR's checks, review and holder;
     await s.sync().record([{ op_id: "op-anna", kind: "transition", id: "TST-RD002", to: "review", run_id: anna.run_id!, at: "2026-10-26T10:00:00Z" }]).outcomes;
     const away = await acceptCheck(s.ctx, { task: "TST-RD002" }, async () => assert.fail("no PR/MR: the forge is not asked"));
     assert.deepEqual([away.held_by, away.host, away.agent, away.error], ["anna", "anna-mbp", "its agent on anna-mbp keeps running; stop it in its chat if it should", ""]);
+  } finally {
+    s.stop();
+  }
+});
+
+test("a late or failed cross-repository read is shown as stale and never recommends accepting; a new read recovers", async () => {
+  const s = await setup({ profiles: [PROFILE] });
+  try {
+    await startTask(s.ctx, { task: "TST-FX001", profile: "Review" });
+    const run = s.dashboard.runs!.byTask("TST-FX001")!;
+    await settled(() => run.activity !== "launching");
+    s.dashboard.prs.seen.set("TST-FX001", { run_id: run.run_id, label: "#7", state: "open", url: PR_URL });
+    // The real `within` and `read`, with the wait cut from 12 s and the gathering replaced.
+    const cards = s.dashboard.cards as any;
+    const within = cards.within.bind(cards);
+    cards.within = (space: unknown, task: unknown) => within(space, task, 1);
+    const space = [...s.dashboard.spaces.values()][0]!;
+    const task = () => s.task("TST-FX001")!;
+    const pr = (url: string, name: string, home: boolean) => ({
+      url, label: name, name, home, repo: home ? "acme/core" : "acme/gateway", state: "merged", title: name, head: "feat/login", headSha: "a".repeat(40), base: "main", target: "main",
+      mergeSha: "b".repeat(40), mergedAt: "2026-10-26T10:00:00Z", createdAt: "2026-10-26T09:00:00Z", checks: { state: "passing", passed: 1, failing: [] }, review: "approved", merge: { state: "yes", why: "" }, ways: ["run"],
+    });
+    const reading = (at: number) => ({ run: task().run_id, key: cards.key(space, task()), at: new Date(at).toISOString(), prs: [pr(PR_URL, "#7", true), pr("https://github.com/acme/gateway/pull/6", "acme/gateway#6", false)], unread: [], blind: [], notes: [] });
+    const expire = () => cards.readings.set(cards.id(space, task()), reading(Date.now() - 3_600_000));
+    const ask = async () => {
+      const result = await taskResult(s.ctx, { task: "TST-FX001" }, async () => ({ code: 0, stdout: JSON.stringify(ghView({ state: "MERGED", reviewDecision: "APPROVED", headRefOid: "a".repeat(40), statusCheckRollup: [{ __typename: "CheckRun", name: "build", status: "COMPLETED", conclusion: "SUCCESS" }] })) }));
+      const brief = acceptanceBrief({ pr: null, prs: result.prs, merged: [], acceptance: [{ text: "a", done: true }], result });
+      return { result, brief, tones: ["Checks", "Review", "Merge"].map((name) => brief.evidence.find((e) => e.name === name)!.tone) };
+    };
+    const assertStale = async () => {
+      const { result, brief, tones } = await ask();
+      assert.deepEqual([result.stale, result.error, result.prs?.total], [true, "", 2], "the cached reading stays in view");
+      assert.deepEqual(tones, ["unknown", "unknown", "unknown"]);
+      assert.equal(brief.verdict.kind, "check");
+      assert.match(brief.verdict.reasons.join("; "), /not read afresh/);
+      assert.match(brief.revision, /cached/);
+    };
+    const assertFresh = async () => {
+      const { result, brief, tones } = await ask();
+      assert.deepEqual([result.stale, tones, brief.verdict.kind], [false, ["ok", "ok", "ok"], "accept"], brief.verdict.reasons.join("; "));
+    };
+
+    // Timeout: the read is still going when the wait ends.
+    let arrive!: () => void;
+    cards.gather = () => new Promise((resolve) => (arrive = () => resolve(reading(Date.now()))));
+    expire();
+    await assertStale();
+    arrive();
+    await settled(() => cards.reading.size === 0);
+    await assertFresh();
+
+    // Error: the read fails and leaves the old one.
+    cards.gather = async () => {
+      throw new Error("forge down");
+    };
+    expire();
+    await assertStale();
+    cards.gather = async () => reading(Date.now());
+    await assertFresh();
   } finally {
     s.stop();
   }

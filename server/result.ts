@@ -68,6 +68,10 @@ async function readResult(ctx: WriteContext, asked: string, run: CommandRunner):
   const all = async (fields: Partial<TaskResult>) => {
     await spreading;
     const reading = ctx.dashboard.cards.latest(space, task);
+    // Past the wait `latest` is an older reading, and one the forge did not fully answer (`unread`)
+    // keeps entries from earlier ones: shown, never as current. `blind` gaps are permanent and said by
+    // `unread` below, not by this.
+    const stale = ctx.dashboard.cards.wants(space, task) && (!ctx.dashboard.cards.fresh(space, task) || Boolean(reading?.unread.length));
     const prs = cardPrsView(reading);
     const revisions = new Map<string, NonNullable<TaskResult["revisions"]>[number]>(
       (reading?.prs ?? []).map((pr) => [pr.url, { pr: pr.name, url: pr.url, sha: pr.headSha, state: pr.state, checks: pr.checks?.state ?? "", review: pr.review, merged_at: pr.mergedAt }]),
@@ -78,6 +82,7 @@ async function readResult(ctx: WriteContext, asked: string, run: CommandRunner):
       ...fields,
       ...(prs ? { prs } : {}),
       ...(revisions.size ? { revisions: [...revisions.values()] } : {}),
+      stale,
       unread: !ctx.dashboard.cards.wants(space, task) ? "" : !reading ? "the card's PR/MRs in the space's repositories are not read yet" : (reading.unread[0] ?? reading.blind[0] ?? ""),
       no_checks_ok: Boolean(ctx.dashboard.reconciler.rule(space, task)?.no_checks_ok),
       qa: { expected: Boolean(task.delivery || task.qa_cards || trelloCard(task)), at: task.delivery?.qa_at ?? "" },

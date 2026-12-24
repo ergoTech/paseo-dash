@@ -10,7 +10,8 @@ import { readOverview } from "../overview.ts";
 import { type FakePr, PR_URL, reconcileSetup } from "../reconcile/testing.ts";
 import { writeRule } from "../reconcile/rules.ts";
 import { tieIndex } from "../reconcile/ties.ts";
-import { acceptCheck, taskChecks } from "../result.ts";
+import { acceptanceBrief } from "../../shared/acceptance.ts";
+import { acceptCheck, taskChecks, taskResult } from "../result.ts";
 import { RunStore } from "../runner/runs.ts";
 import { type FakeAgent, settled } from "../runner/testing.ts";
 import { sh } from "../sync/testing.ts";
@@ -578,4 +579,33 @@ test("which PR/MR of another repository is the card's", () => {
   assert.deepEqual(ties({ head: "main", title: "release" }), []);
   assert.deepEqual(ties({ head: "feat/parser", state: "MERGED", mergedAt: "2026-11-19T10:00:00Z" }), [], "merged before the card existed");
   assert.deepEqual(ties({ head: "side/parser", createdAt: "2026-11-01T10:00:00Z" }), [], "a sub-agent on a branch opened before the card: a review, not its work");
+});
+
+test("a forge outage keeps the earlier entries in view as stale, never as current checks or review; a new read recovers", async () => {
+  const s = await world();
+  try {
+    const { own } = await merged41(s);
+    s.github.prs = [own, pr(16, { repo: SITE, head: own.head, state: "MERGED", mergedAt: minutes(61) })];
+    const ask = async () => {
+      await s.dashboard.cards.readAnew(s.space(), s.taskOf(ID));
+      const result = await taskResult(s.ctx, { task: ID }, s.github.runner());
+      const brief = acceptanceBrief({ pr: null, prs: result.prs, merged: [], acceptance: [{ text: "Code works", done: true }], result });
+      return { result, brief, checks: brief.evidence.find((e) => e.name === "Checks")! };
+    };
+    const before = await ask();
+    assert.deepEqual([before.result.stale, before.checks.tone], [false, "ok"], before.checks.text);
+
+    s.github.silent = [SITE];
+    const out = await ask();
+    assert.deepEqual([out.result.stale, out.result.prs?.total], [true, 2], "the earlier entry stays in view");
+    for (const name of ["Checks", "Review", "Merge"]) assert.notEqual(out.brief.evidence.find((e) => e.name === name)!.tone, "ok", name);
+    assert.match(out.checks.text, /not read afresh/);
+    assert.notEqual(out.brief.verdict.kind, "accept");
+
+    s.github.silent = [];
+    const back = await ask();
+    assert.deepEqual([back.result.stale, back.checks.tone], [false, "ok"], back.checks.text);
+  } finally {
+    s.stop();
+  }
 });

@@ -407,6 +407,8 @@ export const uiTaskResultRpc = defineRpc({
       .optional(),
     /** Why the card's PR/MRs of the space's repositories may be incomplete, also when only one is listed; "" when they are all read. */
     unread: z.string().optional(),
+    /** The reading of the card's PR/MRs across repositories is an older one (late or failed): not current. */
+    stale: z.boolean().optional(),
     /** This Mac's closing rule for the project lets work close without any check. */
     no_checks_ok: z.boolean().optional(),
     /** The task records something QA works from (delivery facts or QA cards), and when its result was set. */

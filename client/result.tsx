@@ -104,7 +104,7 @@ export function ResultSection({ view: t, onCover, styles, theme }: { view: TaskV
         waitNext: t.wait?.next,
         delivery: delivery.data,
         result: r,
-        resultStale: query.isError,
+        resultStale: query.isError || query.isFetching,
         deliveryExpected: t.delivery,
         deliveryStale: delivery.isError,
       })
@@ -114,10 +114,11 @@ export function ResultSection({ view: t, onCover, styles, theme }: { view: TaskV
     <Section
       title={review ? "Decision" : "Result"}
       styles={styles}
-      trailing={t.pr ? <Button label={query.isFetching ? "Reading…" : "Refresh"} ghost disabled={query.isFetching} onPress={() => void query.refetch()} styles={styles} /> : undefined}
+      trailing={t.pr || review ? <Button label={query.isFetching ? "Reading…" : "Refresh"} ghost disabled={query.isFetching} onPress={() => void query.refetch()} styles={styles} /> : undefined}
     >
       {reading ? <Text style={styles.muted}>Reading the evidence…</Text> : brief ? <DecisionSummary brief={brief} styles={styles} theme={theme} /> : null}
       {!t.pr && !t.prs ? <Text style={styles.muted}>No PR/MR is known for this run. Read the agent's last message above.</Text> : null}
+      {r?.stale ? <Text style={[styles.muted, { color: theme.colors.statusWarning }]}>The PR/MRs could not be read afresh; Refresh to read them again.</Text> : null}
       {t.prs ? <CardPrs prs={t.prs} styles={styles} theme={theme} /> : null}
       {t.pr && !pr ? <Link url={t.pr.url} text={t.pr.text} styles={styles} theme={theme} /> : null}
       {pr ? (

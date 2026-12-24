@@ -49,6 +49,8 @@ export interface AcceptanceInput {
         no_checks_ok?: boolean | undefined;
         qa?: { expected: boolean; at: string } | undefined;
         unread?: string | undefined;
+        /** The card's cross-repository reading is an older one. */
+        stale?: boolean | undefined;
         error?: string | undefined;
       }
     | undefined;
@@ -56,7 +58,7 @@ export interface AcceptanceInput {
   deliveryExpected?: boolean;
   /** The last delivery read failed and `delivery` is an older one. */
   deliveryStale?: boolean;
-  /** The last read of the forge failed and `result` is an older one. */
+  /** The last read of the forge failed, or one is under way, and `result` is an older one. */
   resultStale?: boolean;
 }
 
@@ -140,8 +142,12 @@ function current(sha: string, prs: AcceptancePrInput[]): boolean | undefined {
   return heads.length === prs.length ? false : undefined;
 }
 
-function atRevision(sha: string, prs: AcceptancePrInput[]): { text: string; superseded: boolean } {
+/** Whether what the forge said may be older than this screen: nothing of it passes then. */
+const staleForge = (input: AcceptanceInput) => Boolean(input.resultStale || input.result?.error || input.result?.stale);
+
+function atRevision(sha: string, prs: AcceptancePrInput[], stale: boolean): { text: string; superseded: boolean } {
   if (!sha) return { text: "revision not recorded", superseded: false };
+  if (stale) return { text: `at ${short(sha)}; the current revision is not confirmed`, superseded: false };
   const is = current(sha, prs);
   if (is === false) return { text: `at ${short(sha)}, which is no PR/MR's current revision (superseded, or not pushed)`, superseded: true };
   if (!is) return { text: `at ${short(sha)}; the current revision is not read`, superseded: false };
@@ -155,7 +161,7 @@ function criteriaOf(input: AcceptanceInput, prs: AcceptancePrInput[]): { criteri
     const claim = input.claims?.find((c) => c.line === text);
     if (!done) return { text, done, tone: "wait", source: claim ? "open: unticked after the agent reported it" : "not ticked" };
     if (!claim) return { text, done, tone: "info", source: "ticked in the plan; who ticked it and at which revision is not recorded here" };
-    const at = atRevision(claim.sha, prs);
+    const at = atRevision(claim.sha, prs, staleForge(input));
     if (at.superseded) superseded += 1;
     return { text, done, tone: at.superseded ? "unknown" : "info", source: `the agent's assertion, ${at.text}` };
   });
@@ -173,7 +179,7 @@ function agentOf(input: AcceptanceInput, prs: AcceptancePrInput[]): Evidence {
   const name = "Agent";
   const handoff = input.handoff?.text ? input.handoff : undefined;
   if (handoff) {
-    const at = atRevision(handoff.revision ?? "", prs);
+    const at = atRevision(handoff.revision ?? "", prs, staleForge(input));
     return { name, tone: at.superseded ? "unknown" : "info", text: `handoff left, ${at.text}`, source: "the agent's own words, not a check" };
   }
   if (input.lastMessage) return { name, tone: "info", text: "a last message, no handoff", source: "the agent's own words, not a check" };
@@ -248,6 +254,8 @@ function qaOf(input: AcceptanceInput, prs: AcceptancePrInput[]): Evidence {
     const at = Date.parse(input.result?.qa?.at ?? "");
     const later = prs.find((pr) => Date.parse(pr.mergedAt) > at);
     if (later) return { name, tone: "unknown", text: `${text}; stale: recorded before ${later.label} merged`, source };
+    // A cached reading may not show a merge made since the result was recorded.
+    if (prs.length && staleForge(input)) return { name, tone: "unknown", text: `${text}; stale: a later merge may not be read`, source };
     return { name, tone: pending.length ? "unknown" : "ok", text, source };
   }
   return { name, tone: expected === false ? "info" : "wait", text: expected === false ? `no QA is recorded for this card (${step.fact})` : text, source };
@@ -292,12 +300,18 @@ export function acceptanceBrief(input: AcceptanceInput): AcceptanceBrief {
   const merge = mergeOf(read, prs, prsNote);
   const qa = qaOf(read, prs);
   const builds = buildsOf(read);
-  const stale = Boolean(input.resultStale || input.result?.error);
+  const stale = staleForge(input);
   // What an older or failed forge read said is kept in view, and passes nothing.
-  const forge = [checks, review, merge].map((e) => (stale && e.tone === "ok" ? { ...e, tone: "unknown" as const, text: `${e.text}; stale: the latest forge read failed` } : e));
+  const forge = [checks, review, merge].map((e): Evidence => {
+    if (!stale || e.source === "none") return e;
+    const tone = e.tone === "ok" || e.tone === "info" ? "unknown" : e.tone;
+    return { ...e, tone, text: `${e.text}; stale: not read afresh`, source: "an earlier reading of the forge" };
+  });
   // A delivery read that was expected and is missing or old says nothing of QA, builds or publication.
   const lost = Boolean(input.deliveryExpected && (!delivery || input.deliveryStale));
   const delivered = [qa, ...builds, publicationOf(read)].map((e): Evidence => {
+    // A build was compared with the merges that were known; a cached reading may miss one.
+    if (!lost && stale && prs.length && e.tone === "ok" && e.name.startsWith("Build")) return { ...e, tone: "unknown", text: `${e.text}; stale: a later merge may not be read` };
     if (!lost) return e;
     if (!delivery) return { name: e.name, tone: "unknown", text: "unknown: the delivery facts could not be read", source: "none" };
     return e.tone === "ok" || e.tone === "info" ? { ...e, tone: "unknown", text: `${e.text}; stale: the latest delivery read failed` } : e;
@@ -314,7 +328,7 @@ export function acceptanceBrief(input: AcceptanceInput): AcceptanceBrief {
     ...forge.filter((e) => e.name !== "Review" && (e.tone === "unknown" || e.tone === "wait")).map((e) => `${e.name}: ${e.text}`),
     lost ? "the delivery facts could not be read, or are old" : "",
     ...delivered.filter((e) => e.name !== "Publication").filter((e) => e.tone === "unknown" || e.tone === "wait").map((e) => `${e.name}: ${e.text}`),
-    stale ? "the latest forge read failed" : "",
+    stale ? "the forge was not read afresh: Refresh before accepting" : "",
   ].filter(Boolean);
   const verdict: AcceptanceBrief["verdict"] = bad.length
     ? { kind: "return", text: "Return it: something failed", reasons: [...bad, ...reasons] }
@@ -328,7 +342,7 @@ export function acceptanceBrief(input: AcceptanceInput): AcceptanceBrief {
   }
   const revision = prs
     .filter((pr) => pr.sha)
-    .map((pr) => `${pr.label} at ${short(pr.sha)}`)
+    .map((pr) => `${pr.label} at ${short(pr.sha)}${stale ? " (cached)" : ""}`)
     .join(", ")
     .slice(0, 400);
   return { verdict, criteria, evidence, prs, prsNote, revision, next, screenshots: screenshots.slice(0, SCREENSHOTS_SHOWN) };
