@@ -1,3 +1,4 @@
+import { taskView } from "../views.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -146,6 +147,34 @@ test("an oversized request is answered once and its connection closed", async ()
     socket.write("x".repeat(70 * 1024));
     await closed;
     assert.equal(received, `${JSON.stringify({ ok: false, text: "The request is too large." })}\n`);
+  } finally {
+    s.stop();
+  }
+});
+
+test("the lines an agent reports done are kept as its claims, with the commit of its checkout when that is known", async () => {
+  const { s, run, agent } = await startedWithTools();
+  agent.close();
+  const { handleTool } = await import("./tools.ts");
+  const head = "d".repeat(40);
+  let changed = "";
+  const git = s.dashboard.git.run.bind(s.dashboard.git);
+  s.dashboard.git.run = async (root, args, ms) => {
+    if (root !== "/checkout") return git(root, args, ms);
+    return { code: 0, stdout: args.includes("rev-parse") ? `${head}\n` : changed, stderr: "", timedOut: false };
+  };
+  s.dashboard.follower.codeFiles = () => ({ root: "/checkout", files: [] });
+  try {
+    await handleTool(s.dashboard, run, "task_report", { done: [1], handoff: "Done: the first line" });
+    const view = taskView(s.dashboard, { task: "TST-FX001" });
+    assert.deepEqual(view.claims?.map((c) => [c.line, c.sha]), [[view.acceptance[0]!.text, head]]);
+    assert.equal(view.handoff?.revision, head);
+    // Files that differ from the commit: no commit is what was reported on.
+    changed = " M src/a.ts\n";
+    await handleTool(s.dashboard, run, "task_report", { done: [2], handoff: "Done: both" });
+    const later = taskView(s.dashboard, { task: "TST-FX001" });
+    assert.deepEqual(later.claims?.map((c) => c.sha), [head, ""]);
+    assert.equal(later.handoff?.revision, undefined);
   } finally {
     s.stop();
   }

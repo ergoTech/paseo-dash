@@ -66,6 +66,8 @@ export async function handleTool(
   const ops: Operation[] = [];
   const notes: string[] = [];
 
+  const sha = report.done?.length || report.handoff !== undefined ? await revisionOf(dashboard, run) : undefined;
+  const claims: NonNullable<RunRecord["claims"]> = [];
   const acceptance = loaded.acceptance;
   const ticked = new Set(acceptance.filter((a) => a.done).map((a) => a.text));
   for (const item of report.done ?? []) {
@@ -77,6 +79,7 @@ export async function handleTool(
       notes.push(`no acceptance line ${typeof item === "number" ? `number ${item}` : `«${item}»`}`);
       continue;
     }
+    claims.push({ line: line.text, at, ...(sha ? { sha } : {}) });
     if (ticked.has(line.text)) continue;
     ticked.add(line.text);
     ops.push({ op_id: opaqueId("op"), kind: "check", id: task.id, line: line.text, done: true, run_id: run.run_id });
@@ -100,7 +103,14 @@ export async function handleTool(
   if (report.handoff !== undefined) {
     const redacted = redactSecrets(report.handoff);
     ops.push({ op_id: opaqueId("op"), kind: "handoff", id: task.id, run_id: run.run_id, text: redacted.text, at });
+    run.handoffSha = sha ? { at, sha } : undefined;
+    dashboard.runs?.save();
     if (redacted.count) notes.push(`${redacted.count} secret-looking value(s) in the handoff were replaced with [redacted]`);
+  }
+
+  if (claims.length) {
+    run.claims = [...(run.claims ?? []).filter((old) => !claims.some((claim) => claim.line === old.line)), ...claims];
+    dashboard.runs?.save();
   }
 
   // One batch, applied in order: the progress operation counts the ticks the file has once the
@@ -124,6 +134,22 @@ export async function handleTool(
     notes.length ? `Notes: ${notes.join("; ")}.` : "",
   ];
   return { ok: true, text: summary.filter(Boolean).join(" ") };
+}
+
+const REVISION_MS = 5_000;
+
+/** The commit of the run's checkout on this Mac; undefined when unknown or when files differ from it. */
+async function revisionOf(dashboard: Dashboard, run: RunRecord): Promise<string | undefined> {
+  const root = dashboard.follower.codeFiles(run.run_id)?.root ?? run.adopted?.directory;
+  if (!root) return undefined;
+  try {
+    const head = await dashboard.git.run(root, ["--no-optional-locks", "rev-parse", "HEAD"], REVISION_MS);
+    const changed = await dashboard.git.run(root, ["--no-optional-locks", "status", "--porcelain"], REVISION_MS);
+    const sha = head.stdout.trim();
+    return head.code === 0 && changed.code === 0 && !changed.stdout.trim() && /^[0-9a-f]{40,64}$/.test(sha) ? sha : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 function brief(dashboard: Dashboard, run: RunRecord, task: Task): string {

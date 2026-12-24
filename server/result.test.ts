@@ -133,6 +133,11 @@ test("the task screen's result: the run's PR/MR from the forge, and the link alo
     s.dashboard.prs.seen.set("TST-FX001", { run_id: run.run_id, label: "#7", state: "open", url: PR_URL });
     const result = await taskResult(s.ctx, { task: "TST-FX001" }, async () => ({ code: 0, stdout: JSON.stringify(ghView()) }));
     assert.deepEqual([result.pr?.label, result.changes?.files, result.checks?.state, result.review, result.error], ["#7", 23, "failing", "changes requested", ""]);
+    // The evidence names the commit it was read of, and the card's closing choice and QA record.
+    const head = "c".repeat(40);
+    const read = await taskResult(s.ctx, { task: "TST-FX001" }, async () => ({ code: 0, stdout: JSON.stringify(ghView({ headRefOid: head })) }));
+    assert.deepEqual(read.revisions?.map((r) => [r.pr, r.sha, r.checks, r.review]), [["#7", head, "failing", "changes requested"]]);
+    assert.deepEqual([read.no_checks_ok, read.qa], [false, { expected: false, at: "" }]);
     const failed = await taskResult(s.ctx, { task: "TST-FX001" }, async () => ({ code: 1, stdout: "" }));
     assert.deepEqual([failed.pr?.url, failed.pr?.label, failed.changes], [PR_URL, "", null]);
     assert.match(failed.error, /gh could not read it/);
@@ -240,6 +245,9 @@ test("send back: the comment goes to the run's agent once it waits, and a task i
     sync.record = real;
     assert.deepEqual([stuck.ok, stuck.status, stuck.error, s.fake.sent.at(-1)?.text.includes("And the docs")], [true, "review", "", true]);
     assert.match(stuck.note, /^Sent, but the task stays in review: unknown whether it moved: disk full/);
+
+    await sendBack(s.ctx, s.dashboard.paseo!, { task: "TST-FX001", comment: "Look again", revision: "#7 at ccccccc" });
+    assert.match(s.fake.sent.at(-1)!.text, /^Review feedback from the user on TST-FX001 «Fix flaky login test»:\nReviewed revision: #7 at ccccccc\.\n\nLook again/);
 
     agent.gone = true;
     const gone = await sendBack(s.ctx, s.dashboard.paseo!, { task: "TST-FX001", comment: "Anything" });

@@ -401,6 +401,16 @@ export const uiTaskResultRpc = defineRpc({
     read_at: z.string(),
     /** As `tasks.result` has it: the card's PR/MRs of every repository. */
     prs: cardPrs.optional(),
+    /** Each PR/MR the forge was read for, with the commit that reading is of; "" for what was not read. */
+    revisions: z
+      .array(z.object({ pr: z.string(), url: z.string(), sha: z.string(), state: z.string(), checks: z.string(), review: z.string(), merged_at: z.string() }))
+      .optional(),
+    /** Why the card's PR/MRs of the space's repositories may be incomplete, also when only one is listed; "" when they are all read. */
+    unread: z.string().optional(),
+    /** This Mac's closing rule for the project lets work close without any check. */
+    no_checks_ok: z.boolean().optional(),
+    /** The task records something QA works from (delivery facts or QA cards), and when its result was set. */
+    qa: z.object({ expected: z.boolean(), at: z.string() }).optional(),
     error: z.string(),
   }),
 });
@@ -417,6 +427,8 @@ export const tasksSendBackRpc = defineRpc({
     comment: z.string().trim().min(1).max(SEND_BACK_MAX),
     /** An answer to an agent waiting while the task is in progress: sent as written, the status stays. */
     reply: z.boolean().optional(),
+    /** The revision the person reviewed, as the screen showed it: "#7 at 1a2b3c4". Said to the agent. */
+    revision: z.string().trim().max(400).regex(/^[^\r\n]*$/, "one line").optional(),
   }),
   output: z.object({
     ok: z.boolean(),

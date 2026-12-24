@@ -102,7 +102,9 @@ export const taskViewRpc = defineRpc({
     /** `note`: why the tracker moved nothing (a draft, a merge with acceptance left), else empty. */
     pr: z.object({ text: z.string(), url: z.string(), note: z.string() }).nullable(),
     /** The latest handoff a run left on the task (`run` and `at` empty when a person wrote it), or null. */
-    handoff: z.object({ run: z.string(), at: z.string(), text: z.string() }).nullable(),
+    handoff: z.object({ run: z.string(), at: z.string(), text: z.string(), /** The commit it was written at, when this Mac knows it. */ revision: z.string().optional() }).nullable(),
+    /** The acceptance lines the live run's agent reported done, as this Mac recorded them (`sha` "" when unknown). */
+    claims: z.array(z.object({ line: z.string(), at: z.string(), sha: z.string() })).optional(),
     /** The clarifications people gave when starting the task (`## Clarifications`), or empty. */
     clarifications: z.string(),
     /** The hash of the brief, acceptance, clarifications and handoff as shown, for marking them seen (tasks.seen). */

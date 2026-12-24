@@ -5,16 +5,20 @@ import { ExternalLink, useToast } from "@getpaseo/plugin/client/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { Text, View } from "react-native";
+import { acceptanceBrief } from "../shared/acceptance.ts";
+import { tasksDeliveryRpc } from "../shared/api.ts";
+import { DecisionSummary } from "./acceptance.tsx";
 import { tasksSendBackRpc, uiTaskResultRpc } from "../shared/ui.ts";
 import type { taskViewRpc } from "../shared/views.ts";
 import { ReleaseDialog } from "./actions.tsx";
-import { Button, isWebUrl, Section, type Styles } from "./common.tsx";
+import { Button, isWebUrl, REFRESH_MS, Section, type Styles } from "./common.tsx";
 import { Field, useRefresh } from "./forms.tsx";
 
 /**
- * What a task's run produced, where a person decides on it (04-ux.md, Review and close): the PR/MR
- * as the forge has it now, its changed files, checks and review, and the two answers: accept the
- * work (mark the task done) or send the agent a comment. The forge is asked when the screen opens
+ * What a task's run produced, where a person decides on it (04-ux.md, Review and close). In review it
+ * is one "Decision": the recommendation and evidence (acceptance.tsx), the PR/MR as the forge has it
+ * now with its changed files, and the two answers: accept the work (mark the task done) or return it
+ * to the agent with a comment. The forge is asked when the screen opens
  * and on "Refresh", not on the task screen's poll: the query key stays outside ["dashboard"], which
  * every action invalidates.
  */
@@ -74,7 +78,11 @@ export function ResultSection({ view: t, onCover, styles, theme }: { view: TaskV
   const read = useRpc(uiTaskResultRpc);
   const url = t.pr?.url ?? "";
   // The status is in the key: a merge or a move reads the forge again.
-  const query = useQuery({ queryKey: ["dashboard-result", t.id, url, t.status], queryFn: () => read({ task: t.id }), enabled: Boolean(t.pr), staleTime: STALE_MS });
+  const query = useQuery({ queryKey: ["dashboard-result", t.id, url, t.status], queryFn: () => read({ task: t.id }), enabled: Boolean(t.pr) || t.status === "review", staleTime: STALE_MS });
+  const review = t.status === "review";
+  const readDelivery = useRpc(tasksDeliveryRpc);
+  // The same query the Delivery section reads: one answer for both.
+  const delivery = useQuery({ queryKey: ["dashboard", "delivery", t.id], queryFn: () => readDelivery({ task: t.id }), refetchInterval: REFRESH_MS, enabled: review && t.delivery });
   const [accepting, setAccepting] = useState(false);
   useEffect(() => onCover(accepting), [accepting, onCover]);
   const dialog = accepting ? <ReleaseDialog task={t.id} to="done" open onClose={() => setAccepting(false)} styles={styles} /> : null;
@@ -84,13 +92,32 @@ export function ResultSection({ view: t, onCover, styles, theme }: { view: TaskV
   const pr = r?.pr && r.pr.label ? r.pr : undefined;
   // The tracker's bare "a draft" only repeats the state shown beside it.
   const note = t.pr?.note && t.pr.note !== "a draft" ? t.pr.note : "";
+  const brief = review
+    ? acceptanceBrief({
+        pr: t.pr ? { text: t.pr.text, url: t.pr.url } : null,
+        prs: r?.prs ?? t.prs,
+        merged: t.merged,
+        acceptance: t.acceptance,
+        claims: t.claims,
+        handoff: t.handoff,
+        lastMessage: t.run?.lastMessage,
+        waitNext: t.wait?.next,
+        delivery: delivery.data,
+        result: r,
+        resultStale: query.isError,
+        deliveryExpected: t.delivery,
+        deliveryStale: delivery.isError,
+      })
+    : undefined;
+  const reading = review && (query.isPending || (t.delivery && delivery.isPending));
   return (
     <Section
-      title="Result"
+      title={review ? "Decision" : "Result"}
       styles={styles}
       trailing={t.pr ? <Button label={query.isFetching ? "Reading…" : "Refresh"} ghost disabled={query.isFetching} onPress={() => void query.refetch()} styles={styles} /> : undefined}
     >
-      {!t.pr && !t.prs ? <Text style={styles.muted}>No PR/MR is known for this run. Read the agent's last message above, then accept the work or send it back.</Text> : null}
+      {reading ? <Text style={styles.muted}>Reading the evidence…</Text> : brief ? <DecisionSummary brief={brief} styles={styles} theme={theme} /> : null}
+      {!t.pr && !t.prs ? <Text style={styles.muted}>No PR/MR is known for this run. Read the agent's last message above.</Text> : null}
       {t.prs ? <CardPrs prs={t.prs} styles={styles} theme={theme} /> : null}
       {t.pr && !pr ? <Link url={t.pr.url} text={t.pr.text} styles={styles} theme={theme} /> : null}
       {pr ? (
@@ -123,14 +150,23 @@ export function ResultSection({ view: t, onCover, styles, theme }: { view: TaskV
       ) : null}
       {r?.review ? <Text style={styles.text}>{`Review: ${r.review}`}</Text> : null}
       {r?.read_at && pr ? <Text style={styles.muted}>{`Read from the forge at ${new Date(r.read_at).toLocaleTimeString()}`}</Text> : null}
-      {t.status === "review" && t.actions.release ? <Button label="Accept and mark done…" onPress={() => setAccepting(true)} styles={styles} /> : null}
-      {t.run?.local && t.run.agentId ? <SendBack task={t.id} status={t.status} styles={styles} theme={theme} /> : null}
+      {review && t.actions.release ? (
+        <View style={{ gap: 2 }}>
+          <Button label="Accept and mark done…" onPress={() => setAccepting(true)} styles={styles} />
+          <Text style={styles.muted}>{`Accepting sets ${t.id} to done and ends its run. Its agent stops (on another Mac it keeps running); chat and workspace stay. Nothing is merged.${t.issue ? ` Its issue ${t.issue.label} follows the task as this Mac's issue settings say.` : ""}`}</Text>
+        </View>
+      ) : null}
+      {t.run?.local && t.run.agentId ? (
+        <SendBack task={t.id} status={t.status} tracked={Boolean(t.run.tracked)} revision={brief?.revision ?? ""} styles={styles} theme={theme} />
+      ) : review && t.run ? (
+        <Text style={styles.muted}>{`To return it, write to its agent's chat on ${t.run.host}; it cannot be returned from here.`}</Text>
+      ) : null}
       {dialog}
     </Section>
   );
 }
 
-function SendBack({ task, status, styles, theme }: { task: string; status: string; styles: Styles; theme: Theme }) {
+function SendBack({ task, status, tracked, revision, styles, theme }: { task: string; status: string; tracked: boolean; revision: string; styles: Styles; theme: Theme }) {
   const send = useRpc(tasksSendBackRpc);
   const toast = useToast();
   const refresh = useRefresh();
@@ -140,7 +176,7 @@ function SendBack({ task, status, styles, theme }: { task: string; status: strin
   const go = async () => {
     setBusy(true);
     try {
-      const answer = await send({ task, comment: comment.trim() });
+      const answer = await send({ task, comment: comment.trim(), ...(revision ? { revision } : {}) });
       if (!answer.ok) toast.error(answer.error);
       else {
         setComment("");
@@ -156,9 +192,12 @@ function SendBack({ task, status, styles, theme }: { task: string; status: strin
   };
   return (
     <View style={{ gap: 6 }}>
-      <Field label="Send back to the agent" value={comment} onChange={setComment} multiline placeholder="What to change" styles={styles} theme={theme} />
+      <Field label={status === "review" ? "Return to the agent" : "Send back to the agent"} value={comment} onChange={setComment} multiline placeholder="What to change" styles={styles} theme={theme} />
       {long ? <Text style={styles.error}>{`${comment.trim().length} of at most ${COMMENT_MAX} characters`}</Text> : null}
-      <Button label={busy ? "Sending…" : status === "review" ? "Send back" : "Send to the agent"} ghost disabled={busy || !comment.trim() || long} onPress={() => void go()} styles={styles} />
+      {status === "review" ? (
+        <Text style={styles.muted}>{`Returning sends the comment${revision ? ` about ${revision}` : ""} to the agent's chat; ${tracked ? `${task} stays in review` : `${task} goes back to in progress`}. Chat and workspace stay. Nothing is merged or posted on the forge.`}</Text>
+      ) : null}
+      <Button label={busy ? "Sending…" : status === "review" ? "Return to the agent" : "Send to the agent"} ghost disabled={busy || !comment.trim() || long} onPress={() => void go()} styles={styles} />
     </View>
   );
 }
