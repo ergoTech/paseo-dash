@@ -586,7 +586,7 @@ export function ReleaseDialog({ task, to, open, onClose, styles }: { task: strin
           <>
             <Text style={styles.heading}>{f.title}</Text>
             <Text style={styles.text}>{`Held by ${f.held_by} on ${f.host} since ${f.since}.`}</Text>
-            <Text style={styles.text}>{`This ends that run's hold and sets the task to ${to}. The run's agent is stopped: on this Mac at once, on another once it syncs (for done, there it keeps running). Its chat and workspace stay.`}</Text>
+            <Text style={styles.text}>{`This ends that run's hold and sets the task to ${to}. An agent this Mac knows is asked to stop; one of another Mac once that Mac syncs (for done it keeps running there). One not identified may keep working: several matching are not stopped. Its chat and workspace stay.`}</Text>
           </>
         ) : null}
         {error ? <Text style={styles.error}>{error}</Text> : null}

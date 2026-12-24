@@ -1449,12 +1449,19 @@ for it), waiting at most four seconds before answering; on another Mac once that
 that ended before that machine first ran this version are left alone), except for a release to done, which it cannot tell from a merge.
 The agent's chat and workspace stay ("Archive workspace" on the task screen is a separate step).
 
+The confirmation promises no stop, because this Mac may not know the agent. The answer's `agent` (each
+item's in `release_tasks`, also while the release is queued as `unknown`) then warns that one or more
+may still be at work. A start still waiting for its agent asks it to stop only if it later gets exactly one;
+a lost answer is looked for once after the release, and a start that finds none then is dropped.
+Several agents listed for one run are named, and none is adopted or stopped. A `done` or `canceled`
+card with its run left open says so too, also after the start was dropped.
+
 ```ts
 input:  { task: string; to: "todo" | "canceled" | "done" }
 output: { ok: boolean; id: string; status: string; error: string;
           agent: string }   // "its agent on this Mac is stopped; its chat stays", "… stops once that machine syncs", or why not
 target: { read: "release_check", args: { task: "task" }, show: ["title", "held_by", "host", "since"] }
-confirmText: "Release «{target.title}», held by {target.held_by} on {target.host} since {target.since}, and set it to {to}. Their agent is stopped; its chat stays."
+confirmText: "Release «{target.title}», held by {target.held_by} on {target.host} since {target.since}, and set it to {to}. An agent this Mac knows is asked to stop. One still being created is stopped only if it is later identified; several matching are not stopped. Chats stay."
 ```
 
 **`release_tasks`** (`disruptive`, asks first): up to 25 releases, each as `release_task`

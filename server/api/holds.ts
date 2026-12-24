@@ -17,7 +17,7 @@ import type { Operation } from "../sync/ops.ts";
 import type { ReadContext } from "./reads.ts";
 import { resolveEntity, resolveSpaces, type SpaceEntry } from "./resolve.ts";
 import { cut, localHost, localRun, tasksOf } from "./view.ts";
-import { mayHaveAgent, ownerError, record, refusal, stopReleased, Unknown, type WriteContext } from "./writes.ts";
+import { mayHaveAgent, ownerError, record, refusal, stopReleased, unidentifiedAgent, Unknown, type WriteContext } from "./writes.ts";
 
 /**
  * Holds before a batch of releases (JOBBY-5SZHP; 06-god-mode.md, Holds and releasing them in a batch).
@@ -92,7 +92,8 @@ export function classifyHold(dashboard: Dashboard, space: SpaceEntry, task: Task
         : lost
           ? `release it to ${status} here: only the run ends; no Mac ends it by itself`
           : `release it to ${status}: only the run ends; ${task.run_host} does it by itself while its switch is on`;
-    return row("dangling", `the run was left open on a ${status} task; ${record}`, status, step, auto);
+    const agent = mayHaveAgent(run) ? "; an agent of its start may be at work: check Paseo" : "";
+    return row("dangling", `the run was left open on a ${status} task; ${record}${agent}`, status, step, auto);
   }
   if (!run && task.run_host && task.run_host !== host) {
     return row("other_mac", `held by ${task.run_by ?? "someone"} on ${task.run_host}; only that Mac knows whether its agent works`, "", `ask on ${task.run_host}; a release here ends the hold, and its agent stops once that Mac syncs (not on a release to done)`);
@@ -318,6 +319,10 @@ export async function releaseTasks(ctx: WriteContext, input: RpcInput<typeof rel
     store.put(batch);
   }
 
+  // Refused, the release is not coming: what a queued answer said of a late stop no longer stands.
+  const settleWarning = (item: Checkpoint["items"][number]) => {
+    if (item.agent) item.agent = unidentifiedAgent(undefined);
+  };
   const stops: Promise<void>[] = [];
   // Per space, the items still to deliver: releases that name the run and the status as first read.
   const bySpace = new Map<SpaceEntry, { index: number; op: Operation; run: RunRecord | undefined; task: Task }[]>();
@@ -327,6 +332,7 @@ export async function releaseTasks(ctx: WriteContext, input: RpcInput<typeof rel
     if (!found) {
       item.result = "refused";
       item.error = `${item.id} is no longer in the plan`;
+      settleWarning(item);
       return;
     }
     const { task, space } = found;
@@ -342,6 +348,7 @@ export async function releaseTasks(ctx: WriteContext, input: RpcInput<typeof rel
     if (task.run_id !== item.run_id || task.status !== item.status) {
       item.result = "refused";
       item.error = `${task.id} changed since holds read it (now ${task.status}${task.run_id !== item.run_id ? ", another run" : ""}); it was left as it is`;
+      settleWarning(item);
       return;
     }
     const op: Operation = { op_id: opaqueId("op"), kind: "release", id: task.id, run_id: item.run_id, to: item.to, at: now.toISOString(), expect_status: task.status };
@@ -350,6 +357,14 @@ export async function releaseTasks(ctx: WriteContext, input: RpcInput<typeof rel
     bySpace.set(space, list);
   });
 
+  // A queued release has stopped nothing, and the run may have asked for its agent since it was read.
+  const queued = (index: number, run: RunRecord | undefined, reason: string) => {
+    const item = batch.items[index]!;
+    item.result = "unknown";
+    item.error = reason;
+    item.unidentified ||= mayHaveAgent(run);
+    if (item.unidentified && !run?.agentId) item.agent = unidentifiedAgent(run);
+  };
   for (const [space, list] of bySpace) {
     try {
       const outcomes = await record(ctx, space, list.map((l) => l.op));
@@ -365,9 +380,9 @@ export async function releaseTasks(ctx: WriteContext, input: RpcInput<typeof rel
         } else if (reason && outcome) {
           item.result = "refused";
           item.error = `${reason}; it was left as it is`;
+          settleWarning(item);
         } else if (reason) {
-          item.result = "unknown";
-          item.error = reason;
+          queued(index, run, reason);
         } else {
           item.result = "applied";
           delete item.error;
@@ -377,10 +392,7 @@ export async function releaseTasks(ctx: WriteContext, input: RpcInput<typeof rel
       }
     } catch (failure) {
       if (!(failure instanceof Unknown)) throw failure;
-      for (const { index } of list) {
-        batch.items[index]!.result = "unknown";
-        batch.items[index]!.error = failure.message;
-      }
+      for (const { index, run } of list) queued(index, run, failure.message);
     }
   }
   await Promise.all(stops);

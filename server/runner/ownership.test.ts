@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { setup } from "../api/testing.ts";
 import { readHolds, releaseTasks } from "../api/holds.ts";
 import { getTask } from "../api/reads.ts";
-import { releaseTask, startTask } from "../api/writes.ts";
+import { mayHaveAgent, releaseTask, startTask, unidentifiedAgent } from "../api/writes.ts";
 import { waitState } from "../needs.ts";
 import { Dashboard } from "../dashboard.ts";
 import type { PaseoApi } from "../paseo.ts";
@@ -703,7 +703,7 @@ test("releasing a task with several agents of its run warns, and stops and adopt
     assert.deepEqual([t.run.activity, t.hold().class], ["failed", "failed"]);
     const released = await releaseTask(t.s.ctx, { task: "TST-FX001", to: "canceled" });
     assert.equal(released.ok, true, released.error);
-    assert.match(released.agent, /could not be identified.*one or more may still be at work/);
+    assert.match(released.agent, new RegExp(`could not be identified.*lists several.*\\(${first!.id}, agent-twin\\).*one or more may still be at work`));
     await t.recover();
     assert.deepEqual([t.stopped, t.run.agentId], [[], undefined]);
     assert.match(t.run.error ?? "", /agent-twin.*stop them there/);
@@ -739,11 +739,12 @@ test("a queued release of an unclear start warns in the unknown answer", async (
 test("a release while the agent is being asked for warns; with a known agent or none asked it reads as before", async () => {
   for (const [at, expected] of [
     ["beforeWorkspaceAnswer", /^$/],
-    ["beforeAgentAnswer", /^its agent could not be identified/],
+    ["beforeAgentAnswer", /^its agent could not be identified yet.*only if it later gets exactly one/],
     ["none", /^its agent on this Mac is stopped; its chat stays$/],
   ] as const) {
     const held = gate();
-    const s = await setup({ profiles: [PROFILE], ...(at === "none" ? {} : { [at]: held.wait }) }, stopper([]));
+    const stopped: string[] = [];
+    const s = await setup({ profiles: [PROFILE], ...(at === "none" ? {} : { [at]: held.wait }) }, stopper(stopped));
     try {
       await start(s);
       if (at === "none") await s.dashboard.starts!.idle();
@@ -753,8 +754,158 @@ test("a release while the agent is being asked for warns; with a known agent or 
       assert.match(released.agent, expected, at);
       held.open();
       await s.dashboard.starts!.idle();
+      // The late handle is stopped once; no agent means nothing to stop.
+      assert.deepEqual(stopped, [...s.fake.agents.keys()], at);
     } finally {
       s.stop();
     }
+  }
+});
+
+/** A queued batch release of the unclear start, then the same key again once the plan took it. */
+async function queuedBatch(t: Awaited<ReturnType<typeof unclearStart>>) {
+  const batch = { key: "k-queued", items: [{ task: "TST-FX001", to: "todo" as const, revision: t.hold().revision }] };
+  const first = await releaseTasks({ ...t.s.ctx, writeWaitMs: 0 }, batch);
+  assert.deepEqual([first.items[0]!.result, t.stopped], ["unknown", []]);
+  await t.s.settle();
+  await t.s.dashboard.starts!.idle();
+  const retry = () => releaseTasks(t.s.ctx, batch);
+  return { first: first.items[0]!, retry };
+}
+
+test("a queued batch release warns on its first answer and after a retry of its key, and stops nothing", async () => {
+  const t = await unclearStart();
+  try {
+    const { first, retry } = await queuedBatch(t);
+    assert.match(first.agent, /^its agent could not be identified yet.*only if it later gets exactly one.*check Paseo/);
+    const again = await retry();
+    assert.equal(again.items[0]!.result, "already");
+    assert.match(again.items[0]!.agent, /^its agent could not be identified.*may still be at work/);
+    assert.equal((await retry()).items[0]!.agent, again.items[0]!.agent);
+    assert.deepEqual([t.stopped, agentCreations(t.s.fake).length], [[], 1]);
+  } finally {
+    t.s.stop();
+  }
+});
+
+test("a queued batch release stops the one late agent once, after the release landed", async () => {
+  const t = await unclearStart();
+  try {
+    t.lookup.fails = false;
+    const { first, retry } = await queuedBatch(t);
+    await t.recover();
+    assert.match(first.agent, /could not be identified yet/);
+    const [agentId] = [...t.s.fake.agents.keys()];
+    assert.equal((await retry()).items[0]!.agent, "its agent was identified late and reads as stopped now; its chat stays");
+    assert.deepEqual([t.stopped, t.run.agentId, agentCreations(t.s.fake).length], [[agentId], agentId, 1]);
+  } finally {
+    t.s.stop();
+  }
+});
+
+/** Two agents of one run seen after recovery, then the card closed by hand with its run left open. */
+async function danglingTwins(status: "done" | "canceled") {
+  const t = await unclearStart();
+  const [first] = [...t.s.fake.agents.values()];
+  labelled(t.s.fake, "agent-twin", first!.workspaceId);
+  t.lookup.fails = false;
+  await t.recover();
+  editTask(t.s, (text) => text.replace("status: in_progress\n", `status: ${status}\n`));
+  await t.s.sync().sync();
+  await t.recover();
+  assert.deepEqual([t.run.activity, t.run.attempts[0]!.state, t.run.attempts[0]!.unclear], ["stopped", "failed", undefined]);
+  assert.equal(t.hold().class, "dangling");
+  assert.match(t.hold().evidence, /may be at work: check Paseo/);
+  const warning = new RegExp(`could not be identified: Paseo lists several.*\\(${first!.id}, agent-twin\\).*adopted and stopped none.*check Paseo`);
+  return { ...t, warning };
+}
+
+test("releasing a done or canceled card with an open run after duplicate matches still warns, singly and in a batch", async () => {
+  for (const status of ["done", "canceled"] as const) {
+    const single = await danglingTwins(status);
+    try {
+      const released = await releaseTask(single.s.ctx, { task: "TST-FX001", to: status });
+      assert.equal(released.ok, true, released.error);
+      assert.match(released.agent, single.warning);
+      assert.deepEqual([single.stopped, single.run.agentId], [[], undefined]);
+    } finally {
+      single.s.stop();
+    }
+
+    const batched = await danglingTwins(status);
+    try {
+      const items = [{ task: "TST-FX001", to: status, revision: batched.hold().revision }];
+      assert.match(readHolds(batched.s.ctx, { items }).agents, /1 start may have made an agent/);
+      const answer = await releaseTasks(batched.s.ctx, { key: "k-dangling", items });
+      assert.equal(answer.ok, true, answer.error);
+      assert.match(answer.items[0]!.agent, batched.warning);
+      assert.equal((await releaseTasks(batched.s.ctx, { key: "k-dangling", items })).items[0]!.agent, answer.items[0]!.agent);
+      assert.deepEqual([batched.stopped, batched.run.agentId], [[], undefined]);
+    } finally {
+      batched.s.stop();
+    }
+  }
+});
+
+test("a dropped start that found no agent keeps warning; one Paseo refused does not", async () => {
+  for (const refused of [false, true]) {
+    const held = gate();
+    const fake = new FakePaseo(refused ? { beforeAgentCreate: held.wait, agentError: "provider unavailable" } : { beforeAgentAnswer: held.wait, failAfterCreate: { agent: 1 } });
+    const t = unclear(fake);
+    t.paseo.hidden = true;
+    const run = t.runner.launch(INPUT);
+    await held.reached;
+    t.answer.holds = false;
+    held.open();
+    await t.runner.idle();
+    assert.deepEqual([run.activity, run.attempts[0]!.state, t.stopped], ["stopped", "failed", []]);
+    assert.equal(mayHaveAgent(run), !refused);
+    assert.equal(mayHaveAgent(t.restart().store.runs.get("r1")), !refused, "kept over a reload");
+  }
+});
+
+test("a run dropped before the marker existed still warns and names its agents", async () => {
+  const fake = lostAnswer();
+  const t = unclear(fake);
+  t.paseo.listFails = true;
+  const run = t.runner.launch(INPUT);
+  await t.runner.idle();
+  const attempt = run.attempts[0]!;
+  delete attempt.unclear;
+  attempt.state = "failed";
+  attempt.error = "The task is no longer held by this run (released or changed meanwhile); nothing more was started. Paseo lists agents of this run (agent-1, agent-twin); stop them there.";
+  t.store.setActivity(run, "stopped", run.activityAt, { error: attempt.error });
+  const stored = t.restart().store.runs.get("r1")!;
+  assert.equal(mayHaveAgent(stored), true);
+  assert.match(unidentifiedAgent(stored), /lists several for this run \(agent-1, agent-twin\)/);
+});
+
+test("a late agent that cannot be stopped is said so on a retry of the batch", async () => {
+  const t = await unclearStart();
+  try {
+    t.lookup.fails = false;
+    const { retry } = await queuedBatch(t);
+    await t.recover();
+    t.run.error = "The task is no longer held by this run, and its agent could not be stopped: offline";
+    assert.match((await retry()).items[0]!.agent, /^its agent could not be stopped: check its chat.*offline/);
+  } finally {
+    t.s.stop();
+  }
+});
+
+test("a queued batch item the plan then refuses keeps warning, without promising a late stop", async () => {
+  const t = await unclearStart();
+  try {
+    const batch = { key: "k-refused", items: [{ task: "TST-FX001", to: "todo" as const, revision: t.hold().revision }] };
+    await releaseTasks({ ...t.s.ctx, writeWaitMs: 0 }, batch);
+    await t.s.settle();
+    const store = t.s.dashboard.holdReleases!;
+    // As if the card had moved before the queued release reached the plan.
+    store.get("k-refused")!.items[0]!.run_id = "r-other";
+    const again = (await releaseTasks(t.s.ctx, batch)).items[0]!;
+    assert.equal(again.result, "refused");
+    assert.equal(again.agent, unidentifiedAgent(undefined));
+  } finally {
+    t.s.stop();
   }
 });
