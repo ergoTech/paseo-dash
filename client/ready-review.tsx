@@ -191,6 +191,8 @@ export function ReviewSection({
   space,
   inReview,
   total,
+  mark,
+  asOf,
   listedAbove,
   tag,
   shows,
@@ -203,6 +205,10 @@ export function ReviewSection({
   inReview: InReview[];
   /** The review count the overview gives; more than `inReview` when it lists only an excerpt. */
   total: number | undefined;
+  /** A card's sync trouble, "" without one. */
+  mark: (task: string) => string;
+  /** When the list was read, if it is not current; "" when it is. */
+  asOf: string;
   /** Cards Needs you lists above: not listed again here. */
   listedAbove: ReadonlySet<string>;
   tag: (task: string) => string | undefined;
@@ -232,13 +238,13 @@ export function ReviewSection({
   const dropped = (r?.tasks.length ?? 0) - unseen.length;
   return (
     <Section title={`Review · ${total ?? "–"}`} styles={styles}>
-      {total === 0 ? <Text style={styles.muted}>Nothing waits in review.</Text> : null}
+      {total === 0 ? <Text style={styles.muted}>{asOf ? `Nothing waited in review at ${asOf}.` : "Nothing waits in review."}</Text> : null}
       {rows.map((row) => (
         <ReviewedRow
           key={row.task}
           task={row.task}
           title={row.title}
-          note={[row.pr, row.since ? `in review ${ago(row.since)}` : ""].filter(Boolean).join(" · ")}
+          note={[row.pr, row.since ? `in review ${ago(row.since)}` : "", mark(row.task)].filter(Boolean).join(" · ")}
           tag={tag(row.task)}
           active={shows(row.task)}
           onOpen={() => onOpen(row.task, row.title)}

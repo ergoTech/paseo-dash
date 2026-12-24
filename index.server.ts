@@ -1,5 +1,5 @@
 import type { PaseoApi } from "./server/paseo.ts";
-import { autopilotStartOptions, nextTask, readAutopilot, setAutopilot, startReady } from "./server/queue.ts";
+import { autopilotStartOptions, nextTask, readAutopilotNow, setAutopilot, startReady } from "./server/queue.ts";
 import { resumeCheck, resumeTask } from "./server/autopilot-resume.ts";
 import { cliStopper } from "./server/runner/stop.ts";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
@@ -21,6 +21,7 @@ import {
   updateFeature,
   updateMilestone,
   updateTask,
+  setManualOnly,
 } from "./server/api/writes.ts";
 import { describeDashboard, describeRpc } from "./server/capabilities.ts";
 import { startPlan, startSet } from "./server/api/start-set.ts";
@@ -49,6 +50,8 @@ import { enableDelegation, grantDelegation, listDelegationAgents, readDelegation
 import { delegationAgentsRpc, delegationEnableRpc, delegationGrantRpc, delegationLogRpc, delegationReadRpc, delegationRevokeRpc } from "./shared/delegation.ts";
 import { previewQueue, readQueue, setQueue } from "./server/managed/rpc.ts";
 import { queuePreviewRpc, queueReadRpc, queueSetRpc } from "./shared/managed-queue.ts";
+import { OwnerQueueHolder, markOwnerQueueSeen, readOwnerQueue, readOwnerQueueSettings, writeOwnerQueueSettings } from "./server/owner-queue-rpc.ts";
+import { ownerQueueReadRpc, ownerQueueSeenRpc, ownerQueueSettingsRpc, ownerQueueSettingsSetRpc } from "./shared/owner-queue.ts";
 import { openPlanTools } from "./server/agent-tools/plan-hook.ts";
 import { listSpaces, syncAnswer } from "./server/spaces/list.ts";
 import { localProjects } from "./server/spaces/local.ts";
@@ -148,6 +151,7 @@ import {
   uiStartCheckRpc,
   uiStartRpc,
   uiTasksCreateRpc,
+  uiTasksManualRpc,
   uiTaskResultRpc,
 } from "./shared/ui.ts";
 import { acceptCheck, sendBack, taskChecks, taskResult } from "./server/result.ts";
@@ -279,6 +283,7 @@ export default function contribute(server: PluginServerContext) {
   // Actions only the dashboard's screens offer (shared/ui.ts), also not described to God Mode.
   server.handle(uiStartCheckRpc, withChats((input) => uiStartCheck(ctx, input), SHORT_WAIT_MS));
   server.handle(uiTasksCreateRpc, started((input) => createTask(ctx, input, "dashboard")));
+  server.handle(uiTasksManualRpc, started((input) => setManualOnly(ctx, input)));
   server.handle(
     uiStartRpc,
     started(({ task, profile, mode, effort, model, start_past, seen, clarification, shown, branch, chat }) =>
@@ -289,7 +294,7 @@ export default function contribute(server: PluginServerContext) {
   server.handle(tasksRankRpc, started((input) => rankTask(ctx, input)));
   server.handle(tasksNextRpc, started((input) => nextTask(ctx, input)));
   server.handle(tasksStartReadyRpc, started((input) => startReady(ctx, input)));
-  server.handle(autopilotReadRpc, started(() => readAutopilot(ctx)));
+  server.handle(autopilotReadRpc, started(() => readAutopilotNow(ctx)));
   server.handle(autopilotSetRpc, started((input) => setAutopilot(ctx, input)));
   server.handle(autopilotStartOptionsRpc, started(() => autopilotStartOptions(ctx)));
   server.handle(resumeCheckRpc, started((input) => resumeCheck(ctx, input)));
@@ -312,6 +317,16 @@ export default function contribute(server: PluginServerContext) {
   // The plan tools' switch (shared/plan-tools.ts), also only on the dashboard's screens.
   server.handle(planToolsSettingsRpc, started(() => readPlanToolsSettings(dashboard)));
   server.handle(planToolsSettingsSetRpc, started((input) => writePlanToolsSettings(dashboard, input)));
+  // The owner's queue file behind the bell (shared/owner-queue.ts): only read, only on the dashboard's screens.
+  const ownerQueue = new OwnerQueueHolder((line) => console.error(`dashboard: ${line}`));
+  server.handle(ownerQueueReadRpc, async (_input: unknown, { paseo }: { paseo: PaseoApi }) => {
+    dashboard.attach(paseo);
+    await dashboard.start();
+    return readOwnerQueue(ownerQueue, dashboard, paseo);
+  });
+  server.handle(ownerQueueSeenRpc, started((input) => markOwnerQueueSeen(ownerQueue, dashboard, input)));
+  server.handle(ownerQueueSettingsRpc, started(() => readOwnerQueueSettings(ownerQueue, dashboard)));
+  server.handle(ownerQueueSettingsSetRpc, started((input) => writeOwnerQueueSettings(ownerQueue, dashboard, input)));
   // This Mac's switch for ending runs left open on done tasks (shared/dangling-release.ts), only on the dashboard's screens.
   server.handle(danglingReleaseSettingsRpc, started(() => readDanglingReleaseSettings(dashboard)));
   server.handle(danglingReleaseSettingsSetRpc, started((input) => writeDanglingReleaseSettings(dashboard, input)));
@@ -545,6 +560,7 @@ export default function contribute(server: PluginServerContext) {
 
   return () => {
     for (const off of unhook) off();
+    ownerQueue.stop();
     dashboard.stop();
   };
 }

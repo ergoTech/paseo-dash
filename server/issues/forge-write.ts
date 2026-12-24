@@ -206,26 +206,42 @@ export class IssueWriter {
    * not be read, so nobody can tell.
    */
   async find(repo: ProjectRepo, marker: string, since: string): Promise<WriteResult<string | undefined>> {
+    const at = encodeURIComponent(since);
+    const read = await this.endings(repo, `since=${at}&sort=created&direction=desc`, `created_after=${at}`);
+    if (!read.ok) return read;
+    return { ok: true, value: read.value.find((issue) => issue.last === marker)?.url };
+  }
+
+  /**
+   * The issues among the repository's 100 most recently updated whose body's last line starts with
+   * `prefix`: what mirrors of a space, this machine's or another's, have made there. Reads only.
+   */
+  async marked(repo: ProjectRepo, prefix: string): Promise<WriteResult<{ url: string; last: string }[]>> {
+    const read = await this.endings(repo, "sort=updated&direction=desc", "order_by=updated_at");
+    if (!read.ok) return read;
+    return { ok: true, value: read.value.filter((issue) => issue.last.startsWith(prefix)) };
+  }
+
+  /** One page of a repository's issues, each with the last line of its body. */
+  private async endings(repo: ProjectRepo, githubQuery: string, gitlabQuery: string): Promise<WriteResult<{ url: string; last: string }[]>> {
     const refused = this.refuse(repo);
     if (refused) return { ok: false, kind: "failed", error: refused };
-    const at = encodeURIComponent(since);
     const github = repo.forge === "github";
     const result = github
-      ? await this.call("gh", ["api", `repos/${repo.repo}/issues?state=all&since=${at}&sort=created&direction=desc&per_page=100`])
-      : await this.call("glab", ["api", "--hostname", repo.host, `${glabProject(repo.repo)}/issues?scope=all&state=all&created_after=${at}&per_page=100`]);
+      ? await this.call("gh", ["api", `repos/${repo.repo}/issues?state=all&${githubQuery}&per_page=100`])
+      : await this.call("glab", ["api", "--hostname", repo.host, `${glabProject(repo.repo)}/issues?scope=all&state=all&${gitlabQuery}&per_page=100`]);
     if (result.code !== 0) return failure(github ? "gh api" : "glab api", result);
     const read = parse(result.stdout);
     if (!Array.isArray(read)) return { ok: false, kind: "failed", error: `${github ? "gh" : "glab"} api answered something that is not a list of issues` };
-    for (const issue of read.map(obj)) {
+    const issues = read.map(obj).flatMap((issue) => {
       // GitHub lists pull requests among issues.
-      if (github && issue.pull_request) continue;
+      if (github && issue.pull_request) return [];
       // Only the body's own last line: a marker quoted inside a brief is another task's.
       const lines = String((github ? issue.body : issue.description) ?? "").split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-      if (lines.at(-1) !== marker) continue;
       const url = parseIssueUrl(String((github ? issue.html_url : issue.web_url) ?? ""))?.url;
-      if (url) return { ok: true, value: url };
-    }
-    return { ok: true, value: undefined };
+      return url ? [{ url, last: lines.at(-1) ?? "" }] : [];
+    });
+    return { ok: true, value: issues };
   }
 
   /** `public`, `private` or `internal` as the forge says; an error when it cannot be read. */

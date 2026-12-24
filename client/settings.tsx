@@ -7,6 +7,7 @@ import { ScrollView, Text, View } from "react-native";
 import { useChanges } from "./changes.ts";
 import { DelegationSettings } from "./delegation.tsx";
 import { ManagedQueueSettings } from "./managed-queue.tsx";
+import { OwnerQueueSettings } from "./owner-queue.tsx";
 import { ReconcileSettings } from "./reconcile.tsx";
 import { RunSettings } from "./run-settings.tsx";
 import { spacesAddRpc, spacesDisconnectRpc, spacesListRpc, spacesSyncRpc } from "../shared/spaces.ts";
@@ -24,7 +25,7 @@ import { uiPrefsRpc, uiPrefsSetRpc } from "../shared/ui.ts";
 import { danglingReleaseSettingsRpc, danglingReleaseSettingsSetRpc } from "../shared/dangling-release.ts";
 import { goneSettingsRpc, goneSettingsSetRpc } from "../shared/gone.ts";
 import { planToolsSettingsRpc, planToolsSettingsSetRpc } from "../shared/plan-tools.ts";
-import { issuesMirrorReadRpc, issuesMirrorSetRpc } from "../shared/issues.ts";
+import { issuesMirrorReadRpc, issuesMirrorSetRpc, MIRROR_KEEPS, MIRROR_WRITES, visibilityWords } from "../shared/issues.ts";
 import { PLUGIN_NAME } from "../shared/edition.ts";
 
 const SPACES_REFRESH_MS = 60_000;
@@ -179,6 +180,7 @@ export function SpacesSettings({ theme, layout }: PluginSurfaceProps) {
       <ReconcileSettings styles={styles} />
       <DanglingReleaseSettings />
       <GoneSettings />
+      <OwnerQueueSettings />
       <View />
     </ScrollView>
   );
@@ -205,8 +207,9 @@ function SetupCheck({ space }: { space: string }) {
 }
 
 /**
- * The issue mirror of one space on this machine (09-forge-issues.md, the mirror). Turning it on asks
- * first and names the repositories the forge says are public, since briefs become issue text there.
+ * The issue mirror of one space on this machine (09-forge-issues.md, the mirror). Turning it on shows
+ * first what is written where, and confirms exactly the destinations shown; while on, the same
+ * destinations stay listed, and a changed scope is confirmed the same way.
  */
 function IssueMirrorSettings({ space }: { space: string }) {
   const queryClient = useQueryClient();
@@ -214,17 +217,19 @@ function IssueMirrorSettings({ space }: { space: string }) {
   const write = useRpc(issuesMirrorSetRpc);
   const status = useQuery({ queryKey: ["dashboard", "mirror", space], queryFn: () => read({ space }), refetchInterval: SPACES_REFRESH_MS });
   const [confirming, setConfirming] = useState(false);
-  // Read only while a person is deciding: it asks the forge.
+  // Read only while a person is deciding or the mirror is on: it asks the forge (reads only).
   const repos = useQuery({
     queryKey: ["dashboard-forge", "mirror-repos", space],
     queryFn: () => read({ space, visibility: true }),
-    enabled: confirming,
+    enabled: confirming || Boolean(status.data?.on),
     staleTime: FORGE_STALE_MS,
   });
   const saving = useMutation({
-    mutationFn: (change: { on: boolean; confirmed?: boolean }) => write({ space, ...change }),
+    mutationFn: (change: { on: boolean; confirmed?: boolean; preview?: string }) => write({ space, ...change }),
     onSuccess: (answer) => {
       if (answer.ok) setConfirming(false);
+      // Most often the scope changed since it was shown: show it again.
+      else void repos.refetch();
     },
     onSettled: () => queryClient.invalidateQueries({ queryKey: ["dashboard", "mirror", space] }),
   });
@@ -232,11 +237,8 @@ function IssueMirrorSettings({ space }: { space: string }) {
   if (status.isError) return <SettingsRow label="Mirror issues" hint={String(status.error)} error={String(status.error)} />;
   if (!data) return null;
   const error = data.error || (saving.data && !saving.data.ok ? saving.data.error : "") || (saving.isError ? String(saving.error) : "");
-  const listed = repos.data?.repositories ?? [];
-  // The mirror writes only where this login may push: a public repository it may not is not at risk.
-  const open = listed.filter((r) => r.visibility === "public" && r.write);
-  const unknown = listed.filter((r) => r.visibility === "unknown");
-  const skipped = listed.filter((r) => r.visibility !== "unknown" && !r.write);
+  const listed = confirming || data.on ? (repos.data?.repositories ?? []) : [];
+  const preview = repos.data && !repos.data.error && !repos.isFetching && !repos.isError ? repos.data.revision : "";
   return (
     <>
       <SettingsSwitch
@@ -250,9 +252,13 @@ function IssueMirrorSettings({ space }: { space: string }) {
         disabled={saving.isPending}
         onValueChange={(value) => {
           saving.reset();
-          if (value) setConfirming(true);
-          else if (confirming) setConfirming(false);
-          else saving.mutate({ on: false });
+          if (value) {
+            setConfirming(true);
+            void queryClient.invalidateQueries({ queryKey: ["dashboard-forge", "mirror-repos", space] });
+          } else {
+            setConfirming(false);
+            if (data.on) saving.mutate({ on: false });
+          }
         }}
         error={error || null}
       />
@@ -260,40 +266,62 @@ function IssueMirrorSettings({ space }: { space: string }) {
         <SettingsRow
           label="Mirror this space's tasks as issues?"
           hint={
-            "Every task from todo onwards that has no issue gets one in its project's repository, through this machine's gh or glab login; the issue's link is written to the task. " +
-            "Its title, brief, labels, assignee (from People) and state follow the task: done or canceled closes the issue, reopening the task reopens it, and edits made on the forge are overwritten by the task's next change. " +
-            "Issues linked or imported by hand are never written. In a public repository the brief becomes public. " +
+            "One way, from the plan to the forge: every task from todo onwards that has no issue gets one in its project's repository, through this machine's gh or glab login; the issue's link is written to the task. " +
+            `Written, and written again on every later change (from here, another machine or ChatGPT): ${MIRROR_WRITES}. Done or canceled closes the issue, reopening the task reopens it, and edits made on the forge are overwritten by the task's next change. ` +
+            `Not written: ${MIRROR_KEEPS}. Issues linked or imported by hand are never written. ` +
             "Only one machine should mirror a space: two would each make an issue for the same task."
           }
         />
       ) : null}
-      {confirming && repos.isPending ? <SettingsRow label="Asking the forges which repositories are public…" /> : null}
-      {confirming && repos.isError ? <SettingsRow label="Not checked whether the repositories are public" hint={String(repos.error)} /> : null}
-      {confirming && open.length ? (
-        <SettingsRow
-          label={`Public: ${open.map((r) => r.repository).join(", ")}`}
-          hint="Anyone can read the issues the mirror writes there, briefs included."
-          error="public repository"
-        />
-      ) : null}
-      {confirming && skipped.length ? (
-        <SettingsRow label={`Not mirrored: ${skipped.map((r) => r.repository).join(", ")}`} hint="You cannot push there, so their tasks get no issue." />
-      ) : null}
-      {confirming && repos.data && !open.length && !unknown.length ? <SettingsRow label="No repository the mirror writes to is public" /> : null}
-      {confirming
-        ? unknown.map((r) => <SettingsRow key={r.project} label={`Not checked whether ${r.repository} is public`} hint={r.note} />)
-        : null}
+      {(confirming || data.on) && repos.isFetching && !repos.data ? <SettingsRow label="Asking the forges which repositories are public…" /> : null}
+      {(confirming || data.on) && repos.isError ? <SettingsRow label="Not checked whether the repositories are public" hint={String(repos.error)} /> : null}
+      {listed.map((r) => {
+        const written = r.write || r.visibility === "unknown";
+        const loud = written && r.visibility !== "private" && r.visibility !== "internal";
+        return (
+          <SettingsRow
+            key={r.repository}
+            label={`${r.repository} · ${visibilityWords(r.visibility)}`}
+            hint={[
+              r.project ? `Project ${r.project}.` : "Keeps issues the mirror made.",
+              r.note ? `${r.note}.` : "",
+              !r.write && r.visibility !== "unknown" ? "Not mirrored: you cannot push there." : "",
+              r.others ? `${r.others} issue(s) here were mirrored from this space by another machine (or before this one lost its record). Check that its switch is off.` : "",
+              r.others === undefined ? "Not checked for another machine's issues." : "",
+            ]
+              .filter(Boolean)
+              .join(" ")}
+            {...(loud ? { error: r.visibility === "public" ? "public repository" : "visibility unknown" } : {})}
+          />
+        );
+      })}
       {confirming ? (
         <SettingsAction
-          label="Mirror issues from this machine"
-          actionLabel={saving.isPending ? "Turning on…" : "Turn on"}
-          disabled={saving.isPending}
-          onPress={() => saving.mutate({ on: true, confirmed: true })}
+          label={data.on ? "Confirm these destinations" : "Mirror issues from this machine"}
+          actionLabel={saving.isPending ? "Saving…" : preview ? (data.on ? "Confirm" : "Turn on") : "Checking…"}
+          disabled={saving.isPending || !preview}
+          onPress={() => saving.mutate({ on: true, confirmed: true, preview })}
         />
       ) : null}
-      {confirming ? <SettingsAction label="Leave it off" actionLabel="Cancel" disabled={saving.isPending} onPress={() => setConfirming(false)} /> : null}
+      {confirming ? <SettingsAction label={data.on ? "Keep the confirmed scope" : "Leave it off"} actionLabel="Cancel" disabled={saving.isPending} onPress={() => setConfirming(false)} /> : null}
       {data.on ? (
         <SettingsRow label="Mirrored issues" hint={`${data.mirrored} mirrored${data.waiting ? `, ${data.waiting} waiting to be written` : ""}`} />
+      ) : null}
+      {data.on && data.held.length ? (
+        <>
+          <SettingsRow
+            label={`Held: ${data.held.join(", ")}`}
+            hint="Added or made more visible since you turned the mirror on. Nothing is written there until you confirm."
+            error="not confirmed"
+          />
+          {confirming ? null : <SettingsAction label="Review the new scope" actionLabel="Review" onPress={() => setConfirming(true)} />}
+        </>
+      ) : null}
+      {data.on && data.collisions.length ? (
+        <SettingsRow
+          label={`Another writer: ${data.collisions.join(", ")}`}
+          hint="These tasks got another issue than the one made here: another machine mirrors this space, or a link was set by hand. The extra issue made here is closed, or will be."
+        />
       ) : null}
       {data.paused.map((p) => (
         <SettingsRow key={p} label="Forge asked to slow down" hint={`Nothing more is written to ${p}`} />

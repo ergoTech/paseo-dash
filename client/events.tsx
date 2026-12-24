@@ -61,7 +61,7 @@ export function EventsSection({ space, spaces, theme, styles, navigation }: {
   return (
     <FoldSection
       title="Events"
-      summary={data ? `${data.unread} unread` : "reading…"}
+      summary={data && !data.error ? `${data.unread} unread${query.isError ? " at the last read" : ""}` : data || query.isError ? "not read" : "reading…"}
       styles={styles}
       trailing={
         <View style={[styles.row, { gap: 4 }]}>
@@ -73,7 +73,7 @@ export function EventsSection({ space, spaces, theme, styles, navigation }: {
       {query.isError ? <Text style={styles.error}>{`Could not read: ${String(query.error)}`}</Text> : null}
       {data?.error ? <Text style={styles.error}>{data.error}</Text> : null}
       {marking.data?.error ? <Text style={styles.error}>{marking.data.error}</Text> : null}
-      {data && !events.length ? <Text style={styles.muted}>{history ? "No task has finished, failed or asked for you yet." : "Nothing unread."}</Text> : null}
+      {data && !data.error && !query.isError && !events.length ? <Text style={styles.muted}>{history ? "No task has finished, failed or asked for you yet." : "Nothing unread."}</Text> : null}
       {events.map((event) => (
         <View key={event.id} style={styles.row}>
           <View style={{ flex: 1 }}>

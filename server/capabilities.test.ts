@@ -13,6 +13,7 @@ import { QUESTION_NEXT } from "./needs.ts";
 import { START_RULES } from "./api/start-set.ts";
 import { autopilotReadRpc, autopilotSetRpc } from "../shared/ui.ts";
 import { VERSION } from "../shared/version.ts";
+import { godModeCore } from "../fixtures/godmode-core.ts";
 import { compactSchema, describeDashboard, describeRpc, identity, OPERATIONS, operations } from "./capabilities.ts";
 import { TIER_SETTINGS } from "./runner/model-policy.ts";
 import { DEV, PLUGIN_NAME } from "../shared/edition.ts";
@@ -159,7 +160,7 @@ test("every operation points at a registered RPC with a valid lower-case name", 
 
 test("adding and removing spaces, ChatGPT's own settings, the plan tools' switch, delegation and the closing rule are registered but not described (06-god-mode.md)", () => {
   const registered = registeredMethods();
-  for (const name of ["spaces.add", "spaces.create", "spaces.disconnect", "godmode.settings", "godmode.settings.set", "agents.plan_tools", "agents.plan_tools.set", "delegation.read", "delegation.enable", "delegation.agents", "delegation.grant", "delegation.revoke", "delegation.log", "reconcile.rules", "reconcile.rules.set", "runs.dangling_release", "runs.dangling_release.set", "runs.agent_gone", "runs.agent_gone.set"]) {
+  for (const name of ["spaces.add", "spaces.create", "spaces.disconnect", "godmode.settings", "godmode.settings.set", "agents.plan_tools", "agents.plan_tools.set", "delegation.read", "delegation.enable", "delegation.agents", "delegation.grant", "delegation.revoke", "delegation.log", "reconcile.rules", "reconcile.rules.set", "runs.dangling_release", "runs.dangling_release.set", "runs.agent_gone", "runs.agent_gone.set", "owner_queue.read", "owner_queue.seen", "owner_queue.settings", "owner_queue.settings.set"]) {
     assert.ok(registered.includes(name), `${name} is registered`);
     for (const on of [false, true]) assert.ok(!describeDashboard(on).operations.some((op) => op.method === name), `${name} is not described`);
   }
@@ -211,7 +212,11 @@ test("the arguments ChatGPT is given keep the contract's names, types, enums and
       const full = z.toJSONSchema(spec.input, { io: "input" }) as { properties: Record<string, Record<string, unknown>>; required?: string[] };
       assert.deepEqual(Object.keys(props(op.input)), Object.keys(full.properties), `${op.id}: the same arguments`);
       assert.deepEqual((op.input as { required?: string[] }).required, full.required, `${op.id}: the same required`);
+      // God Mode cuts an argument's description at 80 characters: a longer one is not all read.
       for (const [name, prop] of Object.entries(props(op.input))) {
+        const about = (prop.description as string | undefined) ?? "";
+        assert.ok(about.length <= 80, `${op.id}.${name}: ${about.length}`);
+        assert.equal(about, spec.bareArgs ? "" : (full.properties[name]!.description ?? ""), `${op.id}.${name}: description`);
         const whole = full.properties[name]!;
         if (whole.enum) assert.deepEqual(prop.enum, whole.enum, `${op.id}.${name}: enum`);
         else assert.deepEqual(prop.type, whole.type, `${op.id}.${name}: type`);
@@ -222,11 +227,41 @@ test("the arguments ChatGPT is given keep the contract's names, types, enums and
       }
     }
   }
+  // Nested descriptions are never shown by God Mode; names, types and required stay.
+  assert.deepEqual(
+    compactSchema({
+      type: "object",
+      properties: {
+        list: { type: "array", description: "said", items: { type: "object", description: "unsaid", properties: { description: { type: "string", description: "unsaid" } }, required: ["description"] } },
+        box: { type: "object", description: "said", properties: { a: { type: "string", description: "unsaid" } } },
+      },
+    }),
+    {
+      type: "object",
+      properties: {
+        list: { type: "array", description: "said", items: { type: "object", properties: { description: { type: "string" } }, required: ["description"] } },
+        box: { type: "object", description: "said", properties: { a: { type: "string" } } },
+      },
+    },
+  );
   // A property that happens to be named like a keyword is a name and stays.
   assert.deepEqual(
     compactSchema({ type: "object", properties: { default: { type: "string", maxLength: 3 }, kind: { type: "string", enum: ["a"] } }, required: ["default"] }),
     { type: "object", properties: { default: { type: "string" }, kind: { enum: ["a"] } }, required: ["default"] },
   );
+});
+
+test("a read that goes without argument descriptions is an action's read-back, and that action describes the same arguments", () => {
+  const described = (schema: z.ZodType) => (z.toJSONSchema(schema, { io: "input" }) as { properties: Record<string, { description?: string }> }).properties;
+  const bare = OPERATIONS.filter((op) => op.bareArgs);
+  assert.deepEqual(bare.map((op) => op.id), ["start_tasks_check", "create_project_check"]);
+  for (const read of bare) {
+    const action = OPERATIONS.find((op) => op.target?.read === read.id);
+    assert.ok(action, `${read.id} is read back by an action`);
+    for (const [name, prop] of Object.entries(described(read.input))) {
+      assert.equal(prop.description, described(action.input)[name]?.description, `${action.id}.${name} says what ${read.id}.${name} takes`);
+    }
+  }
 });
 
 test("example inputs pass the advertised input and, with fixed, the real contract", () => {
@@ -433,7 +468,7 @@ test("God Mode's own parser accepts the description and drops nothing", async (t
     t.skip("set GODMODE_CHECKOUT to a God Mode checkout (not the copy Paseo manages under ~/.paseo)");
     return;
   }
-  const url = pathToFileURL(join(checkout, "gpt-site/core/capabilities.mjs")).href;
+  const url = pathToFileURL(join(godModeCore(checkout), "capabilities.mjs")).href;
   const { parseCapabilities } = (await import(url)) as {
     parseCapabilities: (raw: unknown) => { invalid?: string; capabilities?: { title: string; aliases: string[]; skipped: unknown[]; operations: unknown[] } };
   };

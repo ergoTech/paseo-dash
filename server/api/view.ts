@@ -274,11 +274,20 @@ export function humanWork(plan: Plan, task: Task): string {
   return labels.length ? cut(`${labelsText(labels)} it as ${PERSON_WORK}`, HUMAN_WORK_CHARS) : "";
 }
 
+/** Why nothing starts a task kept manual only (shared/model.ts, `manual_only`) on its own. */
+export const MANUAL_HOLD = "it is kept manual only";
+
+export function manualHold(task: Pick<Task, "manual_only">): string {
+  return task.manual_only ? MANUAL_HOLD : "";
+}
+
 /**
- * Whether a refused start of `taskId` is the refusal `humanWork` makes (`«title» (ID): label … marks it
- * as a person's work.`): the task waits for a person, the start did not fail.
+ * Whether a refused start of `taskId` is the refusal `humanWork` or `manualHold` makes (`«title» (ID):
+ * label … marks it as a person's work.`, `«title» (ID): it is kept manual only.`): the task waits for
+ * a person, the start did not fail.
  */
 export function isHumanWorkRefusal(error: string, taskId: string): boolean {
+  if (error.endsWith(`(${taskId}): ${MANUAL_HOLD}.`)) return true;
   return error.endsWith(`as ${PERSON_WORK}.`) && /\): labels? /.test(error.slice(error.lastIndexOf(`(${taskId})`)));
 }
 

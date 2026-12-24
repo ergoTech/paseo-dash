@@ -66,6 +66,8 @@ export interface PrTrackerOptions {
 export class PrTracker {
   /** What the last check saw per task, for reads. */
   readonly seen = new Map<string, PrView>();
+  /** Tasks whose run the forge could not be asked about on the last check: what `seen` holds of them is old. */
+  readonly unread = new Map<string, string>();
   private readonly options: PrTrackerOptions;
   private timer: ReturnType<typeof setInterval> | undefined;
   private checking = false;
@@ -154,7 +156,8 @@ export class PrTracker {
     // A tracked checkout on the trunk has no PR/MR of its own; its "landed" is read instead.
     if (branch === project.trunk || branch === task.base || branch === run?.adopted?.trunk) return;
 
-    const found = (await this.options.forge.byBranch(root, project.remote, branch)) ?? [];
+    const listed = await this.options.forge.byBranch(root, project.remote, branch);
+    const found = listed ?? [];
     const add = (pr: ForgePr | undefined) => {
       if (pr && pr.head === branch && !found.some((f) => f.url === pr.url)) found.push(pr);
     };
@@ -169,6 +172,8 @@ export class PrTracker {
     if (this.stopped) return;
     const decision = this.decide(task, found, unticked, tip, Boolean(run?.adopted), this.options.ruled?.(space.sync, task.id) ?? false);
     if (decision.view) this.seen.set(task.id, decision.view);
+    if (listed) this.unread.delete(task.id);
+    else this.unread.set(task.id, task.run_id);
     let op = decision.op;
     // A card is not merged while any PR/MR of it is open, in whatever repository.
     if (decision.view?.state === "merged" && op?.kind === "transition" && op.to === "done" && this.options.unmerged) {

@@ -31,7 +31,7 @@ export type ConsultMode = (typeof CONSULT_MODES)[number];
  * out, not read from model-policy.ts, which this module's importers load first; a test holds them equal.
  */
 export const PILOT_PROVIDER = "claude";
-export const PILOT_MODEL = "claude-sonnet-5-5";
+export const PILOT_MODEL = "claude-sonnet-5-6";
 export const PILOT_EFFORTS: readonly string[] = ["medium", "high"];
 
 /** Why `native` never starts, in the words a person and ChatGPT read. */
@@ -52,7 +52,7 @@ export interface Pilot {
 export type PilotCheck = { ok: true; pilot: Pilot } | { ok: false; error: string };
 
 /**
- * Whether the settings a start resolved are exactly the pilot's: Claude, Sonnet 5.5, medium or high,
+ * Whether the settings a start resolved are exactly the pilot's: Claude, Sonnet 5.6, medium or high,
  * each one listed by Paseo now. A value that is another, or that Paseo's lists could not confirm, stops
  * the pilot before anything is created: a pilot never runs on a fallback.
  */

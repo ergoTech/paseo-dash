@@ -1,6 +1,6 @@
 import { useRpc } from "@getpaseo/plugin/client";
 import { type QueryClient, useQueryClient } from "@tanstack/react-query";
-import { useEffect } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import { AppState } from "react-native";
 import { changesRpc } from "../shared/changes.ts";
 import { pollChanges, sharedPoll } from "./changes-poll.ts";
@@ -17,6 +17,27 @@ const listeners = new Set<() => void>();
 export function onChangesSeen(listener: () => void): () => void {
   listeners.add(listener);
   return () => listeners.delete(listener);
+}
+
+const unreachable = new WeakSet<QueryClient>();
+const reachListeners = new Set<() => void>();
+
+function setReachable(client: QueryClient, reachable: boolean): void {
+  if (reachable) unreachable.delete(client);
+  else unreachable.add(client);
+  for (const listener of reachListeners) listener();
+}
+
+/** Whether this host's poll gets answers; true until it has failed. Reads the one poll, starts none. */
+export function useReachable(): boolean {
+  const queryClient = useQueryClient();
+  return useSyncExternalStore(
+    (listener) => {
+      reachListeners.add(listener);
+      return () => reachListeners.delete(listener);
+    },
+    () => !unreachable.has(queryClient),
+  );
 }
 
 /**
@@ -42,9 +63,10 @@ export function useChanges(): void {
   const read = useRpc(changesRpc);
   useEffect(
     () =>
-      sharedPoll(polls, queryClient, () =>
-        pollChanges({
+      sharedPoll(polls, queryClient, () => {
+        const stop = pollChanges({
           read: () => read({}),
+          reach: (reachable) => setReachable(queryClient, reachable),
           changed: () => {
             for (const listener of listeners) listener();
             const refresh = queryClient.invalidateQueries({ queryKey: ["dashboard"], predicate: (query) => !COSTLY_READS.has(query.queryKey[1]) });
@@ -55,8 +77,13 @@ export function useChanges(): void {
             const subscription = AppState.addEventListener("change", listener);
             return () => subscription.remove();
           },
-        }),
-      ),
+        });
+        return () => {
+          stop();
+          // Nobody asks any more, so nothing is known either way.
+          setReachable(queryClient, true);
+        };
+      }),
     [queryClient, read],
   );
 }

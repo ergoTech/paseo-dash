@@ -186,6 +186,16 @@ export class Profiles {
     return this.cached;
   }
 
+  /** The provider a start that names no profile itself runs on, by the rule of `choose`; undefined when this Mac has none. */
+  async providerOf(paseo: PaseoApi, levels: { task?: string; space?: string } = {}): Promise<string | undefined> {
+    const { profiles, firstProvider } = await this.load(paseo);
+    for (const name of [levels.task, levels.space]) {
+      const found = name ? profiles.find((p) => p.name.toLowerCase() === name.trim().toLowerCase()) : undefined;
+      if (found) return found.provider;
+    }
+    return firstProvider;
+  }
+
   /**
    * A profile the caller asked for must exist on this Mac; the task's or the space's may be missing
    * here, and then the next level applies.

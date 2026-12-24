@@ -210,20 +210,20 @@ export async function startSet(ctx: WriteContext, input: RpcInput<typeof tasksSt
   if (owner) return { ...out, error: owner };
   const until = Date.now() + START_READY_BUDGET_MS;
   const members = await evaluate(ctx, input.tasks);
-  const queue = new Map<string, { task: string; accepted: string[] }[]>();
+  const queue = new Map<string, { task: string; accepted: string[]; asked?: boolean }[]>();
   const left = (m: Member, reason = m.verdict.reason, decision: string = m.verdict.decision, next = m.verdict.next): false => {
     out.not_started.push({ id: m.task?.id ?? m.asked, title: m.task?.title ?? m.asked, decision, reason, next });
     return false;
   };
   const autopilot = ctx.dashboard.autopilot;
-  /** Leaves the task to the autopilot; false when it cannot, said in not_started. */
-  const toQueue = (m: Member, waits: string): boolean => {
+  /** Leaves the task to the autopilot; false when it cannot, said in not_started. `asked`: it would start now but for the call's time. */
+  const toQueue = (m: Member, waits: string, asked = false): boolean => {
     if (!autopilot) return left(m, "this Mac's autopilot is not running, so nothing can start it later", "refused", "start it on its own once it can start");
     const key = m.space!.record.key;
     const paused = autopilot.pausedFlag(key, m.task!.id);
     // A flag the autopilot paused stays paused: the user resumes it in Paseo Dash, a yes here does not.
     if (paused) return left(m, `its flag on this Mac's autopilot is ${paused}`, "refused", "the user resumes it in Paseo Dash (Live, autopilot)");
-    queue.set(key, [...(queue.get(key) ?? []), { task: m.task!.id, accepted: m.start!.instructions.map((part) => part.hash) }]);
+    queue.set(key, [...(queue.get(key) ?? []), { task: m.task!.id, accepted: m.start!.instructions.map((part) => part.hash), asked }]);
     out.queued.push({ id: m.task!.id, title: m.task!.title, waits_for: waits });
     return true;
   };
@@ -245,7 +245,7 @@ export async function startSet(ctx: WriteContext, input: RpcInput<typeof tasksSt
       continue;
     }
     if ((out.started.length || out.unclear.length) && Date.now() > until) {
-      if (toQueue(m, "its turn: one call starts only what fits in its time, so the autopilot starts the rest")) going.add(m.task.id);
+      if (toQueue(m, "its turn: one call starts only what fits in its time, so the autopilot starts the rest", true)) going.add(m.task.id);
       continue;
     }
     const hashes = m.start.instructions.map((part) => part.hash);

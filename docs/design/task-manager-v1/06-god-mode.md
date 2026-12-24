@@ -234,7 +234,7 @@ start with advice on hard decisions. The code is `server/runner/pilot.ts`.
   and the task needs the user (`server/needs.ts`). Nothing in the plugin sends to an agent but the
   user's own feedback, so nothing resumes it. The user answers in the same chat. That the agent obeys
   the section is an instruction, not a guarantee; the pin is the guarantee.
-- **The pin.** `checkPilot` accepts only provider `claude`, model `claude-sonnet-5-5`, effort `medium`
+- **The pin.** `checkPilot` accepts only provider `claude`, model `claude-sonnet-5-6`, effort `medium`
   or `high`, each present in Paseo's list read just now (the provider's lists are read again, not
   from the one-minute cache). Both `start_check` and `tasks.start` run it on the settings they
   resolved, so the read-back and the start agree by one code path, and a change between them stops
@@ -404,9 +404,13 @@ should start at once, in Auto mode with effort High, without anyone pressing Sta
   or line, also "Відкриті питання"; "none" does not count) gets an autopilot task flag: `queued`. The
   autopilot starts it once, under its limit of runs at work; while the limit is full the flag waits in
   Live with its state, and a pass after each sync, or when a run of this Mac stops working, starts it once
-  a slot is free. `todo_only`: asked so, or the switch is off; `waits`: a blocker, an open question, a
+  a slot is free. `todo_only`: asked so, the switch is off, or less
+  is left than the usage floor (below, "Usage floor"); `waits`: a blocker, an open question, a
   person's work, an unmapped project (`start_note` says which); `""`: a draft. A task that waits gets
   no flag, so it is not started later either: a blocked task starts when a person starts it.
+  `start: false` is also written to the card as `manual_only`, so no project flag or queue takes it on
+  any machine ([03-model.md](03-model.md#manual-only)); `start_plan` answers `needs_owner` with
+  `needs: manual_only` for it, and `start_task` of that one task still starts it, saying so.
 - **Who may start.** Nothing here widens who may start. The dashboard's form calls `ui.tasks.create`
   (not described): the person who wrote the brief at this Mac; its text counts as seen, the space's
   start template still must be seen as it is. `tasks.create` (God Mode's `create_task`, and any other
@@ -438,9 +442,9 @@ and the model follows the task however it is started.
 
   | Work | `model` | `thinking` |
   |---|---|---|
-  | A clear local fix | `claude-sonnet-5-5` | `medium` |
-  | Harder local work | `claude-sonnet-5-5` | `high` |
-  | Unclear, architecture, more than one repository, or high risk | `claude-opus-5-5` | `high` |
+  | A clear local fix | `claude-sonnet-5-6` | `medium` |
+  | Harder local work | `claude-sonnet-5-6` | `high` |
+  | Unclear, architecture, more than one repository, or high risk | `claude-opus-5-6` | `high` |
 
   This is guidance in a description, not a check, with these limits. No handler of this plugin sees a
   direct chat. ChatGPT reads the sentence only once it has read this plugin, so a chat asked first
@@ -463,9 +467,13 @@ chose, and a later plan edit corrects the issue. So `low` means "sends nothing t
 and ChatGPT's plan edits stay without a read-back (D10).
 
 Not chosen: describing `create_task` and `update_task` as `outward` (always, which reverses D10, or
-only while a space on this machine has the switch on, which this machine cannot always tell), and
-answers that say "will be mirrored to <repository>" (it needs the switch visible beyond one machine,
-for example in `space.yaml`). Either can be revisited if mirrored issues from ChatGPT surprise people.
+only while a space on this machine has the switch on, which this machine cannot always tell). It can
+be revisited if mirrored issues from ChatGPT surprise people.
+
+Added later (JOBBY-SN2C9): on the machine whose switch is on, the task read and the answers of
+create, update, release and accept carry `mirror` — the repository and its visibility, the fields
+published and whether a write is pending, never their content. Elsewhere the field is absent, which
+does not mean that no machine mirrors the space.
 
 ### Accepting and sending back
 
@@ -567,12 +575,13 @@ except lists: lists of strings (`depends_on`, `projects`) and one list of small 
 
 **What ChatGPT is given of them (JOBBY-NY4D4).** God Mode puts every operation's arguments next to
 every read, as `name: type – description` with the description cut at 80 characters, and never
-shows bounds; nested properties are not shown at all. So `meta.describe` stays within 17.5 KiB
-(`fixtures/response-budget.ts`; 16 KiB until the user raised it for `resume_task`, JOBBY-TGHP0), and `compactSchema` in `server/capabilities.ts` renders names,
-types, enums, `required` and descriptions, without `minLength`, `maxLength`, `minItems`,
+shows bounds; nested properties are not shown at all. So `meta.describe` stays within the ceiling in
+`fixtures/response-budget.ts`, and `compactSchema` in `server/capabilities.ts` renders names,
+types, enums, `required` and the arguments' own descriptions, without nested descriptions, `minLength`, `maxLength`, `minItems`,
 `maxItems`, `minimum`, `maximum`, `pattern` and `default`, and without `type` beside an `enum`. The
 handler's zod contract still enforces each bound, and the daemon's refusal names the field and the
-bound. An argument has a description only where its name does not say what it takes; a name of a
+bound. An argument has a description only where its name does not say what it takes, and none on a
+read that only reads back an action's target (`bareArgs`): the action's line says it. A name of a
 task, feature, release, project or person takes its id or the words of its title. A rule ChatGPT has
 to follow at a given moment travels with the answer that meets that moment: a question's `next`
 (`QUESTION_NEXT` in `server/needs.ts`), events' `next`, `start_plan`'s `rules`. Shown below as TypeScript-like types for brevity; the order
@@ -982,10 +991,13 @@ output: {
           activity;      // as overview.running says it
           holds_place: boolean }[];   // takes a place under max_running
   limit: { until: string; source: string };   // a usage limit holding every start; both "" when none
+  floor?: { min_left: number;    // the usage floor, percent left; 0: off
+            hold: string;        // why automatic starts wait on this Mac's default provider, as of this read; "" when they do not
+            left: string };      // what each window has left; "" when unknown
   started: { space; task; title; project; at }[];   // what it started, newest first, at most 20
   error: string;
 }
-fields: flags, running, max_running, runs, limit, started
+fields: flags, running, max_running, runs, limit, floor, started
 ```
 
 Only a run at work takes a place under the limit (`holdsPlace` in `server/autopilot.ts`): its agent
@@ -1014,6 +1026,32 @@ and may extend it. An agent that finishes a turn after the hold shows the limit 
 starts over. `limit.source` says where the time comes from and why the report could not tell. The
 limit pauses no flag, and the task whose agent met it keeps its run: it is never started again by the
 autopilot, and waits for the user as any failed agent does. Nothing switches accounts.
+
+**Usage floor** (JOBBY-JF114, decided by the owner 2026-12-19). A usage limit is met only after it is
+spent; the floor (`min_left_pct`, 0–95, 0 = off) keeps a share of it. Before each automatic start
+(a task flag, a line's flag, a card of the managed queue) `floorVerdict` in `server/rate-limit.ts` reads
+the windows of the provider that task would run on from the same `providers.listUsage`. One window
+with less than the floor left holds the start; a window whose reset passed since the reading holds
+nothing. Unknown holds too (fail closed, the owner's choice): usage off, an error on the default account,
+no window, no percent, or a report older than 30 minutes. The report's one time is its oldest reading's,
+whichever provider's that is, so another provider's old reading holds starts too, and the text says so.
+Paseo caches Claude's report for 15 minutes, Paseo Dash for one more; while Claude answers 429 to the
+usage read, Paseo 0.21.4 gives the last numbers for up to 30 minutes with the time of the refused read,
+which nothing in `listUsage` shows. A start the user asks for by name is not held: Start, `start_task`, and a
+`start_tasks` member that could start at once but was left to the autopilot for the call's time
+(`asked` on its flag); a member queued behind a prerequisite is.
+
+Only the default account counts (the owner, 2026-12-20), and a task created while less than
+the floor is left is only added to To Do (`todo_only`, no flag); while what is left is unknown it is
+flagged and waits, so one failed read costs no task its start. The report lists every login it finds under the provider's id
+and marks none as the default; Paseo 0.21.4 lists the login of its own provider first, before those of
+custom providers and of open chats, so the first entry is taken. Limits: when Paseo cannot read that login (signed out, an
+API key in the daemon's environment, the Keychain silent for 2 s) the first entry is another one; it is
+the login of the daemon's own environment, also when the built-in provider is configured with another
+config directory; and the default an account plugin picks (claude-accounts) is not in the report. That plugin does tell it in its `accounts` read, but the plugin SDK gives a server entry no way to
+call another plugin's RPC; God Mode does it as a client of the daemon, with the daemon's local credential,
+which this plugin does not read. The text names the login that counted. A custom
+provider's tasks wait, as the report has no entry under its id.
 
 The read wakes Paseo Dash like any other: after a daemon or plugin restart the plugin does nothing,
 the autopilot included, until an RPC or an agent's lifecycle event hands it Paseo's API (the plugin

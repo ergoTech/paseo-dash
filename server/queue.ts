@@ -3,7 +3,7 @@ import type { Task } from "../shared/model.ts";
 import { refId } from "../shared/model.ts";
 import type { autopilotReadRpc, autopilotSetRpc, autopilotStartOptionsRpc, tasksNextRpc, tasksStartReadyRpc } from "../shared/ui.ts";
 import { DEFAULT_START } from "./autopilot.ts";
-import { humanWork, sortTasks, taskSection } from "./api/view.ts";
+import { humanWork, MANUAL_HOLD, sortTasks, taskSection } from "./api/view.ts";
 import { agentHold, agentHoldOf } from "./api/start-verdict.ts";
 import { planStart } from "./api/reads.ts";
 import { startTask, type WriteContext } from "./api/writes.ts";
@@ -119,7 +119,7 @@ export async function startReady(ctx: WriteContext, input: RpcInput<typeof tasks
 export function readAutopilot(ctx: WriteContext): RpcOutput<typeof autopilotReadRpc> {
   const autopilot = ctx.dashboard.autopilot;
   const owner = notOwner(ctx);
-  if (owner || !autopilot) return { flags: [], max_running: 0, running: 0, runs: [], started: [], limit: { until: "", source: "" }, start: { ...DEFAULT_START }, error: owner || "Paseo Dash has not started" };
+  if (owner || !autopilot) return { flags: [], max_running: 0, running: 0, runs: [], started: [], limit: { until: "", source: "" }, floor: { min_left: 0, hold: "", left: "" }, start: { ...DEFAULT_START }, error: owner || "Paseo Dash has not started" };
   const read = autopilot.read();
   return {
     flags: read.flags.map((f) => ({ space: f.space, task: f.task ?? "", project: f.project ?? "", title: f.title, state: f.state, paused: f.paused })),
@@ -128,9 +128,16 @@ export function readAutopilot(ctx: WriteContext): RpcOutput<typeof autopilotRead
     runs: read.runs,
     started: read.started.map(({ space, task, title, project, at }) => ({ space, task, title, project, at })),
     limit: read.limit,
+    floor: read.floor,
     start: autopilot.startDefaults(),
     error: "",
   };
+}
+
+/** The read as the RPC answers it: with the usage floor as it stands now, not as some earlier read found it. */
+export async function readAutopilotNow(ctx: WriteContext): Promise<RpcOutput<typeof autopilotReadRpc>> {
+  if (!notOwner(ctx)) await ctx.dashboard.autopilot?.lookAtFloor();
+  return readAutopilot(ctx);
 }
 
 export function setAutopilot(ctx: WriteContext, input: RpcInput<typeof autopilotSetRpc>): RpcOutput<typeof autopilotSetRpc> {
@@ -152,13 +159,16 @@ export function setAutopilot(ctx: WriteContext, input: RpcInput<typeof autopilot
       if (task?.type !== "task") return { ok: false, error: `No task ${input.task} in ${space}.` };
       if (task.status !== "todo") return { ok: false, error: `${task.id} is ${task.status}; the autopilot starts only a todo task.` };
       const human = agentHold(ctx.dashboard, entry.sync.plan, task);
-      if (human) return { ok: false, error: `${task.id}: ${human}; the autopilot does not start it. Start it from its own screen to give it to an agent.` };
+      // Only where the switch alone holds it: a label or a requirement stays whatever the switch says.
+      const lift = human === MANUAL_HOLD ? " Or turn Manual only off on its screen." : "";
+      if (human) return { ok: false, error: `${task.id}: ${human}; the autopilot does not start it. Start it from its own screen to give it to an agent.${lift}` };
     }
     if (input.project && !Object.hasOwn(entry.sync.plan.space?.projects ?? {}, input.project)) return { ok: false, error: `No project ${input.project} in ${space}.` };
   }
   const key = { task: input.task?.trim().toUpperCase(), project: input.project };
   // A flag changes only when `on` is given; the limit alone changes nothing else.
   if (input.on !== undefined || input.max_running) autopilot.set({ space, ...(input.on !== undefined ? key : {}), on: input.on ?? false, max_running: input.max_running });
+  if (input.min_left_pct !== undefined) autopilot.setFloor(input.min_left_pct);
   if (input.resume) autopilot.resume(space, key);
   if (input.start_new_tasks !== undefined || input.start_mode || input.start_effort || input.start_auto_model !== undefined) {
     autopilot.setStartDefaults({

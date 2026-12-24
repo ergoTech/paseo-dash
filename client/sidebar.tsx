@@ -11,6 +11,7 @@ import { uiPrefsRpc } from "../shared/ui.ts";
 import { useChanges } from "./changes.ts";
 import { REFRESH_MS } from "./common.tsx";
 import { useEventToasts } from "./events.tsx";
+import { useOwnerQueueToast } from "./owner-queue.tsx";
 import { PLUGIN_NAME } from "../shared/edition.ts";
 
 /** Something waits for the person: the row opens on Live, where it is listed first. */
@@ -30,6 +31,8 @@ export function DashboardSidebarItem({ currentScreen, openScreen, openPopover, t
   const all = useQuery({ queryKey: ["dashboard", "overview", ""], queryFn: () => read({}), refetchInterval: REFRESH_MS });
   // While the sidebar is mounted, each new task event is a toast (client/events.tsx).
   useEventToasts(all.data?.events_latest, all.dataUpdatedAt);
+  // And the owner's queue file (client/owner-queue.tsx): one toast when something new is ready for the owner.
+  useOwnerQueueToast();
   const readPrefs = useRpc(uiPrefsRpc);
   const prefs = useQuery({ queryKey: ["dashboard", "prefs"], queryFn: () => readPrefs({}), refetchInterval: REFRESH_MS });
   const spaces = all.data?.spaces ?? [];

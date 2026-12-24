@@ -154,6 +154,8 @@ export const tasksGetRpc = defineRpc({
     title: z.string(),
     /** When the name was no id or title: where search found the task, "notes: «…»". Early: God Mode cuts a long reply's end. */
     found_by: z.string().optional(),
+    /** What the issue mirror of this Mac publishes of it and of later edits; absent when nothing. */
+    mirror: z.string().optional(),
     /**
      * While its run here changes files another task's run here also changes (a merge conflict in the
      * making): "ERG-X: a.ts, b.ts; ERG-Y: c.ts". Paths come from the agents. Absent otherwise.
@@ -301,7 +303,7 @@ export const startCheckInput = taskRef.extend({
   consult: z
     .enum(["manual", "native"])
     .optional()
-    .describe("Only if the user asked for advice on this task: manual (the agent asks the user) or native (unavailable)"),
+    .describe("Only if the user asked for advice: manual (agent asks them); native: unavailable"),
 });
 
 export const startCheckRpc = defineRpc({
@@ -382,7 +384,7 @@ const startPlanTask = z.object({
   waits_for: z.array(z.object({ id: z.string(), title: z.string(), status: z.string(), in_set: z.boolean() })),
   /** With a live run: what its agent does (launching, working, waiting, failed, stopped); else "". */
   activity: z.string(),
-  /** With needs_owner: what waits for the user (draft, review, or a needs_you kind); else "". */
+  /** With needs_owner: what waits for the user (draft, review, human_label, manual_only, or a needs_you kind); else "". */
   needs: z.string(),
   /** The agent a start would create and its permission mode; "" when it does not start. */
   profile: z.string(),
@@ -554,6 +556,8 @@ export const tasksCreateRpc = defineRpc({
      */
     start: z.enum(NEW_START_STATES),
     start_note: z.string(),
+    /** What the issue mirror of this Mac publishes of it; absent when nothing. */
+    mirror: z.string().optional(),
   }),
 });
 
@@ -635,7 +639,7 @@ export const tasksUpdateInput = z.object({
   remove_labels: labels(),
   depends_on: z.array(z.string().trim().min(1)).max(20).optional().describe("Replaces the list"),
   issue: issue("Issue URL; empty takes it off"),
-  agent_profile: z.string().trim().max(80).optional().describe("Agent profile name on this Mac; its model and effort start the task; empty takes it off"),
+  agent_profile: z.string().trim().max(80).optional().describe("A profile on this Mac; its model and effort start the task; empty takes it off"),
   requires: z
     .array(z.object({ kind: z.enum(REQUIREMENT_KINDS), reason: z.string().trim().min(1).max(200) }))
     .max(10)
@@ -658,7 +662,7 @@ export const tasksUpdateInput = z.object({
 export const tasksUpdateRpc = defineRpc({
   name: "tasks.update",
   input: tasksUpdateInput,
-  output: taskOutput.extend({ changed: z.array(z.string()) }),
+  output: taskOutput.extend({ changed: z.array(z.string()), mirror: z.string().optional() }),
 });
 
 export const tasksStartInput = startCheckInput.extend({
@@ -697,7 +701,7 @@ export const tasksStartRpc = defineRpc({
  * queued: it waits for the autopilot to start it; launching: claimed, its agent being created, not
  * yet working; working: its agent is at work; started: it has a run whose agent does something else
  * (`agent` says what), or it is in progress or in review; finished: done or canceled; paused: the
- * flag is paused; blocked: it waits for other tasks or is a draft; not_queued: no task flag of its
+ * flag is paused; blocked: it waits for other tasks, is a draft or is kept manual only; not_queued: no task flag of its
  * own on this Mac; not_found: no such task.
  */
 export const RESUME_STATES = ["queued", "launching", "working", "started", "finished", "paused", "blocked", "not_queued", "not_found"] as const;
@@ -777,6 +781,7 @@ export const tasksReleaseRpc = defineRpc({
     status: z.string(),
     /** What became of the run's agent: "stopped on this Mac", "stops on <host> once it syncs", or why it could not be stopped. */
     agent: z.string(),
+    mirror: z.string().optional(),
     error: z.string(),
   }),
 });
@@ -1139,7 +1144,7 @@ export const taskTextRpc = defineRpc({
 /**
  * What the open tasks wait for, as start_candidates groups them:
  * - agent: an agent can take it now: ready, no person's label, requirement, open question or merged work;
- * - person: a label marks it as a person's work;
+ * - person: left to a person: a label marks it as a person's work, or it is kept manual only;
  * - decision: an owner's decision (a requirement, or an open question in its brief);
  * - dependencies: it waits for other tasks;
  * - qa_environment: a requirement of an environment, a device, an access or QA;

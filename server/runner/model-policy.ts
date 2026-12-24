@@ -4,11 +4,11 @@ import { openQuestion } from "../auto-start.ts";
  * The Claude model and effort a start picks for a task when nothing more specific names them
  * (JOBBY-1555K). One policy for every start, the dashboard's confirmation, the autopilot and God Mode:
  *
- * - clear: a short brief with a few acceptance lines → Sonnet 5.5, effort medium;
- * - localized: more lines or a longer brief, nothing uncertain or risky → Sonnet 5.5, effort high;
+ * - clear: a short brief with a few acceptance lines → Sonnet 5.6, effort medium;
+ * - localized: more lines or a longer brief, nothing uncertain or risky → Sonnet 5.6, effort high;
  * - complex: no acceptance criteria, an open question in the brief, many acceptance lines, or a title
  *   or label naming uncertain or risky work (architecture, more than one repository, migration,
- *   security, authentication, research or a spike, audit, rewrite, concurrency) → Opus 5.5, effort high.
+ *   security, authentication, research or a spike, audit, rewrite, concurrency) → Opus 5.6, effort high.
  *
  * Risk words count only in the title and labels: briefs cite their sources ("per the research of
  * ERG-X", `05-architecture.md`, "no DB migrations"), which a word search cannot tell from the work
@@ -29,9 +29,9 @@ export type Tier = (typeof TIERS)[number];
 
 /** What each tier starts with: a model id and an effort id as Paseo lists them for Claude. */
 export const TIER_SETTINGS: Record<Tier, { model: string; effort: string }> = {
-  clear: { model: "claude-sonnet-5-5", effort: "medium" },
-  localized: { model: "claude-sonnet-5-5", effort: "high" },
-  complex: { model: "claude-opus-5-5", effort: "high" },
+  clear: { model: "claude-sonnet-5-6", effort: "medium" },
+  localized: { model: "claude-sonnet-5-6", effort: "high" },
+  complex: { model: "claude-opus-5-6", effort: "high" },
 };
 
 /** What a task says of itself; all of it is in every task file, old or new. */

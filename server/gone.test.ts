@@ -43,6 +43,7 @@ const reading = (extra: Partial<StoppedReading> = {}): StoppedReading => ({
   partial: false,
   related: [],
   pending: [],
+  forge: false,
   earlier: false,
   why: "",
   stage: "in_work",
@@ -99,7 +100,7 @@ test("ERG-394B0: the agent's blocker is the step, before the work and the tasks 
     input({
       task: card({ id: "ERG-394B0", progress_note: `blocked: ${blocked}` }),
       waitsFor: [{ id: "ERG-AAAA1", text: "ERG-AAAA1 «Manual post» (in_progress)" }],
-      reading: reading({ pending: [{ text: "!78 is still a draft", next: "!78 is a draft: finish it and mark it ready" }], open: [], stage: "in_work", sources: [{ label: "!78 draft", url: "https://git.example/fe/ext/-/merge_requests/78" }] }),
+      reading: reading({ pending: [{ text: "!78 is still a draft", next: "!78 is a draft: finish it and mark it ready", forge: true }], open: [], stage: "in_work", sources: [{ label: "!78 draft", url: "https://git.example/fe/ext/-/merge_requests/78" }] }),
     }),
   );
   assert.equal(step.evidence, "blocked");
@@ -121,7 +122,7 @@ test("ERG-K4J3A: the owner's blocker over a draft MR, in a closed chat that can 
     input({
       task: card({ id: "ERG-K4J3A", progress_note: "blocked: Live-check against stage not passed: needs a stage session JWT (as a file) and a project with dozens of meetings." }),
       chat,
-      reading: reading({ pending: [{ text: "!91 is still a draft", next: "!91 is a draft: finish it and mark it ready" }], sources: [{ label: "!91 draft", url: "https://git.example/fe/desktop/-/merge_requests/91" }] }),
+      reading: reading({ pending: [{ text: "!91 is still a draft", next: "!91 is a draft: finish it and mark it ready", forge: true }], sources: [{ label: "!91 draft", url: "https://git.example/fe/desktop/-/merge_requests/91" }] }),
     }),
   );
   assert.equal(step.evidence, "blocked");

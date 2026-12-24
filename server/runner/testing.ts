@@ -67,6 +67,14 @@ export interface FakePaseoOptions {
    * always has the branch. "never": no read ever has it.
    */
   gitUnknownReads?: number | "never";
+  /** Awaited after a workspace was made and before its creation answers (see `gate`). */
+  beforeWorkspaceAnswer?: () => Promise<void>;
+  /** Awaited inside every workspace `refresh()`. */
+  beforeWorkspaceRefresh?: () => Promise<void>;
+  /** Awaited when an agent is asked for, before anything is made or refused. */
+  beforeAgentCreate?: () => Promise<void>;
+  /** Awaited after an agent was made and before its creation answers. */
+  beforeAgentAnswer?: () => Promise<void>;
   /** Awaited inside every agent `refresh()`, so a test can hold a reconcile pass mid-read. */
   beforeAgentRefresh?: () => Promise<void>;
   /**
@@ -245,6 +253,7 @@ export class FakePaseo {
             if (known) known.failed = "workspace creation outcome unknown";
             throw new Error("workspace creation outcome unknown");
           }
+          await fake.options.beforeWorkspaceAnswer?.();
           // The handle Paseo's SDK returns keeps the creation answer, which names the branch.
           return { id: made.id, current: () => ({ id: made.id, gitRuntime: { currentBranch: made.branch } }) };
         },
@@ -267,6 +276,7 @@ export class FakePaseo {
         ref: (id: string) => ({
           id,
           refresh: async () => {
+            await fake.options.beforeWorkspaceRefresh?.();
             const workspace = fake.workspaces.get(id);
             return workspace
               ? {
@@ -283,6 +293,7 @@ export class FakePaseo {
           agents: {
             create: async (options: Record<string, unknown>) => {
               const { idempotencyKey, ...request } = options;
+              await fake.options.beforeAgentCreate?.();
               if (fake.options.agentError) throw new Error(fake.options.agentError);
               const made = fake.keyed(
                 "agent",
@@ -307,6 +318,7 @@ export class FakePaseo {
                 },
                 (agentId) => fake.agents.get(agentId)!,
               );
+              await fake.options.beforeAgentAnswer?.();
               if (failing.agent) {
                 failing.agent -= 1;
                 throw new Error("agent creation outcome unknown");
@@ -330,6 +342,25 @@ export class FakePaseo {
     };
     return api as unknown as PaseoApi;
   }
+}
+
+/**
+ * Holds the first call that reaches it until `open()`; later calls pass. `reached` resolves once
+ * that first call is held, so a test changes things exactly there, with no sleeping.
+ */
+export function gate() {
+  let open!: () => void;
+  let arrive!: () => void;
+  const opened = new Promise<void>((resolve) => (open = resolve));
+  const reached = new Promise<void>((resolve) => (arrive = resolve));
+  let held = false;
+  const wait = async () => {
+    if (held) return;
+    held = true;
+    arrive();
+    await opened;
+  };
+  return { wait, reached, open };
 }
 
 /** Resolves once the runner settled every run (no launching state left), or after the limit. */

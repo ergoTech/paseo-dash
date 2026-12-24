@@ -2,7 +2,7 @@ import type { RpcInput, RpcOutput } from "@getpaseo/plugin";
 import { hasLiveRun, type Task } from "../shared/model.ts";
 import type { resumeCheckRpc, resumeTaskRpc } from "../shared/api.ts";
 import { resolveEntity } from "./api/resolve.ts";
-import { blockingTasks, taskSection } from "./api/view.ts";
+import { blockingTasks, manualHold, taskSection } from "./api/view.ts";
 import type { WriteContext } from "./api/writes.ts";
 import { type RunActivity, runActivity } from "./needs.ts";
 
@@ -101,6 +101,8 @@ function find(ctx: WriteContext, asked: string): { ok: true; value: Found } | { 
     const why = by.length ? `blocked by ${by.join(", ")}` : section;
     return refuse("blocked", `${task.id} is ${why}: resumed now it would only wait; its flag stays paused.`, "resume it once it is ready", task, space, `Paused: ${paused}`);
   }
+  const manual = manualHold(task);
+  if (manual) return refuse("blocked", `${task.id}: ${manual}: resumed now it would only wait; its flag stays paused.`, "the user turns Manual only off on its screen in Paseo Dash, or start_task if they ask for this one task", task, space, `Paused: ${paused}`);
   return { ok: true, value: { space, task, paused } };
 }
 
@@ -112,13 +114,13 @@ export function resumeCheck(ctx: WriteContext, input: RpcInput<typeof resumeChec
   const found = find(ctx, input.task);
   if (!found.ok) return { ...found.refusal, paused: "", then: "" };
   const { space, task, paused } = found.value;
-  const max = ctx.dashboard.autopilot!.read().max_running;
+  const { max_running: max, floor } = ctx.dashboard.autopilot!.read();
   return {
     task: task.id,
     title: task.title,
     space,
     paused,
-    then: `Once resumed, this Mac's autopilot may start it on its own, with no further question: at a check of the plans, while fewer than ${max} of this Mac's runs are at work and no usage limit holds starts.`,
+    then: `Once resumed, this Mac's autopilot may start it on its own, with no further question: at a check of the plans, while fewer than ${max} of this Mac's runs are at work and no usage limit holds starts${floor.min_left ? `, with at least ${floor.min_left}% of the limit left` : ""}.`,
     state: "paused",
     next: "",
     error: "",

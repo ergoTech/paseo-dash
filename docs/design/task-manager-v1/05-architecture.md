@@ -506,6 +506,17 @@ new attempt. So (I6):
   workspaces on the run's branch. A found agent or workspace is adopted (it was created by this run);
   only if none exists does a new attempt start.
 
+A start acts for its task only while its run holds it: the plan has the task in progress or in review
+with this run, and no journaled change ending the run waits to be applied; a task deleted from the
+plan is not held. The job asks before it
+creates anything, again after the workspace and branch reads with nothing awaited before
+`agents.create`, once the agent exists, and after a failed creation. While that cannot be told (the
+plan is not loaded, the task's file does not read, or an ending change is not applied yet) it creates
+and settles nothing; unfinished starts are taken up again after every sync pass, the first one
+included, never before it (offline, on what the clone has). A run that lost its task archives and
+releases nothing; an agent its start already made is recorded on it and stopped, and a start with no
+agent ends as stopped, not failed.
+
 ### What a start sends
 
 - **Workspace.** A worktree from the mapped Paseo project: `source: { kind: "worktree", projectId,
@@ -628,8 +639,8 @@ new attempt. So (I6):
   only where no profile applies and this Mac's provider is `claude`, the one the task's policy picks
   (`server/runner/model-policy.ts`), then the provider's default model. The policy reads only what every
   task already has (title, brief, acceptance, labels), so old tasks get a pick without a new field:
-  Sonnet 5.5 with effort `medium` for a brief of at most 1000 characters with at most three acceptance
-  lines, Sonnet 5.5 `high` for up to six lines or a longer brief, Opus 5.5 `high` for no acceptance, an
+  Sonnet 5.6 with effort `medium` for a brief of at most 1000 characters with at most three acceptance
+  lines, Sonnet 5.6 `high` for up to six lines or a longer brief, Opus 5.6 `high` for no acceptance, an
   open question in the brief, more than six lines, or a title or label naming uncertain or risky work
   (architecture, more than one repository, migration, security, research or a spike, audit, rewrite,
   concurrency). Risk words in the brief do not count: briefs cite their sources (a research, an
@@ -878,8 +889,8 @@ The owner of a machine turns on the autopilot for one project's ready cards, wit
   came from: a meeting import, a forge issue, a coordinator under delegation). Incomplete data is
   `read_first`: the queue asks the forge before any start, and only a person's check lets data that
   stayed incomplete through. The first startable card in the board's order is `next`.
-- **What starts.** After the autopilot's own flags, one card per pass, under the same places and
-  usage limit (`ManagedQueue.pass`): the forge is asked about the card now (`readyReview` of that
+- **What starts.** After the autopilot's own flags, one card per pass, under the same places,
+  usage limit and usage floor (`ManagedQueue.pass`): the forge is asked about the card now (`readyReview` of that
   card), its plan is checked again, the start's own checks (`planStart`, instructions seen as they are)
   run, the start is counted before it is made and given back when it did not happen, and the claim
   runs `queueObjection` on the plan it fetched: the queue's switch, pause and limit, the card still
@@ -1073,11 +1084,12 @@ write, `server/issues/forge-write.ts` writes it.
 
 - **One machine writes.** Settings → a space → "Mirror issues" is this machine's switch
   (`mirror.json`), off by default; a machine with it off makes no forge call for the mirror at all.
-  Turning it on asks first (`issues.mirror.set` refuses without `confirmed`): briefs become issue
-  text, public in a public repository, and two machines with the switch on would each make an issue
-  for the same task. The confirmation lists each project's repository with the visibility the forge
-  reports (`issues.mirror.read` with `visibility`, cached ten minutes). The check is made only then:
-  a project added later is mirrored without one. Neither RPC is described to God Mode.
+  Turning it on needs `confirmed` and the `revision` of a preview (`issues.mirror.read` with
+  `visibility`, forge reads only, cached ten minutes): briefs become issue text, public in a public
+  repository, and two machines with the switch on would each make an issue for the same task. The
+  confirmed repositories and visibility are kept in `mirror.json`; one added later or made more
+  visible gets nothing until confirmed again
+  ([09-forge-issues.md](09-forge-issues.md#c-two-way-sync)). Neither RPC is described to God Mode.
 - **From committed state.** A pass reads `SpaceSync.committed`, the plan as origin last had it, like
   [`ROADMAP.md`](#derived-files): an edit that never lands on origin never reaches the forge. A pass
   runs every minute and when the switch is turned on; without a change it makes no forge call.
@@ -1290,7 +1302,8 @@ values into delivery summaries itself, after generation.
 | Paseo created a different branch (the expected one exists or another worktree holds it) | The attempt fails with both names; nothing runs on the wrong branch; the task is released | Archive the worktree that holds the branch, or override the branch, then start again |
 | Paseo did not report the new workspace's branch (a read after a restart, before its git watcher looked) | The attempt fails saying so; its workspace is archived; the task is released | Start again |
 | Provider without MCP | Run marked "no reports" | Progress from lifecycle and PR/MR only |
-| Plugin reloaded mid-start | The job resumes: an unclear attempt is resent byte for byte with its key, or reconciled first (I6) | Automatic |
+| Plugin reloaded mid-start | The job resumes after the next sync pass, if its run still holds the task: an unclear attempt is resent byte for byte with its key, or reconciled first (I6) | Automatic |
+| Task released, canceled or taken over while its start is under way | No agent is asked for; one already being made is recorded on the old run and stopped. Its workspace stays | Nothing |
 | Daemon restarted, hooks missed | Activity refreshed by reconciliation | Automatic |
 | Laconote key invalid | Import screen shows the API error | Replace the key |
 | Laconote refuses the release context (no `release:write`, not a maintainer, another sender holds the project) | Settings → the space → the Laconote project's row, with Laconote's words | Automatic retry with backoff; fix the key or role, or stop the other machine |

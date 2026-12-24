@@ -6,7 +6,7 @@ import { useState } from "react";
 import { Pressable, Text } from "react-native";
 import { PLUGIN_NAME } from "../shared/edition.ts";
 import { godModeSettingsRpc, godModeSettingsSetRpc } from "../shared/godmode.ts";
-import { autopilotReadRpc, autopilotSetRpc, autopilotStartOptionsRpc, MAX_RUNNING_CAP, slotNote } from "../shared/ui.ts";
+import { autopilotReadRpc, autopilotSetRpc, autopilotStartOptionsRpc, MAX_RUNNING_CAP, MAX_USAGE_FLOOR, slotNote } from "../shared/ui.ts";
 import { REFRESH_MS, type Styles } from "./common.tsx";
 import { openSettings } from "./nav.ts";
 
@@ -19,6 +19,8 @@ type Theme = PluginHostProps["theme"];
  */
 
 const LIMITS = Array.from({ length: MAX_RUNNING_CAP }, (_, i) => String(i + 1));
+/** Steps of 5; a value between them (the RPC takes any whole percent) is listed too while it is set. */
+const FLOORS = Array.from({ length: MAX_USAGE_FLOOR / 5 }, (_, i) => (i + 1) * 5);
 
 export function RunSettings() {
   return (
@@ -65,8 +67,42 @@ function AutopilotLimit() {
           <SettingsRow key={`${run.space}:${run.task}`} label={`${run.task} · ${run.title}`} hint={slotNote(run)} />
         ))}
       </SettingsCard>
+      <UsageFloor />
       <StartDefaults />
     </SettingsSection>
+  );
+}
+
+/** The usage floor (server/rate-limit.ts floorVerdict): how much of the provider's limit must be left for an automatic start. */
+function UsageFloor() {
+  const read = useRpc(autopilotReadRpc);
+  const write = useRpc(autopilotSetRpc);
+  const queryClient = useQueryClient();
+  const state = useQuery({ queryKey: ["dashboard", "autopilot"], queryFn: () => read({}), refetchInterval: REFRESH_MS });
+  const saving = useMutation({
+    mutationFn: (min_left_pct: number) => write({ min_left_pct }),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ["dashboard", "autopilot"] }),
+  });
+  const a = state.data;
+  const floor = a && !a.error ? a.floor : undefined;
+  const value = saving.isPending ? saving.variables : floor?.min_left;
+  const error = (saving.data && !saving.data.ok ? saving.data.error : "") || (saving.isError ? `Unknown whether it changed: ${String(saving.error)}` : "");
+  const steps = value && !FLOORS.includes(value) ? [...FLOORS, value].sort((x, y) => x - y) : FLOORS;
+  return (
+    <SettingsCard>
+      <SettingsSelect
+        label="Usage floor for automatic starts"
+        hint="The autopilot and the managed queue start a task only while at least this much of its provider's limit is left on the default account, in every window Paseo reports (Session, Weekly and the rest). While less is left, a new task is only added to To Do. Needs Plan usage turned on in Paseo: while what is left is unknown, nothing starts by itself. The default account is the one Paseo's own provider is signed in to; a default picked in another plugin, such as Claude Accounts, is not visible here. Your own starts are not held: Start here, or a task you ask ChatGPT to start."
+        value={value === undefined ? "" : String(value)}
+        options={[{ label: "Off", value: "0" }, ...steps.map((n) => ({ label: `At least ${n}% left`, value: String(n) }))]}
+        disabled={!floor || saving.isPending}
+        onValueChange={(next) => saving.mutate(Number(next))}
+        error={error || null}
+      />
+      {floor?.min_left ? (
+        <SettingsRow label={floor.hold ? "Automatic starts wait" : floor.left ? "Automatic starts may go" : "Reading Paseo's usage report…"} hint={floor.hold || floor.left || undefined} />
+      ) : null}
+    </SettingsCard>
   );
 }
 
@@ -106,7 +142,7 @@ function StartDefaults() {
     <SettingsCard>
       <SettingsSwitch
         label="Start new ready tasks"
-        hint="A task created in To Do, with nothing to wait for and its project on this Mac, goes to the autopilot and starts once, as soon as a slot is free. Not a task created as To Do only, a blocked one, one whose brief lists open questions, or one labeled as a person's work. A task ChatGPT creates starts so only while ChatGPT may start without asking; otherwise it asks you through the start's read-back."
+        hint="A task created in To Do, with nothing to wait for and its project on this Mac, goes to the autopilot and starts once, as soon as a slot is free. Not a task created as To Do only, a blocked one, one whose brief lists open questions, one labeled as a person's work, or one created while less of the limit is left than the usage floor. A task ChatGPT creates starts so only while ChatGPT may start without asking; otherwise it asks you through the start's read-back."
         value={start?.new_tasks === true}
         disabled={disabled}
         onValueChange={(value) => saving.mutate({ start_new_tasks: value })}
@@ -132,7 +168,7 @@ function StartDefaults() {
       />
       <SettingsSwitch
         label="Pick Claude's model and effort per task"
-        hint="Where no agent profile applies and the agent is Claude's: Sonnet 5.5 Medium for a short brief with a few acceptance lines, Sonnet 5.5 High for a bigger one, Opus 5.5 High when the task has no acceptance, an open question or more than six acceptance lines, or its title or labels name architecture, more than one repository, a migration, security, research or a spike, an audit, a rewrite or concurrency. The start says which and why; a model or effort you pick when starting wins. A model this Mac does not offer leaves the provider's default. A usage limit never swaps the model: the autopilot waits for the reset. Off: the provider's default model with the effort above."
+        hint="Where no agent profile applies and the agent is Claude's: Sonnet 5.6 Medium for a short brief with a few acceptance lines, Sonnet 5.6 High for a bigger one, Opus 5.6 High when the task has no acceptance, an open question or more than six acceptance lines, or its title or labels name architecture, more than one repository, a migration, security, research or a spike, an audit, a rewrite or concurrency. The start says which and why; a model or effort you pick when starting wins. A model this Mac does not offer leaves the provider's default. A usage limit never swaps the model: the autopilot waits for the reset. Off: the provider's default model with the effort above."
         value={start?.auto_model !== false}
         disabled={disabled}
         onValueChange={(value) => saving.mutate({ start_auto_model: value })}

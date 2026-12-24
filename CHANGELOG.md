@@ -2,21 +2,64 @@
 
 ## Unreleased
 
-### OpenCode in the model routing (pilot, off unless a profile names it)
+### "To Do only" holds against automatic starts (JOBBY-RWNJA)
 
-- A start on a profile whose provider is off or unavailable in Paseo (the OpenCode provider is off on
-  this Mac) is refused with the reason and "Settings → Providers"; before, `start_check` read as fine.
-  No other provider or model is used instead.
-- OpenCode's `google/*` models (billed to a Gemini API key, the paid API) are never offered, and a
-  profile, a pick or a default that names one is refused.
-- OpenCode Go models say in the confirmation that their quota is unknown here and shared; free
-  `opencode/*` models say they are for public or synthetic material. A limit hold names the Console for
-  the Go windows.
-- The Claude pick treats a title or label naming authentication as a complex task (Opus 5.5 high).
-- `node scripts/opencode-preflight.ts`: a read-only check of OpenCode on this Mac that fails on an
-  environment credential or a `google/*` model and prints no account or key.
-- New `docs/model-routing.md`: the routing rules, the Go profile candidates, LM Studio and Google
-  limits, the smoke state and the comparison plan. The Claude auto-pick and every default are unchanged.
+- A task created with `start: false` (the form's "To Do only", `create_task` with `start:false`, a draft
+  included) is now marked `manual_only: true` in the plan. Before, a project's autopilot flag or the
+  managed queue could still start it once its instructions were seen.
+- The autopilot's flags, Start next, Start ready tasks, `start_tasks` and the managed queue leave such a
+  task on every machine and say why; the claim checks the plan it fetched, so a mark that arrived
+  meanwhile stops an automatic start. A start of that one task still goes and says so; neither it nor a
+  release removes the mark.
+- New switch "Manual only" on the task screen puts the mark on or takes it off. `update_task` and the
+  other God Mode arguments are unchanged; `start_plan` may answer `needs: manual_only`.
+- A create with `start` omitted or true, this Mac's "Start new ready tasks" off and the usage floor
+  write no mark. Cards created earlier carry none.
+- A machine with an older Paseo Dash does not read the field and may still start the task; it keeps the
+  line when it edits the card.
+
+### The model pick moves to Claude 5.6
+
+- Where no profile, model or effort says otherwise, a start now picks `claude-sonnet-5-6` (medium or
+  high) and `claude-opus-5-6` (high). The tiers and efforts are unchanged.
+- The consult pilot pins `claude-sonnet-5-6`, and the guidance for God Mode's `start_chat` names the
+  5.6 ids. `meta.describe` keeps its size.
+- On a Mac whose Paseo does not list the 5.6 models, a start keeps the provider's default model and
+  says so, and `consult: manual` is refused.
+
+### A usage floor for automatic starts (JOBBY-JF114)
+
+- New setting, Settings → Autopilot → "Usage floor for automatic starts": off by default (0), up to 95% left.
+  With it on, the autopilot, the managed queue and the tasks queued behind another task start only
+  while every window Paseo's usage report has for the default account of the task's provider has at least
+  that much left. A held flag's `waits: …`, the managed queue's preview, Live and Settings name the
+  window, what is left, the floor and the reset. They start again once enough is left or the window resets.
+- With the floor on and what is left unknown (Plan usage off in Paseo, an error, a reading older than 30
+  minutes, no percent given), nothing starts by itself, and the text says what to turn on.
+- Not held: Start and Start ready tasks in Paseo Dash, `start_task`, and every task `start_tasks` was
+  asked to start now, also one the call left to the autopilot for lack of time.
+- A task created while less than the floor is left is only added to To Do, with no autopilot flag: `start`
+  is `todo_only` and `start_note` says why. While what is left is unknown, it is flagged and waits.
+- Only the provider's default account counts: the login Paseo's own provider uses, which its report lists
+  first; when Paseo cannot read that login, the next one listed counts. The text names the login. A
+  default picked in another plugin (Claude Accounts) is not visible to this one.
+- `autopilot.read` gains the optional `floor` (`min_left`, `hold`, `left`), also in God Mode's `autopilot`;
+  `autopilot.set` gains the optional `min_left_pct`. `meta.describe` grows from 27,799 to 27,809 bytes,
+  within its ceiling. At 0 the usage report is not read before a start, and nothing else changes.
+
+### The owner queue bell (JOBBY-QWT94)
+
+- New Settings row "Черга власника": the absolute path of the owner's queue JSON file (empty, the
+  default, is off). The plugin only reads it, every 30 seconds, and sooner when a file watcher sees a
+  change. A missing, broken or oversized file (over 256 KB or 200 items, a version other than 1)
+  leaves the last good snapshot in place with the reason in the popover, and one log line per reason.
+- A bell button in each open workspace's header, badge = unseen `ready` items. Its popover lists the
+  ready items (title, why, task, the command as text with Copy), a folded `waiting` list with
+  `ready_when`, and the empty state. "Переглянуто" and "Усе переглянуто" keep the mark in the plugin's
+  data per `id` and `ready_at`.
+- One toast "На тобі: N" per read that brings a new unseen ready item, and at most one at start.
+- New RPCs `owner_queue.read`, `owner_queue.seen`, `owner_queue.settings`, `owner_queue.settings.set`:
+  registered, not described to God Mode. Nothing from the file is run, opened or written.
 
 ### Live in one pass, and the acceptance card (JOBBY-74H8N)
 

@@ -4,12 +4,16 @@ import { getTask } from "../api/reads.ts";
 import { setup } from "../api/testing.ts";
 import { startTask } from "../api/writes.ts";
 import { readOverview } from "../overview.ts";
+import { writeGoneSettings } from "../gone.ts";
+import type { CardFacts, PrFact } from "../reconcile/facts.ts";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FakeHooks, settled } from "../runner/testing.ts";
 import { activityOf, describeRequest } from "./tracker.ts";
+import { changesToken } from "../changes.ts";
+import { ForgeCli } from "./forge.ts";
 import { listEvents } from "../events.ts";
 import { taskCodeMap, taskView } from "../views.ts";
 import { readBoard } from "../api/reads.ts";
@@ -19,8 +23,8 @@ import type { Task } from "../../shared/model.ts";
 
 const PROFILE = { id: "p1", name: "Review", provider: "claude", model: "claude-haiku-5-5", modeId: "default" };
 
-async function started(extra: Parameters<typeof setup>[0] = {}) {
-  const s = await setup({ profiles: [PROFILE], ...extra });
+async function started(extra: Parameters<typeof setup>[0] = {}, options: Parameters<typeof setup>[1] = {}) {
+  const s = await setup({ profiles: [PROFILE], ...extra }, options);
   const hooks = new FakeHooks(s.fake.api());
   const unhook = s.dashboard.tracker.register(hooks as never);
   await startTask(s.ctx, { task: "TST-FX001", profile: "Review" });
@@ -493,5 +497,230 @@ test("on a host with addHook the tracker's hooks are registered there, under the
   } finally {
     unhook.forEach((off) => off());
     s.stop();
+  }
+});
+
+test("a review row says the forge could not be read, until a check reads it again; the token moves", async () => {
+  let listed = true;
+  const url = "https://github.com/acme/core/pull/7";
+  let branch = "";
+  const forge = new ForgeCli(async (_command, args) => {
+    if (!listed) return { code: 1, stdout: "" };
+    const found = { number: 7, url, state: "OPEN", isDraft: false, headRefName: branch, isCrossRepository: false };
+    return { code: 0, stdout: args[1] === "list" ? JSON.stringify([found]) : JSON.stringify(found) };
+  });
+  const t = await started({}, { forge });
+  try {
+    branch = (t.s.task("TST-FX001") as Task).run_branch!;
+    const pass = () => t.s.dashboard.prs.check({ sync: t.s.sync(), mapping: t.s.dashboard.spaces.get("TST")!.record.mapping }, t.s.task("TST-FX001") as Task);
+    const row = () => readOverview(t.s.dashboard, {}).review[0]?.pr;
+    await pass();
+    assert.equal(row(), "#7 open");
+    const fresh = changesToken(t.s.dashboard);
+
+    listed = false;
+    await pass();
+    assert.equal(row(), "#7 open · forge not read: may be out of date");
+    t.run.activity = "waiting";
+    t.s.dashboard.prs.seen.set("TST-FX001", { run_id: t.run.run_id, label: "#7", state: "closed", url });
+    const first = () => {
+      const item = readOverview(t.s.dashboard, {}).needs_you[0]!;
+      return [item.kind, item.why.endsWith(" · forge not read: may be out of date")];
+    };
+    assert.deepEqual(first(), ["closed", true], "in Needs you too");
+    // What the agent asks has nothing to do with the forge.
+    for (const waitingKind of ["permission", "question"] as const) {
+      Object.assign(t.run, { activity: "needs_input", waitingKind, waitingFor: "asks to run: npm test" });
+      assert.deepEqual(first(), [waitingKind, false]);
+    }
+    Object.assign(t.run, { activity: "waiting", waitingKind: undefined, waitingFor: undefined });
+    t.s.dashboard.prs.seen.set("TST-FX001", { run_id: t.run.run_id, label: "#7", state: "merged", url });
+    assert.deepEqual(first(), ["merged", true]);
+    // Back in progress with the PR/MR open: a waiting agent's words are its own, a stopped run's line quotes the PR/MR.
+    t.s.dashboard.prs.seen.set("TST-FX001", { run_id: t.run.run_id, label: "#7", state: "open", url });
+    await t.s.sync().record([{ op_id: "op-back", kind: "transition", id: "TST-FX001", to: "in_progress", run_id: t.run.run_id, at: "2026-10-26T10:02:00Z" }]).outcomes;
+    assert.deepEqual(first(), ["answer", false]);
+    t.run.activity = "stopped";
+    assert.deepEqual(first(), ["stopped", true]);
+    t.run.activity = "waiting";
+    t.s.dashboard.prs.seen.set("TST-FX001", { run_id: t.run.run_id, label: "#7", state: "open", url });
+    const stale = changesToken(t.s.dashboard);
+    assert.notEqual(stale, fresh);
+    await pass();
+    assert.equal(changesToken(t.s.dashboard), stale, "a repeated failure does not move the token again");
+
+    listed = true;
+    await pass();
+    t.run.activity = "stopped";
+    assert.deepEqual(first(), ["stopped", false], "read again: the warning is gone");
+    t.run.activity = "waiting";
+    await t.s.sync().record([{ op_id: "op-review-again", kind: "transition", id: "TST-FX001", to: "review", run_id: t.run.run_id, at: "2026-10-26T10:03:00Z" }]).outcomes;
+    assert.equal(row(), "#7 open");
+  } finally {
+    t.stop();
+  }
+});
+
+const landed = (n: number): PrFact =>
+  ({ label: `#${n}`, url: `https://github.com/acme/core/pull/${n}`, state: "merged", base: "main", head: "feat/x", title: "TST-FX001", createdAt: "2030-01-01T00:00:00Z", mergedAt: "2030-01-02T00:00:00Z", mergeSha: "", own: true, ways: ["run"], doubts: [], theirs: "", merge: { state: "unknown", why: "" } }) as unknown as PrFact;
+
+test("the unread-forge warning follows where a Needs you fact came from, not what its words say", async () => {
+  const t = await started();
+  try {
+    const { dashboard } = t.s;
+    const warned = () => {
+      const item = [...readOverview(dashboard, {}).needs_you, ...readOverview(dashboard, {}).queue].find((n) => n.task === "TST-FX001")!;
+      return { kind: item.kind, why: item.why, warned: item.why.endsWith(" · forge not read: may be out of date") };
+    };
+    const url = "https://github.com/acme/core/pull/7";
+    const see = (state: string) => dashboard.prs.seen.set("TST-FX001", { run_id: t.run.run_id, label: "#7", state, url });
+    // This Mac's reading of the forge for a stopped run; the steps made of it are the real ones.
+    let facts: CardFacts | undefined;
+    dashboard.reconciler.stoppedHold = () => facts !== undefined;
+    dashboard.reconciler.stoppedFacts = () => facts;
+    dashboard.reconciler.spread = (_space, _task, own) => own;
+    const read = (...prs: PrFact[]) => ({ at: "2030-01-03T00:00:00Z", trunk: "main", prs, unknown: [], limits: [] }) as unknown as CardFacts;
+    await t.s.settle();
+    const task = t.s.task("TST-FX001") as Task;
+    dashboard.prs.unread.set("TST-FX001", t.run.run_id);
+    t.run.activity = "stopped";
+
+    // A blocked report that only quotes a PR/MR, with nothing read of it.
+    writeGoneSettings(dashboard, { mode: "on" });
+    task.progress_note = "blocked: see #7 open and #7 merged";
+    facts = read();
+    assert.deepEqual(warned(), { kind: "gone", why: warned().why, warned: false });
+    assert.match(warned().why, /#7 open and #7 merged/);
+    // The same report beside work the tracker did see.
+    facts = undefined;
+    see("open");
+    assert.equal(warned().warned, true, warned().why);
+    // Read again: gone, whatever it shows.
+    dashboard.prs.unread.delete("TST-FX001");
+    assert.equal(warned().warned, false);
+    dashboard.prs.unread.set("TST-FX001", t.run.run_id);
+    task.progress_note = undefined;
+
+    // With gone steps on: the report beside an open PR/MR of the reading, then two merges with no report.
+    dashboard.prs.seen.delete("TST-FX001");
+    task.progress_note = "blocked: no key";
+    facts = read({ ...landed(7), state: "open", mergedAt: "", ways: ["run"] } as PrFact);
+    assert.deepEqual([warned().kind, warned().warned], ["gone", true], warned().why);
+    assert.match(warned().why, /#7 is still open/);
+    task.progress_note = undefined;
+    facts = read(landed(7), landed(8));
+    assert.deepEqual([warned().kind, warned().warned], ["gone", true], warned().why);
+    assert.match(warned().why, /#[78], #[78] merged/);
+
+    // Several merges in one line, the run's own not first or alone.
+    writeGoneSettings(dashboard, { mode: "shadow" });
+    dashboard.prs.seen.delete("TST-FX001");
+    facts = read(landed(7), landed(8));
+    assert.deepEqual([warned().kind, warned().warned], ["merged", true]);
+    assert.match(warned().why, /#[78], #[78] merged into main/);
+
+    // QA's wait names the same merges after its Trello card.
+    assert.equal(t.s.task("TST-FX001"), task, "the plan was not reloaded under the test");
+    task.delivery = { stage_sha: "5ba9e1d", trello: "https://trello.com/c/AbCd1234", trello_state: "Ready for test", variants: [], builds: [], flags: [] } as unknown as Task["delivery"];
+    task.qa_cards = [{ url: "https://trello.com/c/AbCd1234", checked: "2030-01-03T00:00:00Z", state: "open" }] as Task["qa_cards"];
+    facts = { ...read(landed(7), landed(8)), gone: { stop: "", stage: { sha: "5ba9e1d", holds: "yes" }, pushed: [], unknown: [], apks: [] } } as unknown as CardFacts;
+    assert.deepEqual([warned().kind, warned().warned], ["qa", true], warned().why);
+    assert.match(warned().why, /^Trello .*#[78], #[78] merged/);
+    task.delivery = undefined;
+    task.qa_cards = undefined;
+
+    // A partial merge: one landed, another still open.
+    facts = read(landed(8), { ...landed(7), state: "open", mergedAt: "", ways: ["run"] } as PrFact);
+    assert.deepEqual([warned().kind, warned().warned], ["partial", true], warned().why);
+    facts = read(landed(7), landed(8));
+
+    dashboard.chats.of = () => ({ id: "agent-1", state: "closed", sub_agents: [{ id: "sub-1234567", state: "working", directory: "/w/x" }] }) as never;
+    assert.deepEqual([warned().kind, warned().warned], ["subagent", true]);
+    assert.match(warned().why, /#[78], #[78] merged/);
+    facts = read();
+    assert.deepEqual([warned().kind, warned().warned], ["subagent", false], "no forge fact in the line");
+  } finally {
+    t.stop();
+  }
+});
+
+test("an unread PR/MR marks no line made of git, Trello, the plan's records or a run's own checks", async () => {
+  const t = await started();
+  try {
+    const { dashboard } = t.s;
+    const item = () => {
+      const { needs_you, queue } = readOverview(dashboard, {});
+      const found = [...needs_you, ...queue].find((n) => n.task === "TST-FX001")!;
+      return { kind: found.kind, why: found.why, warned: found.why.endsWith(" · forge not read: may be out of date") };
+    };
+    const says = (kind: string, warned: boolean, words: RegExp) => {
+      const got = item();
+      assert.deepEqual([got.kind, got.warned], [kind, warned], got.why);
+      assert.match(got.why, words);
+    };
+    let facts: CardFacts | undefined;
+    dashboard.reconciler.stoppedHold = () => facts !== undefined;
+    dashboard.reconciler.stoppedFacts = () => facts;
+    dashboard.reconciler.spread = (_space, _task, own) => own;
+    const read = (prs: PrFact[] = [], gone: Partial<NonNullable<CardFacts["gone"]>> = {}) =>
+      ({ at: "2030-01-03T00:00:00Z", trunk: "main", prs, unknown: [], limits: [], gone: { stop: "", pushed: [], unknown: [], apks: [], ...gone } }) as unknown as CardFacts;
+    const ahead = { branch: "feat/x", tip: "0123456789abcdef" };
+    await t.s.settle();
+    const task = t.s.task("TST-FX001") as Task;
+    dashboard.prs.unread.set("TST-FX001", t.run.run_id);
+    t.run.activity = "stopped";
+
+    for (const mode of ["on", "shadow"] as const) {
+      writeGoneSettings(dashboard, { mode });
+      const kind = mode === "on" ? "gone" : "stopped";
+      // Commits only git knows of.
+      facts = read([], { ahead });
+      says(kind, false, /feat\/x holds commits \(0123456\)/);
+      // Commits pushed after a merge the forge told of.
+      facts = read([], { pushed: [{ branch: "feat/x", label: "#7", tip: ahead.tip }] });
+      says(kind, true, /pushed after #7 merged/);
+      // An open PR/MR beside the git commits.
+      facts = read([{ ...landed(7), state: "open", mergedAt: "" } as PrFact], { ahead });
+      says(kind, true, /#7 is still open/);
+      // A merge shown beside the git commits (gone steps name the commits alone).
+      facts = read([landed(7)], { ahead });
+      if (mode === "shadow") says("merged", true, /#7 merged into main; feat\/x holds commits/);
+      else says("gone", false, /feat\/x holds commits/);
+    }
+
+    // Read, with nothing of any PR/MR to tell of.
+    writeGoneSettings(dashboard, { mode: "on" });
+    facts = read();
+    says("gone", false, /no merge of its own is confirmed/);
+
+    // Trello alone: a QA card read open after a merge, with gone steps on.
+    writeGoneSettings(dashboard, { mode: "on" });
+    task.delivery = { stage_sha: "5ba9e1d", trello: "https://trello.com/c/AbCd1234", trello_state: "Ready for test", variants: [], builds: [], flags: [] } as unknown as Task["delivery"];
+    task.qa_cards = [{ url: "https://trello.com/c/AbCd1234", checked: "2030-01-03T00:00:00Z", state: "open" }] as Task["qa_cards"];
+    facts = read([landed(7)], { stage: { sha: "5ba9e1d", holds: "yes" } });
+    says("qa", false, /Trello AbCd1234/);
+    task.delivery = undefined;
+    task.qa_cards = undefined;
+
+    // A link the plan recorded, never seen on a forge.
+    facts = undefined;
+    dashboard.prs.seen.delete("TST-FX001");
+    task.run_pr = "https://github.com/acme/core/pull/7";
+    says("gone", false, /pull\/7 recorded/);
+    // No PR/MR seen, with gone steps off.
+    writeGoneSettings(dashboard, { mode: "shadow" });
+    says("stopped", false, /pull\/7;/);
+    task.run_pr = undefined;
+    says("stopped", false, /no PR\/MR/);
+
+    // The checks are read apart from the PR/MR lookup (server/wait.ts), and a reported wait is the agent's word.
+    t.run.activity = "waiting";
+    dashboard.waits.facts.set(t.run.run_id, { at: Date.now(), working: 0, checks: "pending" });
+    says("ci", false, /checks are pending/);
+    dashboard.waits.facts.delete(t.run.run_id);
+    t.run.waitingOn = { kind: "ci", at: new Date().toISOString() } as typeof t.run.waitingOn;
+    says("ci", false, /it said it waits for CI/);
+  } finally {
+    t.stop();
   }
 });

@@ -210,9 +210,17 @@ The mirror was built as phase F5 (asked by the user on 2026-10-27: tasks seen as
 
 - **Which machine.** A switch per space in Settings, off by default, kept in this machine's
   `mirror.json`; machines with it off write nothing. Nothing stops two machines from turning it on;
-  the confirmation says not to, and the issue the task did not take is closed as not planned. The
-  confirmation names the repositories the forge says are public; a project added after the switch
-  is on is not checked.
+  the confirmation says not to, and the issue the task did not take is closed as not planned.
+- **What is confirmed.** Before the switch turns on, Settings shows the direction, the fields written
+  and not written, and each destination repository with its visibility (public and unknown flagged);
+  the preview only reads the forge. `issues.mirror.set` takes the preview's `revision` and refuses a
+  scope that was not shown. The confirmed repositories and their visibility are kept in
+  `mirror.json`: a repository added later, or made more visible (read at most hourly), gets nothing
+  until confirmed again. The one exception is closing a left-over issue, which takes the brief out of
+  it. A switch turned on before this has no such list and writes as before.
+- **Other writers.** The preview, also shown while on, counts issues among a repository's 100 last
+  updated that carry this space's marker and are not in this machine's record; a task whose issue was
+  left over is listed too. Neither says whether the other machine's switch is still on.
 - **Which tasks.** `todo`, `in_progress` and `review` tasks with a project and no `issue`, read from
   committed state; the URL is written back to `issue` with a `set`. Done and canceled tasks the
   mirror never saw open get no issue; inbox drafts get none.
@@ -235,8 +243,10 @@ The mirror was built as phase F5 (asked by the user on 2026-10-27: tasks seen as
   stops that host for the pass and the task retries with backoff up to an hour; a rate-limit answer
   pauses the host for 15 minutes. A create whose answer was lost is looked up by a marker line in the
   body before another is made.
-- **God Mode.** Unchanged: the switch is not described, and the plan edits stay `low`, decided by
-  the user on 2026-10-27
+- **God Mode.** The switch is not described. Where this Mac mirrors, the task read and the answers of
+  create, update, release and accept carry `mirror`: the repository, its visibility, the fields
+  published and whether a write is pending, never their content. A mirror on another Mac is not
+  known here. Plan edits stay `low`, decided by the user on 2026-10-27
   ([06-god-mode.md](06-god-mode.md#plan-edits-while-the-issue-mirror-is-on)).
 - Not checked live by the agent that built it: issues made, edited, closed and reopened on a real
   GitHub and GitLab repository (labels the repository does not have yet, an assignee login, GitLab's

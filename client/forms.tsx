@@ -7,7 +7,7 @@ import { Pressable, Text, View } from "react-native";
 import { featuresCreateRpc, milestonesCreateRpc, tasksListRpc, tasksUpdateRpc } from "../shared/api.ts";
 import { spaceForTask } from "../shared/across.ts";
 import { PRIORITIES } from "../shared/model.ts";
-import { autopilotReadRpc, uiOptionsRpc, uiTasksCreateRpc } from "../shared/ui.ts";
+import { autopilotReadRpc, createStart, type StartChoice, uiOptionsRpc, uiTasksCreateRpc } from "../shared/ui.ts";
 import { taskViewRpc } from "../shared/views.ts";
 import { Button, Chip, type Styles } from "./common.tsx";
 import { useOptionsOf } from "./labels.tsx";
@@ -264,7 +264,7 @@ export function TaskForm({
   const [depends, setDepends] = useState(base.depends ?? []);
   const [issue, setIssue] = useState(base.issue ?? "");
   // A new task in To Do: start it once ready, keep it in To Do only, or (none) this Mac's setting.
-  const [startChoice, setStartChoice] = useState<"start" | "todo" | "">("");
+  const [startChoice, setStartChoice] = useState<StartChoice>("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const editing = Boolean(base.id);
@@ -331,7 +331,7 @@ export function TaskForm({
             depends_on: depends.length ? depends.map((d) => d.id) : undefined,
             acceptance: lines.length ? lines : undefined,
             issue: issue.trim() || undefined,
-            start: startChoice === "start" ? true : startChoice === "todo" ? false : undefined,
+            start: createStart(startChoice, project),
           });
       if (!answer.ok) {
         setError(answer.error);
@@ -434,9 +434,11 @@ export function TaskForm({
               styles={styles}
             />
             <Text style={styles.muted}>
-              {startChoice === "todo" || (startChoice === "" && macStart && !macStart.new_tasks)
-                ? "Saved in To Do; nothing starts it until you do."
-                : `Once a slot of the autopilot is free, it starts once${macStart ? ` in mode ${macStart.mode}, effort ${macStart.effort} unless its agent profile or the space names others` : ""}. Not when it waits for other tasks, its brief lists open questions or a label marks it as a person's work: start such a task yourself when it is ready.`}
+              {startChoice === "todo"
+                ? "Saved in To Do as manual only: nothing on any Mac starts it on its own until you turn Manual only off."
+                : startChoice === "" && macStart && !macStart.new_tasks
+                  ? "Saved in To Do; this Mac does not start it on creation."
+                  : `Once a slot of the autopilot is free, it starts once${macStart ? ` in mode ${macStart.mode}, effort ${macStart.effort} unless its agent profile or the space names others` : ""}. Not when it waits for other tasks, its brief lists open questions, a label marks it as a person's work or less of the limit is left than the usage floor: start such a task yourself when it is ready.`}
             </Text>
           </View>
         )}

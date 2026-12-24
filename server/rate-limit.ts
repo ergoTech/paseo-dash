@@ -10,6 +10,9 @@ import type { PaseoApi } from "./paseo.ts";
  * - Paseo's usage report (`providers.listUsage`): a window of the agent's provider used up, with its
  *   `resetsAt`; Paseo answers "Usage is off on this host" when the user has not turned usage on;
  * - neither: a bounded backoff (BACKOFF_MIN), doubled each time a start after a hold meets the limit again.
+ *
+ * The usage floor (JOBBY-JF114, floorVerdict) is the other half, before any limit is met: an automatic
+ * start waits while the same report says less than the owner's share of the limit is left.
  */
 
 /**
@@ -80,16 +83,67 @@ export type UsageReading = { resetsAt: Date; window: string } | { unavailable: s
 
 const USAGE_TIMEOUT_MS = 5_000;
 
-/** Where OpenCode Go's windows can be read when Paseo's usage report does not have them (they share one allowance across Go models). */
-const GO_LIMITS_HINT = (provider: string) =>
-  provider === "opencode" || provider.startsWith("opencode-") ? "; OpenCode Go's five-hour, weekly and monthly limits are shared by its models and shown in its Console: https://opencode.ai/console/go" : "";
+/** One window of an account's plan as Paseo's usage report has it ("Session", "Weekly", "Weekly · Opus"). */
+export interface UsageWindow {
+  label: string;
+  /** Percent; undefined when the report gives the window no number. */
+  usedPct?: number;
+  remainingPct?: number;
+  resetsAt?: Date;
+}
+
+/** One account of the provider: the report lists every login it finds, all under the provider's id. */
+export interface UsageAccount {
+  name: string;
+  /** Why this account's usage could not be read; "" when its windows count. */
+  error: string;
+  windows: UsageWindow[];
+  /**
+   * When it was last asked for; undefined when the report does not say. Paseo gives an account no time
+   * of its own, so this is the list's: the oldest of every provider's readings.
+   */
+  readAt?: Date;
+}
+
+export type ProviderUsage = { accounts: UsageAccount[] } | { unavailable: string };
+
+interface RawUsage {
+  fetchedAt?: string | null;
+  providers?: {
+    providerId?: string;
+    displayName?: string;
+    status?: string;
+    error?: string | null;
+    fetchedAt?: string | null;
+    windows?: { label?: string; usedPct?: number | null; remainingPct?: number | null; resetsAt?: string | null }[];
+  }[];
+}
+
+const numberOf = (value: unknown): number | undefined => (typeof value === "number" && Number.isFinite(value) ? value : undefined);
+
+function dateOf(value: string | null | undefined): Date | undefined {
+  const at = new Date(value ?? "");
+  return Number.isFinite(at.getTime()) ? at : undefined;
+}
+
+function windowOf(raw: NonNullable<NonNullable<RawUsage["providers"]>[number]["windows"]>[number]): UsageWindow {
+  const used = numberOf(raw.usedPct);
+  const said = numberOf(raw.remainingPct);
+  const left = said ?? (used === undefined ? undefined : 100 - used);
+  return {
+    label: raw.label || "a window",
+    usedPct: used ?? (said === undefined ? undefined : 100 - said),
+    remainingPct: left === undefined ? undefined : Math.min(100, Math.max(0, left)),
+    resetsAt: dateOf(raw.resetsAt),
+  };
+}
 
 /**
- * What Paseo's usage report says of `provider` (the provider part of `claude/claude-opus-5-5`): the
- * latest reset of a window used up, `clear` when the report has the provider with nothing used up,
- * or why it cannot tell. It never waits more than USAGE_TIMEOUT_MS.
+ * What Paseo's usage report has of `provider` (the provider part of `claude/claude-opus-5-5`), one
+ * entry per account, or why it cannot tell. It never waits more than USAGE_TIMEOUT_MS. Paseo caches
+ * the report itself (Claude's for 15 minutes), so a reading may be that old.
  */
-export async function readUsage(paseo: PaseoApi | undefined, provider: string, now: Date): Promise<UsageReading> {
+export async function readProviderUsage(paseo: PaseoApi | undefined, provider: string): Promise<ProviderUsage> {
   const list = (paseo?.providers as { listUsage?: () => Promise<unknown> } | undefined)?.listUsage;
   if (!list) return { unavailable: "this Paseo has no usage report" };
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -99,23 +153,111 @@ export async function readUsage(paseo: PaseoApi | undefined, provider: string, n
       new Promise((_, reject) => {
         timer = setTimeout(() => reject(new Error("no answer in 5 s")), USAGE_TIMEOUT_MS);
       }),
-    ])) as { providers?: { providerId?: string; status?: string; error?: string | null; windows?: { label?: string; usedPct?: number | null; resetsAt?: string | null }[] }[] };
+    ])) as RawUsage;
     const own = (read.providers ?? []).filter((p) => p.providerId === provider || p.providerId?.split("/")[0] === provider);
-    if (!own.length) return { unavailable: `the usage report has no ${provider || "provider of the agent"}${GO_LIMITS_HINT(provider)}` };
-    const usable = own.filter((p) => p.status === "available");
-    if (!usable.length) return { unavailable: `${own[0]!.error || `the usage report of ${provider} is ${own[0]!.status ?? "unknown"}`}${GO_LIMITS_HINT(provider)}` };
-    let latest: { resetsAt: Date; window: string } | undefined;
-    for (const p of usable) {
-      for (const w of p.windows ?? []) {
-        if ((w.usedPct ?? 0) < 100) continue;
-        const at = plausible(new Date(w.resetsAt ?? ""), now);
-        if (at && (!latest || at > latest.resetsAt)) latest = { resetsAt: at, window: w.label ?? "a window" };
-      }
-    }
-    return latest ?? { clear: true };
+    if (!own.length) return { unavailable: `the usage report has no ${provider || "provider of the agent"}` };
+    return {
+      accounts: own.map((p) => ({
+        name: p.displayName || provider,
+        error: p.status === "available" ? "" : p.error || `the usage report of ${provider} is ${p.status ?? "unknown"}`,
+        windows: (p.windows ?? []).map(windowOf),
+        readAt: dateOf(p.fetchedAt) ?? dateOf(read.fetchedAt),
+      })),
+    };
   } catch (error) {
     return { unavailable: String((error as Error)?.message ?? error) };
   } finally {
     clearTimeout(timer);
   }
+}
+
+/**
+ * The reset of a limit already met: the latest reset of a window used up, `clear` when the report has
+ * the provider with nothing used up, or why it cannot tell.
+ */
+export async function readUsage(paseo: PaseoApi | undefined, provider: string, now: Date): Promise<UsageReading> {
+  const read = await readProviderUsage(paseo, provider);
+  if ("unavailable" in read) return read;
+  const usable = read.accounts.filter((a) => !a.error);
+  if (!usable.length) return { unavailable: read.accounts[0]!.error };
+  let latest: { resetsAt: Date; window: string } | undefined;
+  for (const { windows } of usable) {
+    for (const w of windows) {
+      if ((w.usedPct ?? 0) < 100) continue;
+      const at = w.resetsAt && plausible(w.resetsAt, now);
+      if (at && (!latest || at > latest.resetsAt)) latest = { resetsAt: at, window: w.label };
+    }
+  }
+  return latest ?? { clear: true };
+}
+
+/**
+ * A report older than this is not trusted: twice the 15 minutes Paseo's Claude source keeps one. It is
+ * no promise of a fresh number: while Claude refuses Paseo's usage reads, Paseo (0.21.4) goes on
+ * giving the last one for up to 30 minutes with the time of the refused read, and nothing here shows it.
+ */
+export const USAGE_FRESH_MS = 30 * 60_000;
+
+/** A share of 100 as a person reads it, rounded down: 79.96 left is never said as the 80 it is short of. */
+const pct = (value: number): string => `${Math.floor(value * 10) / 10}%`;
+
+/** An account as the text names it: Paseo labels a login by its e-mail, and this text reaches ChatGPT too. */
+const masked = (name: string): string => name.replace(/([^\s(@])[^\s(@]*@/g, "$1…@");
+
+export interface FloorVerdict {
+  /** Why an automatic start waits; "" when it may go. */
+  hold: string;
+  /** What every window has left, for Settings; "" when that is unknown, so `hold` with `left` is a limit known to be short. */
+  left: string;
+}
+
+/**
+ * Whether the usage floor (JOBBY-JF114: an automatic start goes only while at least `floor` percent of
+ * the provider's limit is left) lets a start on `provider` go. Every window of the default account counts
+ * (the owner's choice, 2026-12-20), and of no other one: the report's first entry of the provider, as
+ * Paseo lists the login its own `claude` uses before those of providers the user added and of open chats.
+ * A default another plugin picks for new chats (Claude Accounts) is in nothing Paseo offers plugins, so
+ * the text names the login that counted. What is left being unknown holds too, as the
+ * owner asked for the floor; the text says what is missing and what to do.
+ * A window past its reset since the reading has started over and holds nothing. 0 turns it off.
+ */
+export function floorVerdict(usage: ProviderUsage, provider: string, floor: number, now: Date): FloorVerdict {
+  if (floor <= 0) return { hold: "", left: "" };
+  // Paseo's client adds "requestType=… code=…" to a refused request: no help to a person.
+  const unknown = (why: string, step: string): FloorVerdict => ({
+    hold: `automatic starts need at least ${floor}% of ${provider}'s usage limit left, and what is left is unknown: ${masked(why).replace(/\s+requestType=.*$/s, "").replace(/\.$/, "")}. ${step}, or turn the usage floor off (Settings → Autopilot)`,
+    left: "",
+  });
+  if ("unavailable" in usage) {
+    return unknown(usage.unavailable, /usage is off/i.test(usage.unavailable)
+      ? "Open Plan usage in Paseo and press Turn on"
+      : /^the usage report has no /.test(usage.unavailable)
+        ? "Check Plan usage in Paseo; a provider you added yourself is not listed there, so give such a task a profile of a built-in one"
+        : "Check Plan usage in Paseo");
+  }
+  const [account] = usage.accounts;
+  if (!account) return unknown("the usage report lists no account", "Check Plan usage in Paseo");
+  // Named also when it is the only one labeled: Paseo leaves out a login it cannot read, and the next one is then first.
+  const of = usage.accounts.length > 1 || account.name.includes("(") ? `${masked(account.name)}: ` : "";
+  if (account.error) return unknown(`${of}${account.error}`, "Check that login in Paseo's Plan usage");
+  const { readAt } = account;
+  if (!readAt) return unknown(`${of}the usage report does not say when it was read`, "Press Refresh in Paseo's Plan usage");
+  if (now.getTime() - readAt.getTime() > USAGE_FRESH_MS) return unknown(`the oldest reading in Paseo's usage report is from ${readAt.toISOString()}, over ${USAGE_FRESH_MS / 60_000} min ago, and Paseo does not say which provider's it is`, "Press Refresh in Paseo's Plan usage");
+  if (!account.windows.length) return unknown(`${of}the usage report has no window with a limit`, "Check Plan usage in Paseo");
+  const low: string[] = [];
+  const left: string[] = [];
+  for (const w of account.windows) {
+    if (w.resetsAt && w.resetsAt > readAt && w.resetsAt <= now) {
+      left.push(`${w.label} started over at ${w.resetsAt.toISOString()}`);
+      continue;
+    }
+    if (w.remainingPct === undefined) return unknown(`${of}the usage report gives no percent for ${w.label}`, "Check Plan usage in Paseo");
+    const said = `${w.label} ${pct(w.remainingPct)} left, ${w.resetsAt ? `resets ${w.resetsAt.toISOString()}` : "no reset time given"}`;
+    left.push(said);
+    if (w.remainingPct < floor) low.push(said);
+  }
+  return {
+    hold: low.length ? `${provider} has less of its usage limit left than the ${floor}% automatic starts need (Settings → Autopilot): ${of}${low.join("; ")}` : "",
+    left: `${provider}: ${of}${left.join("; ")}`,
+  };
 }

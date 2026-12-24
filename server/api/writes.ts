@@ -11,7 +11,7 @@ import type {
   tasksStartRpc,
   tasksUpdateRpc,
 } from "../../shared/api.ts";
-import type { tasksArchiveRpc, tasksArchiveWorkspaceRpc, tasksContinueRpc, tasksRankRpc, tasksSeenRpc, uiMoveRpc } from "../../shared/ui.ts";
+import type { tasksArchiveRpc, tasksArchiveWorkspaceRpc, tasksContinueRpc, tasksRankRpc, tasksSeenRpc, uiMoveRpc, uiTasksManualRpc } from "../../shared/ui.ts";
 import { leftWorkspaces } from "../views.ts";
 import { closed, DEFAULT_ENVIRONMENT, DEFAULT_VARIANT, deliverySchema, type Entity, type EntityType, type Feature, hasLiveRun, lineLocked, type Milestone, refId, type Task, unheld } from "../../shared/model.ts";
 import { dependencyLoop } from "../plan/dependencies.ts";
@@ -21,7 +21,7 @@ import { SAFE_BRANCH } from "../sync/git.ts";
 import type { Plan } from "../plan/load.ts";
 import { type Operation, type Outcome, PERSON_STATUS, taskWithIssue } from "../sync/ops.ts";
 import { ISSUE_RULE, issueKey, parseIssueUrl } from "../../shared/issues.ts";
-import { planStart, type ReadContext, type StartOptions, startObjection } from "./reads.ts";
+import { planStart, type ReadContext, type StartOptions, startObjection, mirrorNote } from "./reads.ts";
 import { cleanLabel, findLabel, findPerson, LABEL_RULE, nextLabelColor, sameLabel } from "../../shared/labels.ts";
 import {
   type FoundEntity,
@@ -439,6 +439,8 @@ export async function createTask(ctx: WriteContext, input: RpcInput<typeof tasks
       depends_on: depends?.ok ? depends.value : undefined,
       issue: issue.value,
       agent_profile: profile?.name,
+      // To Do only, asked for in words: written to the plan, so it holds on every machine.
+      manual_only: input.start === false ? true : undefined,
     },
     `\n${taskBody(briefText(input.brief ?? ""), input.acceptance ?? [])}`,
     space.sync.takenIds(),
@@ -451,7 +453,7 @@ export async function createTask(ctx: WriteContext, input: RpcInput<typeof tasks
   const id = (op as Extract<Operation, { kind: "create" }>).id;
   // The task is made: a failure to ask for its start is said, never turned into a failed create.
   const start = await startNew(ctx, space, id, by, input.start).catch((error: unknown) => ({ start: "waits" as const, note: `not started: ${String((error as Error)?.message ?? error)}` }));
-  return { ok: true, id, title: input.title, status, start: start.start, start_note: start.note, error: "" };
+  return { ok: true, id, title: input.title, status, start: start.start, start_note: start.note, ...mirrorNote(ctx, space, id), error: "" };
 }
 
 // ---------------------------------------------------------------- tasks.update
@@ -608,7 +610,7 @@ export async function updateTask(ctx: WriteContext, input: RpcInput<typeof tasks
     ops.push({ op_id: opaqueId("op"), kind: "status", id: task.id, to: input.status, expect: task.status });
     fields.push("status");
   }
-  if (ops.length === 0) return { ok: true, id: task.id, title: task.title, status: task.status, changed: [], error: "" };
+  if (ops.length === 0) return { ok: true, id: task.id, title: task.title, status: task.status, changed: [], ...mirrorNote(ctx, space, task.id), error: "" };
 
   const outcomes = await record(ctx, space, ops);
   const changed: string[] = [];
@@ -627,6 +629,7 @@ export async function updateTask(ctx: WriteContext, input: RpcInput<typeof tasks
     title: after?.title ?? task.title,
     status: after?.status ?? task.status,
     changed,
+    ...mirrorNote(ctx, space, task.id),
     error: problems.length ? `${problems.join("; ")}.${applied}` : "",
   };
 }
@@ -783,6 +786,27 @@ export async function moveTask(ctx: WriteContext, input: RpcInput<typeof uiMoveR
   return { ok: problems.length === 0, id: task.id, changed, error: problems.length ? `${problems.join("; ")}.${applied}` : "" };
 }
 
+// ---------------------------------------------------------------- ui.tasks.manual
+
+/**
+ * The task screen's Manual only switch: the explicit change that lifts the hold, or puts it on. Only
+ * the dashboard offers it; tasks.update, which God Mode calls, takes no such argument.
+ */
+export async function setManualOnly(ctx: WriteContext, input: RpcInput<typeof uiTasksManualRpc>): Promise<RpcOutput<typeof uiTasksManualRpc>> {
+  const owner = ownerError(ctx);
+  if (owner) return { ok: false, error: owner };
+  const found = resolveEntity([...ctx.dashboard.spaces.values()], "task", input.task);
+  if (!found.ok) return { ok: false, error: found.error };
+  const { entity: task, space } = found.value;
+  if (Boolean(task.manual_only) === input.manual_only) return { ok: true, error: "" };
+  const op = set(task, "manual_only", input.manual_only ? true : null);
+  const reason = refusal((await record(ctx, space, [op])).get(op.op_id));
+  if (reason) return { ok: false, error: reason };
+  // A flag that waited for this mark may act now rather than after the next sync.
+  if (!input.manual_only) void ctx.dashboard.autopilot?.pass(ctx, true).catch(() => undefined);
+  return { ok: true, error: "" };
+}
+
 // ---------------------------------------------------------------- tasks.start
 
 type TaskStart = RpcOutput<typeof tasksStartRpc>;
@@ -818,7 +842,7 @@ export interface StartRequest extends StartOptions {
   guard?: (fresh: Plan) => string | undefined;
 }
 
-const SHOWN_NAMES = { project: "project", branch: "branch", workspace: "workspace", profile: "agent", issue: "issue", human: "person's-work mark" } as const;
+const SHOWN_NAMES = { project: "project", branch: "branch", workspace: "workspace", profile: "agent", issue: "issue", human: "hold on automatic starts" } as const;
 
 /**
  * Claims the task for a new run from this Mac (I5); the runner then creates the worktree and the
@@ -945,7 +969,7 @@ export async function releaseTask(ctx: WriteContext, input: RpcInput<typeof task
   const reason = refusal(outcomes.get(op.op_id));
   if (reason) return fail(reason, task);
   const agent = await stopReleased(ctx, task, run, input.to);
-  return { ok: true, id: task.id, status: input.to, agent, error: "" };
+  return { ok: true, id: task.id, status: input.to, agent, ...mirrorNote(ctx, space, task.id), error: "" };
 }
 
 /**
