@@ -11,11 +11,18 @@ import type { Pilot } from "./pilot.ts";
  * under its own idempotency key (I6), so a reload or a lost answer resends the same thing and Paseo
  * returns what it already made. A failed or unclear step is reconciled from Paseo (the run's label,
  * the workspace it made) before anything is declared failed.
+ *
+ * An asked-for agent ends one of three ways. Adopted: exactly one fits the run. Refused: Paseo itself
+ * said nothing was made and none is listed, so the claim is released. Unclear (everything else): the
+ * claim stays with the reason, the agent is only looked for from then on, never asked for again, and
+ * a person decides by releasing the task. An empty list is never proof that nothing was made.
  */
 
 export const LABEL_RUN = "dashboard.run";
 
 const NOT_HELD = "The task is no longer held by this run (released or changed meanwhile); nothing more was started.";
+/** How many times one plugin lifetime reads Paseo for an unclear agent; a reload reads again. */
+const AGENT_CHECKS = 10;
 
 export interface LaunchInput {
   run_id: string;
@@ -53,9 +60,11 @@ export interface RunnerOptions {
   /** How often to re-read a new workspace whose branch is not known yet. */
   branchChecks?: number;
   branchCheckDelayMs?: number;
+  /** How many reads an unclear agent gets before a person is asked to decide. */
+  agentChecks?: number;
   /**
-   * Ends the claim of a start that failed before Paseo was asked for its agent: nothing can run
-   * under that run, so the task goes back to be started again instead of staying held.
+   * Ends the claim of a start under which nothing can run (Paseo was not asked for its agent, or
+   * refused it): the task goes back to be started again instead of staying held.
    */
   release?: (run: RunRecord) => void;
   /**
@@ -68,6 +77,8 @@ export interface RunnerOptions {
 export class Runner {
   private readonly options: RunnerOptions;
   private readonly driving = new Map<string, Promise<void>>();
+  /** Reads spent on each unclear agent in this plugin lifetime. */
+  private readonly checks = new Map<string, number>();
 
   constructor(options: RunnerOptions) {
     this.options = options;
@@ -212,8 +223,18 @@ export class Runner {
     const held = this.holds(run);
     if (held === undefined) return;
     if (!held) return this.lost(paseo, run, attempt);
+    // Paseo's own word that a failed creation made nothing; the error it throws does not carry it.
+    let refused = false;
     try {
       if (!attempt.agentId) {
+        // What came of this agent is not known: it is only looked for, never asked for again.
+        if (attempt.unclear) return await this.recheck(paseo, run, attempt);
+        // Stored before `agents.create`, so an earlier drive may have sent it: what it made is read first.
+        const asked = attempt.state === "agent";
+        if (asked) {
+          const seen = await this.lookUp(paseo, run);
+          if (seen.matches.length || seen.elsewhere.length) return await this.settle(paseo, run, attempt, "its creation was interrupted", false);
+        }
         // The branch the creation answer reports. Paseo fills it from the worktree it just made, while
         // a later read of the workspace only has it once the daemon's git watcher has looked.
         let reported: string | undefined;
@@ -235,42 +256,118 @@ export class Runner {
           this.store.save();
           reported = branchIn(workspace.current?.());
         }
-        const actual = reported || (await this.branchOf(paseo, attempt.workspaceId));
+        // `agents.create` reads the workspace before it sends anything: read here, so that a read that
+        // fails is not taken for a creation without an answer.
+        const workspace = paseo.workspaces.ref(attempt.workspaceId);
+        const descriptor = await workspace.refresh();
+        if (!descriptor) throw new Error(`Paseo has no workspace ${attempt.workspaceId}`);
+        const actual = reported || branchIn(descriptor) || (await this.branchOf(paseo, attempt.workspaceId));
         // The creation and the reads took time: the claim is asked about again, and nothing is awaited
         // between this answer and `agents.create`. A run that lost its task archives and releases nothing.
         const still = this.holds(run);
         if (still === undefined) return;
         if (!still) return await this.lost(paseo, run, attempt);
-        if (actual !== run.branch) return await this.wrongBranch(paseo, run, attempt, actual);
+        if (actual !== run.branch) {
+          // An agent asked for before may be in that workspace and have moved it: nothing is archived or released.
+          if (asked) return await this.settle(paseo, run, attempt, `the workspace of its interrupted creation is no longer on ${run.branch}`, false);
+          return await this.wrongBranch(paseo, run, attempt, actual);
+        }
         attempt.state = "agent";
         this.store.save();
-        const agent = await paseo.workspaces.ref(attempt.workspaceId).agents.create({ ...(attempt.agentRequest as object), idempotencyKey: `${attempt.key}:agent` } as never);
+        const onEvent = (creation: { phase?: string; outcomeUnknown?: boolean }) => {
+          refused = creation.phase === "failed" && creation.outcomeUnknown === false;
+        };
+        const agent = await workspace.agents.create({ ...(attempt.agentRequest as object), idempotencyKey: `${attempt.key}:agent`, onEvent } as never);
         attempt.agentId = agent.id;
         run.agentId = agent.id;
       }
       await this.started(paseo, run, attempt);
     } catch (error) {
       const message = String((error as Error)?.message ?? error);
-      // Unclear or failed: whatever Paseo made under this run is adopted before giving up (I6).
-      const found = await this.reconcile(paseo, run).catch(() => undefined);
-      if (found?.agentId) {
-        this.adopt(run, attempt, found);
-        return this.started(paseo, run, attempt);
-      }
+      // The agent is known: the claim is its run's, and a later `recover()` goes on.
+      if (attempt.agentId) return this.log(`run ${run.run_id}: ${message}`);
+      // Asked for and not answered with an agent: only `settle` says what that means for the claim.
+      if (attempt.state === "agent") return await this.settle(paseo, run, attempt, message, refused);
       const still = this.holds(run);
       // Nothing is settled while it cannot be told: a later `recover()` asks Paseo again.
       if (still === undefined) return this.log(`run ${run.run_id}: ${message}; not settled, the claim cannot be told now`);
       // The task was released or taken meanwhile: there is no claim of this run left to release.
       if (!still) return this.lost(paseo, run, attempt);
-      // No agent exists under the run (the one asked for was refused or never found): nothing runs under
-      // the claim, so it is released. An agent Paseo still makes late is not tracked by a run that ended.
+      // No agent was asked for, so nothing runs under the claim.
       const orphan = !attempt.workspaceId && attempt.state === "workspace" ? " A workspace Paseo may have made for it stays in Paseo." : "";
-      const released = this.options.release ? `${orphan} Its claim is being released back to todo so the task can be started again.` : "";
-      const end = released && !/[.!?]$/.test(message) ? "." : "";
       // Said as the step that failed: Paseo refusing the worktree (a branch git holds elsewhere) is not an agent failing.
       const step = attempt.state === "workspace" && !attempt.workspaceId ? `Creating the workspace on ${run.branch} failed` : "Starting the agent failed";
-      this.fail(run, attempt, `${step}: ${message}${end}${released}`, true);
+      this.giveUp(run, attempt, step, message, orphan);
     }
+  }
+
+  /** Ends a start under which nothing runs, and releases its claim. */
+  private giveUp(run: RunRecord, attempt: Attempt, step: string, message: string, orphan = ""): void {
+    const released = this.options.release ? `${orphan} Its claim is being released back to todo so the task can be started again.` : "";
+    const end = released && !/[.!?]$/.test(message) ? "." : "";
+    this.fail(run, attempt, `${step}: ${message}${end}${released}`, true);
+  }
+
+  /** One more read for an unclear agent, while this lifetime has reads left; a person is asked after that. */
+  private async recheck(paseo: PaseoApi, run: RunRecord, attempt: Attempt): Promise<void> {
+    if ((this.checks.get(run.run_id) ?? 0) >= (this.options.agentChecks ?? AGENT_CHECKS)) return;
+    await this.settle(paseo, run, attempt, attempt.unclear!, false);
+  }
+
+  /**
+   * What came of an agent Paseo was asked for, read and never asked again: adopted when exactly one
+   * fits the run, released when Paseo refused it and lists none, and otherwise kept unclear.
+   * `refused` is Paseo's own answer to the creation that just failed, not an empty list.
+   */
+  private async settle(paseo: PaseoApi, run: RunRecord, attempt: Attempt, why: string, refused: boolean): Promise<void> {
+    this.checks.set(run.run_id, (this.checks.get(run.run_id) ?? 0) + 1);
+    let unread = "";
+    const seen = await this.lookUp(paseo, run).catch((error: unknown) => {
+      unread = String((error as Error)?.message ?? error);
+      return undefined;
+    });
+    const found = seen && only(seen.matches);
+    if (found) {
+      this.adopt(run, attempt, found);
+      return this.started(paseo, run, attempt);
+    }
+    const still = this.holds(run);
+    if (still === false) return this.lost(paseo, run, attempt);
+    const nothingListed = !seen || (!seen.matches.length && !seen.elsewhere.length);
+    if (refused && nothingListed) {
+      // Released only while it can be told the claim is this run's; a later `recover()` asks again, and
+      // Paseo, having made nothing, may take the same key anew.
+      if (still === undefined) return this.log(`run ${run.run_id}: ${why}; not settled, the claim cannot be told now`);
+      return this.giveUp(run, attempt, "Starting the agent failed", why);
+    }
+    this.keep(run, attempt, why, seen, unread);
+  }
+
+  /** The claim stays with the reason: pending while reads are left, failed once a person has to act. */
+  private keep(run: RunRecord, attempt: Attempt, why: string, seen: Found | undefined, unread: string): void {
+    attempt.unclear ??= why;
+    const several = (seen?.matches.length ?? 0) > 1;
+    const spent = (this.checks.get(run.run_id) ?? 0) >= (this.options.agentChecks ?? AGENT_CHECKS);
+    const found = several
+      ? `Paseo lists ${seen!.matches.length} agents of this run (${seen!.matches.map((m) => m.agentId).join(", ")})`
+      : seen?.elsewhere.length
+        ? `an agent labelled with this run is outside its workspace (${seen.elsewhere.join(", ")}), so it is not taken as this run's`
+        : unread
+          ? `Paseo could not list its agents: ${unread}`
+          : "Paseo lists no agent of this run yet";
+    const claimed = "The task stays claimed and no second agent is asked for";
+    // The step comes first: the reads that show this cut it short.
+    const next = several
+      ? "Leave one of this run's agents unarchived in Paseo and reload the plugin, or release the task to todo."
+      : spent
+        ? "Reload the plugin to look again, or release the task to todo once Paseo shows no chat of it at work."
+        : `${claimed}; this Mac looks again after each sync.`;
+    const error = `${next} Paseo gave no clear answer about the agent (${attempt.unclear.replace(/[.\s]+$/, "")}), and ${found}.${several || spent ? ` ${claimed}.` : ""}`;
+    // Once failed it stays so until an agent is adopted: a reload's reads do not report it anew.
+    const activity = several || spent || run.activity === "failed" ? "failed" : "launching";
+    if (run.activity === activity && run.error === error) return this.store.save();
+    this.store.setActivity(run, activity, this.stamp(), { error });
+    this.log(`run ${run.run_id}: ${error}`);
   }
 
   private async wrongBranch(paseo: PaseoApi, run: RunRecord, attempt: Attempt, actual: string): Promise<void> {
@@ -300,6 +397,11 @@ export class Runner {
     attempt.agentId = found.agentId;
     run.workspaceId = found.workspaceId ?? run.workspaceId;
     run.agentId = found.agentId;
+    if (attempt.unclear) {
+      delete attempt.unclear;
+      this.checks.delete(run.run_id);
+      this.store.setActivity(run, "launching", this.stamp(), { error: undefined });
+    }
   }
 
   /** The run has its agent: it goes on as long as it still holds its task. */
@@ -322,13 +424,15 @@ export class Runner {
   private async lost(paseo: PaseoApi, run: RunRecord, attempt: Attempt): Promise<void> {
     if (!attempt.agentId && attempt.state === "agent") {
       // The agent was asked for before a restart or a failed answer: it is looked for by the run's label.
-      const found = await this.reconcile(paseo, run).catch((error: unknown) => {
+      const seen = await this.lookUp(paseo, run).catch((error: unknown) => {
         this.log(`run ${run.run_id}: looking for its agent: ${(error as Error).message}`);
-        return null;
+        return undefined;
       });
       // Paseo could not be asked: the run stays unfinished, and a later `recover()` looks again.
-      if (found === null) return;
-      if (found?.agentId) this.adopt(run, attempt, found);
+      if (!seen) return;
+      const found = only(seen.matches);
+      if (found) this.adopt(run, attempt, found);
+      else if (seen.matches.length) return this.drop(run, attempt, ` Paseo lists agents of this run (${seen.matches.map((m) => m.agentId).join(", ")}); stop them there.`);
     }
     if (!attempt.agentId) return this.drop(run, attempt);
     await this.stopLost(run, attempt);
@@ -338,11 +442,12 @@ export class Runner {
    * Ends a start that made no agent and lost its task. Nothing failed, so it reads as stopped (the
    * autopilot pauses a project on a failed run), and there is no claim of this run left to release.
    */
-  private drop(run: RunRecord, attempt: Attempt): void {
+  private drop(run: RunRecord, attempt: Attempt, more = ""): void {
     attempt.state = "failed";
-    attempt.error = NOT_HELD;
-    this.store.setActivity(run, "stopped", this.stamp(), { error: NOT_HELD });
-    this.log(`run ${run.run_id}: ${NOT_HELD}`);
+    attempt.error = `${NOT_HELD}${more}`;
+    delete attempt.unclear;
+    this.store.setActivity(run, "stopped", this.stamp(), { error: attempt.error });
+    this.log(`run ${run.run_id}: ${attempt.error}`);
   }
 
   private async stopLost(run: RunRecord, attempt: Attempt): Promise<void> {
@@ -370,19 +475,21 @@ export class Runner {
     return pickWorkspace(listed.entries as WorkspaceEntry[], run, taken);
   }
 
-  /** An agent created for this run, found by its label and accepted only in the run's workspace. */
-  async reconcile(paseo: PaseoApi, run: RunRecord): Promise<{ agentId?: string; workspaceId?: string } | undefined> {
+  /** The agents labelled with the run: those in a workspace of the run fit it, the others do not. */
+  private async lookUp(paseo: PaseoApi, run: RunRecord): Promise<Found> {
     const listed = await paseo.agents.list({ filter: { labels: { [LABEL_RUN]: run.run_id }, includeArchived: true } } as never);
-    for (const entry of listed.entries as { agent?: { id: string; workspaceId?: string | null } }[]) {
+    const seen: Found = { matches: [], elsewhere: [] };
+    for (const entry of listed.entries as { agent?: { id: string; workspaceId?: string | null; archivedAt?: string | null } }[]) {
       const agent = entry.agent;
       if (!agent) continue;
-      const attempt = run.attempts.find((a) => a.workspaceId && a.workspaceId === agent.workspaceId);
-      if (attempt) return { agentId: agent.id, workspaceId: agent.workspaceId ?? undefined };
+      if (run.attempts.some((a) => a.workspaceId && a.workspaceId === agent.workspaceId)) {
+        seen.matches.push({ agentId: agent.id, workspaceId: agent.workspaceId ?? undefined, archived: Boolean(agent.archivedAt) });
+      } else seen.elsewhere.push(agent.id);
     }
-    return undefined;
+    return seen;
   }
 
-  /** `release`: the start never asked Paseo for an agent, so its claim ends with it. */
+  /** `release`: nothing can run under this start, so its claim ends with it. */
   private fail(run: RunRecord, attempt: Attempt, error: string, release = false): void {
     attempt.state = "failed";
     attempt.error = error;
@@ -402,6 +509,25 @@ export class Runner {
       data: { task: run.task, space: run.space, branch: run.branch, run: run.run_id },
     });
   }
+}
+
+interface Match {
+  agentId: string;
+  workspaceId?: string;
+  archived: boolean;
+}
+
+interface Found {
+  matches: Match[];
+  /** Ids of agents with the run's label outside its workspaces. */
+  elsewhere: string[];
+}
+
+/** The one agent that is the run's: the only match, or the only one a person left unarchived. */
+function only(matches: Match[]): Match | undefined {
+  if (matches.length === 1) return matches[0];
+  const open = matches.filter((match) => !match.archived);
+  return open.length === 1 ? open[0] : undefined;
 }
 
 /** The checked-out branch a workspace descriptor reports; empty when it does not say yet. */

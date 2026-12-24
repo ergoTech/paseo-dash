@@ -97,6 +97,9 @@ export function classifyHold(dashboard: Dashboard, space: SpaceEntry, task: Task
   if (!run && task.run_host && task.run_host !== host) {
     return row("other_mac", `held by ${task.run_by ?? "someone"} on ${task.run_host}; only that Mac knows whether its agent works`, "", `ask on ${task.run_host}; a release here ends the hold, and its agent stops once that Mac syncs (not on a release to done)`);
   }
+  if (run?.attempts.at(-1)?.unclear) {
+    return row("failed", `its start may have made an agent: ${run.error ?? "no error said"}`, "", "look in Paseo for a chat of this task; release it only once none is at work");
+  }
   if (run?.activity === "failed") {
     return row("failed", `its agent failed: ${run.error ?? "no error said"}`, "todo", "read the error; continue its chat if it can go on, else release it to todo to start it again");
   }
@@ -186,6 +189,7 @@ export function readBack(ctx: ReadContext, items: Item[]): Pick<Holds, "releases
   const releases: string[] = [];
   const refused: string[] = [];
   let here = 0;
+  let unclear = 0;
   const elsewhere = new Set<string>();
   planned.forEach((p, index) => {
     if ("error" in p) {
@@ -196,10 +200,12 @@ export function readBack(ctx: ReadContext, items: Item[]): Pick<Holds, "releases
     releases.push(change(p.task, to));
     const run = localRun(ctx.dashboard.runs, p.task);
     if (run?.agentId && run.activity !== "stopped") here += 1;
+    else if (run?.attempts.at(-1)?.unclear) unclear += 1;
     else if (!run && p.task.run_host && p.task.run_host !== host && to !== "done") elsewhere.add(p.task.run_host);
   });
   const agents = [
-    here ? `${here} agent${here > 1 ? "s" : ""} on this Mac stop` : "no agent on this Mac is at work in them",
+    here ? `${here} agent${here > 1 ? "s" : ""} on this Mac stop` : unclear ? "" : "no agent on this Mac is at work in them",
+    unclear ? `${unclear} start${unclear > 1 ? "s" : ""} may have made an agent: look in Paseo` : "",
     elsewhere.size ? `those on ${[...elsewhere].sort().join(", ")} stop once they sync` : "",
     "chats and workspaces stay",
   ].filter(Boolean);

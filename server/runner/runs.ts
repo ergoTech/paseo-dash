@@ -26,6 +26,11 @@ const attemptSchema = z.object({
   agentId: z.string().optional(),
   state: z.enum(["pending", "workspace", "agent", "done", "failed"]),
   error: z.string().optional(),
+  /**
+   * Why what came of the asked-for agent is not known (runner.ts): it is only looked for from then on,
+   * never asked for again. The state stays `agent`, which an older plugin reads as unfinished.
+   */
+  unclear: z.string().optional(),
 });
 export type Attempt = z.output<typeof attemptSchema>;
 

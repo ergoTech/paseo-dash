@@ -82,7 +82,10 @@ export interface FakePaseoOptions {
    * with the same key fails again, as the daemon does.
    */
   failAfterCreate?: { workspace?: number; agent?: number };
-  /** Every agent creation fails with this error and makes nothing. */
+  /**
+   * Every agent creation fails with this error and makes nothing; the creation's `onEvent` is told so,
+   * as the daemon tells it (`outcomeUnknown: false`).
+   */
   agentError?: string;
   /** Paseo projects on this machine, shaped like `projects.list` entries; `workspaces.open` adds one. */
   projects?: { projectId: string; projectDisplayName: string; projectKind: "git" | "non_git" | "directory"; projectRootPath: string }[];
@@ -292,9 +295,14 @@ export class FakePaseo {
           },
           agents: {
             create: async (options: Record<string, unknown>) => {
-              const { idempotencyKey, ...request } = options;
+              // The observer stays with the client: it is not part of the request the daemon sees.
+              const { idempotencyKey, onEvent, ...request } = options as Record<string, unknown> & { onEvent?: (creation: unknown) => void };
               await fake.options.beforeAgentCreate?.();
-              if (fake.options.agentError) throw new Error(fake.options.agentError);
+              if (fake.options.agentError) {
+                fake.calls.push({ kind: "agent", key: idempotencyKey as string | undefined });
+                onEvent?.({ kind: "agent", phase: "failed", outcomeUnknown: false, error: fake.options.agentError });
+                throw new Error(fake.options.agentError);
+              }
               const made = fake.keyed(
                 "agent",
                 idempotencyKey as string | undefined,

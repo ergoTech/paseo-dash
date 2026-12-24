@@ -121,7 +121,8 @@ export function activityText(task: Task, host = localHost(), run?: RunRecord, cl
   if (run && run.run_id === task.run_id) {
     switch (run.activity) {
       case "launching":
-        return "launching on this Mac";
+        // An error while launching says why the start is still pending (runner.ts, an unclear agent).
+        return `launching on this Mac${run.error ? `: ${cut(run.error, 300)}` : ""}`;
       case "working":
         return "working on this Mac";
       case "waiting":
