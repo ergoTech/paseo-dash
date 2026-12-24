@@ -408,6 +408,7 @@ export function getTask(ctx: ReadContext, input: RpcInput<typeof tasksGetRpc>): 
   return {
     id: task.id,
     title: task.title,
+    ...mirrorNote(ctx, space, task.id),
     status: task.status,
     activity: activityText(task, host, run, claiming(ctx.dashboard, task), ctx.dashboard.chats.of(run)),
     needs: needed?.kind ?? "",
@@ -446,6 +447,12 @@ export function getTask(ctx: ReadContext, input: RpcInput<typeof tasksGetRpc>): 
     ...sharesFiles(ctx, task.id),
     error: "",
   };
+}
+
+/** `mirror`: what this Mac's issue mirror publishes of the task, when anything. */
+export function mirrorNote(ctx: ReadContext, space: SpaceEntry, id: string): { mirror?: string } {
+  const mirror = ctx.dashboard.mirror.note({ key: space.record.key, sync: space.sync }, id);
+  return mirror ? { mirror } : {};
 }
 
 /** The card's PR/MRs of every repository, when they say more than `pr`; an old reading starts a new one. */

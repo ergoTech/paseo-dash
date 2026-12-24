@@ -21,7 +21,7 @@ import { SAFE_BRANCH } from "../sync/git.ts";
 import type { Plan } from "../plan/load.ts";
 import { type Operation, type Outcome, PERSON_STATUS, taskWithIssue } from "../sync/ops.ts";
 import { ISSUE_RULE, issueKey, parseIssueUrl } from "../../shared/issues.ts";
-import { planStart, type ReadContext, type StartOptions, startObjection } from "./reads.ts";
+import { planStart, type ReadContext, type StartOptions, startObjection, mirrorNote } from "./reads.ts";
 import { cleanLabel, findLabel, findPerson, LABEL_RULE, nextLabelColor, sameLabel } from "../../shared/labels.ts";
 import {
   type FoundEntity,
@@ -453,7 +453,7 @@ export async function createTask(ctx: WriteContext, input: RpcInput<typeof tasks
   const id = (op as Extract<Operation, { kind: "create" }>).id;
   // The task is made: a failure to ask for its start is said, never turned into a failed create.
   const start = await startNew(ctx, space, id, by, input.start).catch((error: unknown) => ({ start: "waits" as const, note: `not started: ${String((error as Error)?.message ?? error)}` }));
-  return { ok: true, id, title: input.title, status, start: start.start, start_note: start.note, error: "" };
+  return { ok: true, id, title: input.title, status, start: start.start, start_note: start.note, ...mirrorNote(ctx, space, id), error: "" };
 }
 
 // ---------------------------------------------------------------- tasks.update
@@ -610,7 +610,7 @@ export async function updateTask(ctx: WriteContext, input: RpcInput<typeof tasks
     ops.push({ op_id: opaqueId("op"), kind: "status", id: task.id, to: input.status, expect: task.status });
     fields.push("status");
   }
-  if (ops.length === 0) return { ok: true, id: task.id, title: task.title, status: task.status, changed: [], error: "" };
+  if (ops.length === 0) return { ok: true, id: task.id, title: task.title, status: task.status, changed: [], ...mirrorNote(ctx, space, task.id), error: "" };
 
   const outcomes = await record(ctx, space, ops);
   const changed: string[] = [];
@@ -629,6 +629,7 @@ export async function updateTask(ctx: WriteContext, input: RpcInput<typeof tasks
     title: after?.title ?? task.title,
     status: after?.status ?? task.status,
     changed,
+    ...mirrorNote(ctx, space, task.id),
     error: problems.length ? `${problems.join("; ")}.${applied}` : "",
   };
 }
@@ -968,7 +969,7 @@ export async function releaseTask(ctx: WriteContext, input: RpcInput<typeof task
   const reason = refusal(outcomes.get(op.op_id));
   if (reason) return fail(reason, task);
   const agent = await stopReleased(ctx, task, run, input.to);
-  return { ok: true, id: task.id, status: input.to, agent, error: "" };
+  return { ok: true, id: task.id, status: input.to, agent, ...mirrorNote(ctx, space, task.id), error: "" };
 }
 
 /**

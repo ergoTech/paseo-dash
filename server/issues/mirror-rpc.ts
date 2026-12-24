@@ -1,9 +1,9 @@
 import type { RpcInput, RpcOutput } from "@getpaseo/plugin";
-import type { issuesMirrorReadRpc, issuesMirrorSetRpc } from "../../shared/issues.ts";
+import { issueKey, type issuesMirrorReadRpc, type issuesMirrorSetRpc } from "../../shared/issues.ts";
 import { resolveCreateSpace } from "../api/resolve.ts";
 import { ownerError, type WriteContext } from "../api/writes.ts";
 import { IssueWriter } from "./forge-write.ts";
-import { projectRepo } from "./link.ts";
+import { destinationsOf, mirrorMarker, scopeOf } from "./mirror.ts";
 
 /**
  * Settings → a space → "Mirror issues" (09-forge-issues.md, the mirror): this machine's switch and
@@ -11,52 +11,52 @@ import { projectRepo } from "./link.ts";
  * accepted task an issue other people see.
  */
 
-/** A repository's visibility is asked again after this long. */
-const VISIBILITY_FRESH_MS = 10 * 60_000;
-const visibilities = new Map<string, { at: number; visibility: string; note: string; write: boolean }>();
-
 type Read = RpcOutput<typeof issuesMirrorReadRpc>;
 
 export async function readMirror(ctx: WriteContext, input: RpcInput<typeof issuesMirrorReadRpc>): Promise<Read> {
-  const empty: Read = { on: false, mirrored: 0, waiting: 0, problems: [], paused: [], read_only: [], repositories: [], error: "" };
+  const empty: Read = { on: false, mirrored: 0, waiting: 0, problems: [], paused: [], read_only: [], held: [], collisions: [], repositories: [], revision: "", error: "" };
   const owner = ownerError(ctx);
   if (owner) return { ...empty, error: owner };
   const found = resolveCreateSpace(ctx.dashboard, input.space);
   if (!found.ok) return { ...empty, error: found.error };
   const space = found.value;
+  const key = space.record.key;
+  const mirror = ctx.dashboard.mirror;
   const store = ctx.dashboard.mirrorStore;
   // A repository found read-only shows as such at once, not when its records are next tried. Read
   // beside the visibility reads below, so the two never add up against Paseo's 30 seconds.
-  const learning = store?.on(space.record.key) ? ctx.dashboard.mirror.learnAccess({ key: space.record.key, sync: space.sync }) : Promise.resolve();
+  const learning = store?.on(key) ? mirror.learnAccess({ key, sync: space.sync }) : Promise.resolve();
   if (!input.visibility) await learning;
-  const status = ctx.dashboard.mirror.status({ key: space.record.key, sync: space.sync });
-  const answer: Read = { ...empty, on: store?.on(space.record.key) ?? false, ...status };
+  const status = mirror.status({ key, sync: space.sync });
+  const answer: Read = { ...empty, on: store?.on(key) ?? false, ...status };
   if (!input.visibility) return answer;
   const writer = new IssueWriter(ctx.dashboard.forge, ctx.dashboard.dataDir);
-  const now = Date.now();
-  // In parallel, so a few slow forges still answer within Paseo's 30 seconds.
-  const projects = Object.entries(space.sync.plan.space?.projects ?? {});
-  const [repositories] = await Promise.all([
+  const records = store?.records(key) ?? [];
+  const own = new Set(records.map((r) => issueKey(r.url)));
+  // A create of this machine whose answer was lost has no URL yet; its marker says whose it is.
+  const creating = new Set(records.filter((r) => r.state === "creating").map((r) => mirrorMarker(r.space, r.task)));
+  // Only reads of the forge, and nothing of the plan or mirror.json changes. In parallel, so a few
+  // slow forges still answer within Paseo's 30 seconds.
+  const [read] = await Promise.all([
     Promise.all(
-    projects.map(async ([key, project]) => {
-      const repo = projectRepo(project);
-      if (!repo) return { project: key, repository: project.remote, visibility: "unknown", note: "the remote does not name a repository", write: false };
-      const name = `${repo.host}/${repo.repo}`;
-      let known = visibilities.get(name);
-      if (!known || now - known.at >= VISIBILITY_FRESH_MS) {
-        const read = await writer.access(repo);
-        known = read.ok
-          ? { at: now, visibility: read.value.visibility || "unknown", note: read.value.visibility ? "" : "the forge did not say whether the repository is public", write: read.value.write }
-          : { at: now, visibility: "unknown", note: read.error, write: false };
-        visibilities.set(name, known);
-      }
-      return { project: key, repository: name, visibility: known.visibility, note: known.note, write: known.write };
-    }),
+      destinationsOf(space.sync.plan, records).map(async ({ repo, projects }) => {
+        const [known, marked] = await Promise.all([mirror.destination(repo), writer.marked(repo, `<!-- paseo-dashboard mirror ${key}/`)]);
+        const others = marked.ok ? marked.value.filter(({ url, last }) => !own.has(issueKey(url)) && !creating.has(last)).length : undefined;
+        return { repo, projects, known, others };
+      }),
     ),
     learning,
   ]);
+  const repositories = read.map(({ repo, projects, known, others }) => ({
+    project: projects.join(", "),
+    repository: `${repo.host}/${repo.repo}`,
+    visibility: known.visibility,
+    note: known.note,
+    write: known.write,
+    ...(others === undefined ? {} : { others }),
+  }));
   // The status again: what the access reads beside these learned.
-  return { ...answer, ...ctx.dashboard.mirror.status({ key: space.record.key, sync: space.sync }), repositories };
+  return { ...answer, ...mirror.status({ key, sync: space.sync }), repositories, revision: scopeOf(read).revision };
 }
 
 type Switch = RpcOutput<typeof issuesMirrorSetRpc>;
@@ -69,18 +69,24 @@ export function setMirror(ctx: WriteContext, input: RpcInput<typeof issuesMirror
   const key = found.value.record.key;
   const store = ctx.dashboard.mirrorStore;
   if (!store) return { ok: false, on: false, error: "Paseo Dash has not started" };
-  if (input.on && !input.confirmed) {
-    return {
-      ok: false,
-      on: store.on(key),
-      error:
+  const refuse = (why: string): Switch => ({ ok: false, on: store.on(key), error: why });
+  let destinations: Record<string, string> | undefined;
+  if (input.on) {
+    if (!input.confirmed) {
+      return refuse(
         "Not turned on: confirm first. Every accepted task of the space becomes an issue in its project's repository, with its brief as the issue's text (public in a public repository), and only one machine should mirror a space.",
-    };
+      );
+    }
+    // What was previewed must be what is confirmed: the same repositories, visibility and access.
+    const read = destinationsOf(found.value.sync.plan, store.records(key)).map(({ repo }) => ({ repo, known: ctx.dashboard.mirror.known(repo) }));
+    const scope = read.every((d) => d.known) ? scopeOf(read as Parameters<typeof scopeOf>[0]) : undefined;
+    if (!scope || scope.revision !== input.preview) return refuse("Not turned on: preview the repositories and their visibility first (they may have changed since), then confirm.");
+    destinations = scope.approved;
   }
   try {
-    store.setOn(key, input.on, (ctx.now ?? (() => new Date()))().toISOString());
+    store.setOn(key, input.on, (ctx.now ?? (() => new Date()))().toISOString(), destinations);
   } catch (error) {
-    return { ok: false, on: store.on(key), error: `not saved: ${String((error as Error)?.message ?? error)}` };
+    return refuse(`not saved: ${String((error as Error)?.message ?? error)}`);
   }
   if (input.on) void ctx.dashboard.mirror.pass().catch(() => undefined);
   return { ok: true, on: input.on, error: "" };
