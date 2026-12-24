@@ -370,7 +370,7 @@ test("while it cannot be told whether the run holds, nothing is created or settl
   t.answer.holds = false;
   t.runner.recover();
   await t.runner.idle();
-  assert.deepEqual([t.stopped, run.activity, run.attempts[0]!.state], [[run.agentId], "stopped", "done"]);
+  assert.deepEqual([t.stopped, run.activity, run.attempts[0]!.state], [[run.agentId], "working", "done"]);
   assert.match(run.error ?? "", /its agent could not be stopped: no way to stop it/);
   assert.deepEqual([agentCreations(fake).length, t.released], [1, []]);
 });
@@ -429,7 +429,7 @@ test("an agent whose creation answer is lost after the task was lost is found an
       await t.runner.idle();
     }
     const [agentId] = [...fake.agents.keys()];
-    assert.deepEqual([run.activity, run.agentId, t.stopped, t.released], ["stopped", agentId, [agentId], []]);
+    assert.deepEqual([run.activity, run.agentId, t.stopped, t.released], ["working", agentId, [agentId], []], "its stop failed, so it is not called stopped");
     assert.equal(agentCreations(fake).length, 1);
   }
 });
@@ -880,16 +880,23 @@ test("a run dropped before the marker existed still warns and names its agents",
   assert.match(unidentifiedAgent(stored), /lists several for this run \(agent-1, agent-twin\)/);
 });
 
-test("a late agent that cannot be stopped is said so on a retry of the batch", async () => {
-  const t = await unclearStart();
-  try {
-    t.lookup.fails = false;
-    const { retry } = await queuedBatch(t);
-    await t.recover();
-    t.run.error = "The task is no longer held by this run, and its agent could not be stopped: offline";
-    assert.match((await retry()).items[0]!.agent, /^its agent could not be stopped: check its chat.*offline/);
-  } finally {
-    t.s.stop();
+test("a retry of the batch says a late agent's stop as the run records it", async () => {
+  for (const [state, expected] of [
+    ["unknown", /^its agent could not be stopped: check its chat\. offline$/],
+    // Confirmed since: the error the failed attempt left on the run no longer counts.
+    ["confirmed", /^its agent was identified late and reads as stopped now/],
+  ] as const) {
+    const t = await unclearStart();
+    try {
+      t.lookup.fails = false;
+      const { retry } = await queuedBatch(t);
+      await t.recover();
+      t.run.error = "The task is no longer held by this run, and its agent could not be stopped: offline";
+      t.run.stop = { at: "2026-10-26T09:00:00Z", state, why: "offline" };
+      assert.match((await retry()).items[0]!.agent, expected, state);
+    } finally {
+      t.s.stop();
+    }
   }
 });
 

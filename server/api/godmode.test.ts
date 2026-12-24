@@ -69,7 +69,7 @@ async function godMode(): Promise<{ paseo?: GodMode; caps?: { resultLines: (v: u
 async function see(s: Awaited<ReturnType<typeof setup>>, task: string) {
   const plan = await planStart(s.ctx, { task });
   assert.ok("found" in plan, "error" in plan ? plan.error : "");
-  for (const part of plan.parts) s.dashboard.seen!.mark("TST", part);
+  for (const part of plan.parts) s.dashboard.seen!.approve("TST", part);
 }
 
 function client(ctx: WriteContext, forge: CommandRunner = async () => ({ code: 1, stdout: "" })) {
@@ -155,7 +155,7 @@ test("God Mode drives the plugin: reads, a low-risk action twice, task events re
       autopilot.data.result.flags.map((f: Record<string, unknown>) => [f.task, f.paused]),
       [["TST-TASK1", false]],
     );
-    assert.match(autopilot.data.result.flags[0].state, /open TST-TASK1 once/);
+    assert.match(autopilot.data.result.flags[0].state, /TST-TASK1: approve /);
     setAutopilot(s.ctx, { space: "TST", task: "TST-TASK1", on: false });
 
     const add = { plugin: "dashboard", operation: "add_to_inbox", args: { items: [{ title: "probe draft" }] }, secret };
@@ -371,7 +371,7 @@ test("God Mode resumes one paused autopilot task: read-back first, a stale yes i
     const done = await pluginActionOn(daemon, { ...fx, confirmation: yes.data.confirmation });
     assert.equal(done.data.outcome, "done", done.text);
     assert.equal(done.data.result.state, "queued", "its instructions were never seen here: it waits");
-    assert.match(done.data.result.wait, /open TST-FX001 once/);
+    assert.match(done.data.result.wait, /TST-FX001: approve /);
     assert.equal(paused("TST-FX001"), false);
     // The same confirmed call again: not paused any more, so refused, and nothing new starts.
     const again = await pluginActionOn(daemon, { ...fx, confirmation: yes.data.confirmation });

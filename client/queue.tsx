@@ -48,7 +48,7 @@ export function StartNextButton({ space, styles, theme }: { space?: string; styl
   );
 }
 
-function useAutopilot() {
+export function useAutopilot() {
   const read = useRpc(autopilotReadRpc);
   return useQuery({ queryKey: ["dashboard", "autopilot"], queryFn: () => read({}), refetchInterval: REFRESH_MS });
 }
@@ -97,6 +97,9 @@ export function AutopilotToggle({ space, task, project, styles, theme }: { space
   return (
     <View style={{ gap: 4 }}>
       <Toggle label={label} value={Boolean(flag)} onChange={(on) => void set({ space, task, project, on })} theme={theme} />
+      {state && !state.error ? (
+        <Text style={styles.muted}>{flag ? "Flag saved on this Mac. It is checked after each sync of the plans and when a run here stops, and stays until you turn it off or, for one task, it starts." : "No flag saved: this switch starts nothing."}</Text>
+      ) : null}
       {flag?.state ? <Text style={flag.paused ? styles.error : styles.muted}>{flag.state}</Text> : null}
       {flag?.paused ? <Button label="Resume" ghost onPress={() => void set({ space, task, project, resume: true })} styles={styles} /> : null}
     </View>

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { projectCheckout, setup, NOW } from "./api/testing.ts";
 import { createTask, markSeen, releaseTask, setManualOnly, startTask, updateTask, type WriteContext } from "./api/writes.ts";
 import { startPlan, startSet } from "./api/start-set.ts";
-import { startCheck } from "./api/reads.ts";
+import { instructionTexts, startCheck } from "./api/reads.ts";
 import { startCandidates } from "./api/candidates.ts";
 import { previewQueue, setQueue } from "./managed/rpc.ts";
 import { nextTask, readAutopilot, setAutopilot, startReady } from "./queue.ts";
@@ -33,8 +33,11 @@ const make = async (s: S, extra: Partial<Parameters<typeof createTask>[1]> = {})
   assert.equal(made.ok, true, made.error);
   return made;
 };
-/** The person opens the card: its instructions count as seen, as the task screen records it. */
-const see = (s: S, id: string) => assert.equal(markSeen(s.ctx, { task: id, hash: taskView(s.dashboard, { task: id }).instructions_hash }).ok, true);
+/** The person approves the card's instructions as they are, so only the hold under test keeps a start back. */
+const see = (s: S, id: string) => {
+  const space = s.dashboard.spaces.get("TST")!;
+  for (const part of instructionTexts(space.sync.root, space.sync.plan.entities.get(id)!)) s.dashboard.seen!.approve("TST", part);
+};
 const fileOf = (root: string, id: string) => join(root, "tasks", readdirSync(join(root, "tasks")).find((name) => name.startsWith(id))!);
 const text = (s: S, id: string) => readFileSync(fileOf(s.sync().root, id), "utf8");
 const state = (s: S, key: string) => readAutopilot(s.ctx).flags.find((f) => f.task === key || (!f.task && f.project === key));

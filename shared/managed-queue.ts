@@ -26,7 +26,7 @@ export const queuePolicyShape = z.object({
   paused: z.string(),
   /** Starts the queue may make in any window of QUEUE_WINDOW_HOURS. */
   max_starts: z.number().int().min(1).max(MAX_QUEUE_STARTS),
-  /** Only cards carrying one of these labels are the queue's; none: every card of the project. */
+  /** The queue takes a card carrying any one of these labels (not all of them); none: every card of the project. */
   labels: z.array(z.string()),
   updated_at: z.string(),
 });
@@ -72,8 +72,10 @@ export const QUEUE_NEEDS = [
   "incomplete",
   /** Its instructions were never seen by the owner. */
   "unseen",
-  /** Its instructions changed since the owner saw them. */
+  /** Its instructions changed since the owner saw or approved them. */
   "changed",
+  /** Its instructions were shown, never approved for unattended starts. */
+  "unapproved",
   /** Its project is not mapped on this Mac. */
   "not_here",
   /** A start of it would be refused. */

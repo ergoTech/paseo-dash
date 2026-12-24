@@ -54,7 +54,7 @@ async function see(s: S, ...tasks: string[]) {
   for (const task of tasks) {
     const plan = await planStart(s.ctx, { task });
     assert.ok("found" in plan, "error" in plan ? plan.error : "");
-    for (const part of plan.parts) s.dashboard.seen!.mark("TST", part);
+    for (const part of plan.parts) s.dashboard.seen!.approve("TST", part);
   }
 }
 

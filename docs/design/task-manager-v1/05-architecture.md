@@ -887,21 +887,22 @@ The owner of a machine turns on the autopilot for one project's ready cards, wit
   it cannot be saved, something that gives (on, resume, a higher limit, other labels) only from the
   revision the screen showed. A ledger that cannot be read pauses the queues.
 - **What it proposes.** `planQueue` (server/managed/plan.ts) reads the plan, this Mac's readings and
-  the seen record, writes nothing and asks no forge. It reuses `start_candidates`' classes
+  the records of what was seen and approved, writes nothing and asks no forge. It reuses `start_candidates`' classes
   (`classify`) for what holds a card, the ready review (`reviewCards`) for earlier work, cards that read
-  alike and data that could not be read, and the seen record for instructions. In order: a proven
+  alike and data that could not be read, and the approval records for instructions. In order: a proven
   duplicate (same forge issue, or same title, brief and acceptance; the older card stays) is
   `duplicate`; drafts, unheld cards, loops and missing dependencies, a card that waits for another is
   `after_dependency`, and a card that ran before are `needs_owner`; then a person's work, a merged
   gate, requirements, an open question, a missing access or device, a failed QA; then the review: merged
   or earlier work, a card that reads alike, which a person's readiness check settles but never a mark, a
-  requirement, a merge or unseen text; then unseen or changed instructions (also naming where the text
+  requirement, a merge or unapproved text; then instructions that are unseen, changed or shown but not
+  approved for unattended starts (also naming where the text
   came from: a meeting import, a forge issue, a coordinator under delegation). Incomplete data is
   `read_first`: the queue asks the forge before any start, and only a person's check lets data that
   stayed incomplete through. The first startable card in the board's order is `next`.
 - **What starts.** After the autopilot's own flags, one card per pass, under the same places,
   usage limit and usage floor (`ManagedQueue.pass`): the forge is asked about the card now (`readyReview` of that
-  card), its plan is checked again, the start's own checks (`planStart`, instructions seen as they are)
+  card), its plan is checked again, the start's own checks (`planStart`, instructions approved as they are)
   run, the start is counted before it is made and given back when it did not happen, and the claim
   runs `queueObjection` on the plan it fetched: the queue's switch, pause and limit, the card still
   todo, in scope, its instructions as planned (`instructionHash`), and the same plan-only checks. A
@@ -1272,6 +1273,20 @@ values into delivery summaries itself, after generation.
     The handoff is part of the task's instructions text, so the diff shows it with the brief and
     acceptance, and the task screen, which shows it, marks it seen. So are the clarifications; the
     person who writes one in the start confirmation has seen it, so the start marks it seen.
+  - **Seen is not approved.** A start nobody presses (the autopilot's task or line flag, the managed
+    queue) needs an explicit approval of each part as it is now, kept beside the seen records in
+    `seen.json`. It is given by "Approve for unattended starts" on the task screen, which shows the
+    text and approves exactly what it showed, or by typing a brief in the dashboard's New task form
+    and asking for its start (that brief only, not the space's template). Showing a task, a manual
+    start and a sync approve nothing. The dialog shows a part whole or its changed lines, never cut.
+    An approval is bound to the text and, for a task's part, to its title (sent in the prompt) and its
+    project, whose repository the agent works in: after an edit, a fetched change, a rename or a move
+    to another line nothing starts on it. It counts exact content, so a task put back exactly as it
+    was approved is approved again. The claim asks once more on the plan it fetched. A file written before approvals existed holds none, so after an upgrade flags and queues
+    wait for one approval per card (and one for a space's start template). "Start ready tasks" and
+    "Start next", which a person presses, keep the seen rule. A confirmation of `start_tasks` covers
+    its own tasks' flags with the hashes it read back, only while the task keeps the title and project
+    it had then (a flag saved before this was kept is bound to what the first check finds).
   - With **Start tasks without asking** on ([06-god-mode.md](06-god-mode.md#starting-without-asking)),
     nothing reads the fact back before a start from ChatGPT: the start's answer carries it instead,
     and the user hears it afterwards. The plugin does not refuse by author: git does not prove who

@@ -28,6 +28,7 @@ import { type ConsultMode, checkPilot, NATIVE_UNAVAILABLE, type Pilot, pilotFact
 import { HANDOFF_MAX } from "../agent-tools/schema.ts";
 import { agentTitle, spaceTemplate } from "../runner/prompt.ts";
 import type { RunRecord } from "../runner/runs.ts";
+import { taskStopWarning } from "../runner/stop.ts";
 import { factText, hashText, type InstructionsPart, type PartFact, taskInstructions, taskPartKey, taskPartName, TEMPLATE_PART } from "../runner/seen.ts";
 import { SAFE_BRANCH } from "../sync/git.ts";
 import { type FoundEntity, type Resolved, resolveEntity, resolveProject, resolveSpaces, resolveTaskForRead, type SpaceEntry } from "./resolve.ts";
@@ -438,6 +439,7 @@ export function getTask(ctx: ReadContext, input: RpcInput<typeof tasksGetRpc>): 
     since: live ? spokenTime(task.run_started, clock(ctx)) : "",
     acceptance: loaded.acceptance.map(({ text, done }) => ({ text, done })),
     last_message: cut(run?.lastMessage ?? "", 600),
+    ...stopNote(ctx, task.id),
     brief: cut(loaded.brief, TASK_BRIEF_CHARS),
     ...(loaded.brief.length > TASK_BRIEF_CHARS ? { brief_chars: loaded.brief.length } : {}),
     handoff: loaded.handoff ? cut(loaded.handoff.text, HANDOFF_MAX) : "",
@@ -447,6 +449,12 @@ export function getTask(ctx: ReadContext, input: RpcInput<typeof tasksGetRpc>): 
     ...sharesFiles(ctx, task.id),
     error: "",
   };
+}
+
+/** `stop_warning`: an agent of the task that was to be stopped and may still be at work. */
+function stopNote(ctx: ReadContext, id: string): { stop_warning?: string } {
+  const warning = taskStopWarning(ctx.dashboard.runs, id);
+  return warning ? { stop_warning: warning } : {};
 }
 
 /** `mirror`: what this Mac's issue mirror publishes of the task, when anything. */
@@ -804,6 +812,7 @@ export function instructionTexts(root: string, loaded: LoadedEntity): (Omit<Inst
       name: taskPartName(loaded.handoff?.text, loaded.clarifications),
       text: taskInstructions(loaded.brief, loaded.acceptance.map((a) => a.text), loaded.handoff?.text, loaded.clarifications),
       path: loaded.path,
+      ...(loaded.entity.type === "task" ? { scope: { project: loaded.entity.project ?? "", title: loaded.entity.title } } : {}),
     },
     ...(template === undefined ? [] : [{ key: TEMPLATE_PART, name: "the space's start template", text: template, path: "templates/start-prompt.md" }]),
   ];

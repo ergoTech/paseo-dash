@@ -18,7 +18,7 @@ import { QueueStore } from "./store.ts";
  * A start is decided in steps, each asked again after the slow one before it:
  * - the plan says which cards the queue may take (planQueue);
  * - the forge is asked about the first one now (the ready review of that card);
- * - the start's own checks run (start_check): instructions seen as they are, a mapped project, a branch;
+ * - the start's own checks run (start_check): instructions approved as they are, a mapped project, a branch;
  * - the claim asks the owner's queue and the card again on the plan it just fetched (queueObjection),
  *   so a pause, a revocation, an edit or a requirement that reached the plan meanwhile stops it, and
  *   the claim itself lets one machine of several start the card.

@@ -39,6 +39,7 @@ import { newToken } from "../agent-tools/bridge.ts";
 import { agentTitle, buildPrompt } from "../runner/prompt.ts";
 import { pilotReport } from "../runner/pilot.ts";
 import { ambiguousAgents, droppedUnfound } from "../runner/runner.ts";
+import { stopUnresolved, stopWhy } from "../runner/stop.ts";
 import { hashText, taskInstructions, taskPartKey, TEMPLATE_PART } from "../runner/seen.ts";
 import { startWithoutAsking } from "../godmode-settings.ts";
 import { type CreatedBy, startNew } from "../auto-start.ts";
@@ -1018,7 +1019,7 @@ export async function stopReleased(ctx: WriteContext, task: Pick<Task, "run_host
   if (!run?.agentId && (seenUnidentified || mayHaveAgent(run))) return unidentifiedAgent(run);
   // Unknown when the release was asked for, known and no longer at work now.
   if (run?.agentId && seenUnidentified) {
-    return run.error?.includes("could not be stopped") ? `its agent could not be stopped: check its chat. ${run.error}` : "its agent was identified late and reads as stopped now; its chat stays";
+    return stopUnresolved(run) ? `its agent could not be stopped: check its chat. ${stopWhy(run)}` : "its agent was identified late and reads as stopped now; its chat stays";
   }
   if (!run && task.run_host && task.run_host !== localHost()) {
     // Another machine cannot tell a release to done from a merge, so it stops only todo and canceled.

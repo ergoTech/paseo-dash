@@ -258,6 +258,40 @@ export const tasksSeenRpc = defineRpc({
 });
 
 /**
+ * The task screen's "Unattended starts" (server/unattended.ts). Never described to God Mode, so
+ * nothing read from a card and nothing ChatGPT says approves a text.
+ */
+export const tasksUnattendedRpc = defineRpc({
+  name: "tasks.unattended",
+  input: z.object({ task: taskId }),
+  output: z.object({
+    /** Each part of the instructions; `hash` names the text in its project, as tasks.approve expects it. */
+    parts: z.array(
+      z.object({
+        key: z.string(),
+        name: z.string(),
+        hash,
+        /** confirmed: not approved, but covered by the confirmation of this task's saved autopilot flag. */
+        state: z.enum(["approved", "confirmed", "changed", "none"]),
+        author: z.string(),
+        /** The title and project the approval is bound to; absent for the space's template. */
+        scope: z.object({ project: z.string(), title: z.string() }).optional(),
+        diff: z.array(z.object({ op: z.enum(DIFF_OPS), text: z.string() })),
+      }),
+    ),
+    /** The other rules of this Mac that could select the card, each a clause without a period. */
+    rules: z.array(z.string()),
+    error: z.string(),
+  }),
+});
+
+export const tasksApproveRpc = defineRpc({
+  name: "tasks.approve",
+  input: z.object({ task: taskId, hashes: z.array(hash).min(1).max(8) }),
+  output: z.object({ ok: z.boolean(), error: z.string() }),
+});
+
+/**
  * "Move…" (04-ux.md, Main flows): a task to another release, feature or project (line). An absent
  * field stays as it is; "" removes the task's feature or its own release. `from` is where the dialog
  * showed the task: a move refuses when that changed meanwhile, instead of overwriting it.

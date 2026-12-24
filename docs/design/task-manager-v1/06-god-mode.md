@@ -308,9 +308,10 @@ own, and drafts or ideas must never count as a request.
   for every start (decided 2026-10-28).
 - **Instructions the yes covered.** The read-back says whether the instructions changed since the
   user last saw them, as `start_task`'s does. A queued flag keeps the hashes of the instructions it
-  covered: those count as seen for that flag, and a change after the yes waits until the task is
-  opened once in Paseo Dash, as the autopilot does for any unseen text. A start through ChatGPT never
-  marks instructions seen: the user heard of them, they did not read them.
+  covered: those are approved for that flag alone, while the task keeps its title and project, and a
+  change after the yes waits until the user approves the text in Paseo Dash
+  ([05-architecture.md](05-architecture.md), "Seen is not approved"). A start through ChatGPT never
+  marks instructions seen or approved: the user heard of them, they did not read them.
 - **Not changed.** No confirmation is skipped or weakened: the read-back stays God Mode's, the switch
   stays the user's alone, and the descriptions never suggest turning it off. The agent's mode is
   still the profile's, else the space's `defaults.mode`, else the provider's default: ChatGPT cannot
@@ -328,9 +329,9 @@ failed) can be resumed through ChatGPT, as Resume in Live → Autopilot does, an
 
 - **The same resume.** `resume_task` (`autopilot.resume-task`, `server/autopilot-resume.ts`) calls the
   autopilot's own `resume` for that one task flag, then asks for a pass, as `autopilot.set` with
-  `resume` does. The limit, the start defaults, every other flag and the instructions the flag counts
-  as seen stay as they are; the autopilot then starts the task under all its rules (ready, a slot
-  free, no usage limit, its instructions seen). It takes `task` only: no project flag, no limit, no
+  `resume` does. The limit, the start defaults, every other flag and the instructions the flag's
+  confirmation covered stay as they are; the autopilot then starts the task under all its rules (ready, a slot
+  free, no usage limit, its instructions approved or covered). It takes `task` only: no project flag, no limit, no
   profile, no switch. A project's flag starts one task after another, so only the user resumes it, in
   Paseo Dash; the refusal says so.
 - **It always asks first.** A resume may start an agent later with nobody watching, so it is
@@ -352,7 +353,7 @@ failed) can be resumed through ChatGPT, as Resume in Live → Autopilot does, an
   `blocked` (resume it once it is ready; the flag stays paused), `not_found`.
 - **Queued, launching, working.** After the resume the handler waits up to `RESUME_WAIT_MS` for the
   pass, then answers `state`: `queued` with `wait`, what the autopilot waits for (a full limit, a usage
-  limit, instructions not seen yet); `launching`, claimed and its agent being created, not working
+  limit, instructions not approved yet); `launching`, claimed and its agent being created, not working
   yet; `working`, its agent at work; `paused` with the new reason when its start failed again at once.
   When the wait ends before the pass, `wait` says the check is under way rather than repeat the state
   of a pass from before the resume.
@@ -407,17 +408,23 @@ should start at once, in Auto mode with effort High, without anyone pressing Sta
   a slot is free. `todo_only`: asked so, the switch is off, or less
   is left than the usage floor (below, "Usage floor"); `waits`: a blocker, an open question, a
   person's work, an unmapped project (`start_note` says which); `""`: a draft. A task that waits gets
-  no flag, so it is not started later either: a blocked task starts when a person starts it.
+  no flag, so it is not started later either: a blocked task starts when a person starts it or turns
+  its autopilot switch on. The request is judged once, at the create. `start_note` says whether a flag
+  was saved on this Mac, what wakes it (a check after each sync of the plans and when a run here
+  stops) or which new request is needed, and names the other rules of this Mac that could still take
+  the card: its line's autopilot and its project's managed queue. A usage limit known to be short
+  saves no flag; one that cannot be read saves the flag, which waits for a reading.
   `start: false` is also written to the card as `manual_only`, so no project flag or queue takes it on
   any machine ([03-model.md](03-model.md#manual-only)); `start_plan` answers `needs_owner` with
   `needs: manual_only` for it, and `start_task` of that one task still starts it, saying so. An open
   question holds every automatic start the same way (`needs: open_question`,
   [03-model.md](03-model.md#open-questions)).
 - **Who may start.** Nothing here widens who may start. The dashboard's form calls `ui.tasks.create`
-  (not described): the person who wrote the brief at this Mac; its text counts as seen, the space's
-  start template still must be seen as it is. `tasks.create` (God Mode's `create_task`, and any other
+  (not described): the person who wrote the brief at this Mac; its text counts as approved for
+  unattended starts, the space's start template still needs its own approval. `tasks.create` (God Mode's `create_task`, and any other
   caller) flags the task only while [Starting without asking](#starting-without-asking) is on, with
-  the hashes of the instructions as the start without asking would send them, nothing marked seen.
+  the hashes of the instructions as the start without asking would send them, nothing marked seen or
+  approved.
   With the switch off the answer is `asks_first` and `start_note` names the one step: `start_task` of
   that task, whose read-back the user answers. `START_RULES` and the descriptions say that a task
   created ready asks for its own start unless the user wanted To Do only.
@@ -1455,6 +1462,11 @@ may still be at work. A start still waiting for its agent asks it to stop only i
 a lost answer is looked for once after the release, and a start that finds none then is dropped.
 Several agents listed for one run are named, and none is adopted or stopped. A `done` or `canceled`
 card with its run left open says so too, also after the start was dropped.
+
+A run gets one stop command. A command that fails or gets no answer leaves the stop unresolved: `task`
+reads and the task screen say so (`stop_warning`, and `stop` on that run), also after a reload. It is
+never sent again; the reconcile pass only reads the agent, and one that is gone or not at work
+confirms the stop.
 
 ```ts
 input:  { task: string; to: "todo" | "canceled" | "done" }

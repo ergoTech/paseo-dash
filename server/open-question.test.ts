@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { setup } from "./api/testing.ts";
 import { createTask, markSeen, releaseTask, setManualOnly, startTask, updateTask } from "./api/writes.ts";
 import { startPlan, startSet } from "./api/start-set.ts";
-import { startCheck } from "./api/reads.ts";
+import { instructionTexts, startCheck } from "./api/reads.ts";
 import { startCandidates } from "./api/candidates.ts";
 import { previewQueue, setQueue } from "./managed/rpc.ts";
 import { nextTask, readAutopilot, setAutopilot, startReady } from "./queue.ts";
@@ -34,8 +34,11 @@ const make = async (s: S, extra: Partial<Parameters<typeof createTask>[1]> = {})
   assert.equal(made.ok, true, made.error);
   return made;
 };
-/** The person opens the card: its instructions count as seen, as the task screen records it. */
-const see = (s: S, id: string) => assert.equal(markSeen(s.ctx, { task: id, hash: taskView(s.dashboard, { task: id }).instructions_hash }).ok, true);
+/** The person approves the card's instructions as they are, so only the hold under test keeps a start back. */
+const see = (s: S, id: string) => {
+  const space = s.dashboard.spaces.get("TST")!;
+  for (const part of instructionTexts(space.sync.root, space.sync.plan.entities.get(id)!)) s.dashboard.seen!.approve("TST", part);
+};
 const rewrite = async (s: S, id: string, brief: string) => {
   const answer = await updateTask(s.ctx, { task: id, brief });
   assert.equal(answer.ok, true, answer.error);
@@ -79,7 +82,7 @@ test("a seen card with an open question stays in To Do under a free project auto
     line(s);
     const made = await make(s);
     assert.equal(made.start, "waits");
-    assert.match(made.start_note, /open question \(Bars or lines\?\); answer it/);
+    assert.match(made.start_note, /open question \(Bars or lines\?\)\. Answer it/);
     see(s, made.id);
     await pass(s);
     assert.equal(s.fake.agents.size, 0);

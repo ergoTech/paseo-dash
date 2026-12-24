@@ -1,3 +1,4 @@
+import { approveInstructions, readUnattended } from "./server/unattended.ts";
 import type { PaseoApi } from "./server/paseo.ts";
 import { autopilotStartOptions, nextTask, readAutopilotNow, setAutopilot, startReady } from "./server/queue.ts";
 import { resumeCheck, resumeTask } from "./server/autopilot-resume.ts";
@@ -140,6 +141,8 @@ import {
   tasksArchiveWorkspaceRpc,
   tasksSeenRpc,
   tasksSendBackRpc,
+  tasksUnattendedRpc,
+  tasksApproveRpc,
   uiMoveRpc,
   uiOptionsRpc,
   uiPrefsRpc,
@@ -303,6 +306,9 @@ export default function contribute(server: PluginServerContext) {
   server.handle(tasksArchiveRpc, started((input) => archiveTasks(ctx, input)));
   server.handle(uiMoveRpc, started((input) => moveTask(ctx, input)));
   server.handle(tasksSeenRpc, started((input) => markSeen(ctx, input)));
+  // Paseo's screen only: an approval for unattended starts is never described to God Mode.
+  server.handle(tasksUnattendedRpc, started((input) => readUnattended(ctx, input)));
+  server.handle(tasksApproveRpc, started((input) => approveInstructions(ctx, input)));
   server.handle(uiOptionsRpc, started((input) => planOptions(dashboard, input)));
   server.handle(uiRunsRpc, started(() => liveRuns(dashboard)));
   server.handle(uiRoadmapRpc, started((input) => roadmapText(dashboard, input)));

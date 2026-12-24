@@ -66,9 +66,9 @@ async function world(cards: Record<string, Card>, options: { forge?: ForgeCli; m
   return s;
 }
 
-/** The person opens the card: its instructions count as seen as they are. */
+/** The person approves the card's instructions as they are. */
 function see(s: S, ...ids: string[]) {
-  for (const id of ids) for (const { path: _path, ...part } of instructionTexts(s.sync().root, s.sync().plan.entities.get(id)!)) s.dashboard.seen!.mark("TST", part);
+  for (const id of ids) for (const { path: _path, ...part } of instructionTexts(s.sync().root, s.sync().plan.entities.get(id)!)) s.dashboard.seen!.approve("TST", part);
 }
 
 /** The owner's queue, set directly: the RPC would also start a pass of its own in the background. */
@@ -165,7 +165,7 @@ test("the preview says what the queue proposes for each card and why, before any
     is("TST-Q0007", "needs_owner", "question", /open question.*Which plan is the default/);
     is("TST-Q0008", "needs_owner", "unseen", /meeting import/);
     is("TST-Q0009", "needs_owner", "unseen", /have not seen/);
-    is("TST-Q000A", "needs_owner", "changed", /changed since you saw them.*not agreed/);
+    is("TST-Q000A", "needs_owner", "changed", /changed since you approved them.*not agreed/);
     is("TST-Q000F", "needs_owner", "draft", /Inbox draft/);
     // A proven duplicate: the older card stays, the other is not started.
     is("TST-Q000C", "duplicate", "", /the same work as TST-Q000B/);
@@ -401,7 +401,7 @@ test("two machines with the same queue ask at once: the card starts once, the ot
   try {
     see(s, "TST-Q0001");
     const mine = other.dashboard.spaces.get("TST")!;
-    for (const { path: _path, ...part } of instructionTexts(mine.sync.root, mine.sync.plan.entities.get("TST-Q0001")!)) other.dashboard.seen!.mark("TST", part);
+    for (const { path: _path, ...part } of instructionTexts(mine.sync.root, mine.sync.plan.entities.get("TST-Q0001")!)) other.dashboard.seen!.approve("TST", part);
     on(s);
     const store = other.dashboard.queue!.store;
     assert.equal(store.set("TST", "core", { enabled: true, labels: ["pilot"], max_starts: 5 }, store.state().revision), undefined);
