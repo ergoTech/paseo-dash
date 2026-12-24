@@ -53,7 +53,7 @@ import {
   daysLeft,
   featuresOf,
   HUMAN_WORK_CHARS,
-  humanWork, manualHold,
+  humanWork, manualHold, questionHold,
   localHost,
   milestoneOf,
   milestonesOf,
@@ -842,9 +842,19 @@ export async function planStart(
   const human = humanWork(plan, task);
   // Merged work or a recorded requirement holds it like a label does (start-verdict.ts ownerGate).
   const gate = human ? undefined : ownerGate(ctx.dashboard, plan, task);
-  const held = human || gate?.reason || manualHold(task);
-  // Said in every read-back of the start: a start of this task alone stays possible.
-  if (held) facts.human = cut(`${held[0]!.toUpperCase()}${held.slice(1)}: an agent starts it only because this one task was asked for`, HUMAN_WORK_CHARS);
+  const question = questionHold(plan, task);
+  const person = human || gate?.reason || "";
+  const held = person || question || manualHold(task);
+  // Said in every read-back of the start: a start of this task alone stays possible. An open question
+  // leads; beside another hold each gets its own share of the field, so neither cuts the other away.
+  const other = person || manualHold(task);
+  let said = held;
+  if (question && other) {
+    const room = HUMAN_WORK_CHARS - "; also ".length;
+    const asked = questionHold(plan, task, Math.max(Math.floor(room / 2), room - other.length));
+    said = `${asked}; also ${cut(other, room - asked.length)}`;
+  }
+  if (said) facts.human = cut(`${said[0]!.toUpperCase()}${said.slice(1)}: an agent starts it only because this one task was asked for`, HUMAN_WORK_CHARS);
 
   if (hasLiveRun(task)) {
     return fail(`${name} is already started by ${task.run_by ?? "someone"} on ${task.run_host ?? "another machine"} since ${spokenTime(task.run_started, clock(ctx))}.`);
@@ -993,7 +1003,7 @@ export function startObjection(
   if (!task || task.type !== "task") return `${taskId} is no longer a task`;
   // Someone else's live run: the claim itself answers "already started by …", the reason that matters.
   if (hasLiveRun(task)) return undefined;
-  const human = options.automatic ? humanWork(plan, task) || manualHold(task) : "";
+  const human = options.automatic ? humanWork(plan, task) || questionHold(plan, task) || manualHold(task) : "";
   if (human) return `«${task.title}» (${task.id}): ${human}.`;
   const left = blockingLeft(blockingTasks(plan, task), options);
   if (left.length) return `«${task.title}» (${task.id}) is blocked by ${left.map((b) => b.text).join("; ")}.`;

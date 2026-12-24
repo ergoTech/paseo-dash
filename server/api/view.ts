@@ -4,6 +4,7 @@ import { sameLabel } from "../../shared/labels.ts";
 import { type Feature, hasLiveRun, holdsTask, type Milestone, refId, type Task } from "../../shared/model.ts";
 import type { Plan } from "../plan/load.ts";
 import { slugify } from "../plan/ids.ts";
+import { openQuestion } from "../plan/questions.ts";
 import type { RunRecord, RunStore } from "../runner/runs.ts";
 import { type LiveNow, type LiveOverlap, OVERLAP_FILES } from "../../shared/live.ts";
 import type { RunLive } from "../tracker/follow.ts";
@@ -281,12 +282,22 @@ export function manualHold(task: Pick<Task, "manual_only">): string {
   return task.manual_only ? MANUAL_HOLD : "";
 }
 
+/** Why nothing starts a task on its own while its brief lists an open question (plan/questions.ts). */
+export const QUESTION_HOLD = "its brief has an open question";
+
+/** The hold, at most `max` characters long: the quoted question is cut where it must share a field. */
+export function questionHold(plan: Plan, task: Pick<Task, "id">, max = HUMAN_WORK_CHARS): string {
+  const question = openQuestion(plan.entities.get(task.id)?.brief ?? "");
+  return question ? `${QUESTION_HOLD} (${cut(question, max - QUESTION_HOLD.length - " ()".length)})` : "";
+}
+
 /**
- * Whether a refused start of `taskId` is the refusal `humanWork` or `manualHold` makes (`«title» (ID):
- * label … marks it as a person's work.`, `«title» (ID): it is kept manual only.`): the task waits for
- * a person, the start did not fail.
+ * Whether a refused start of `taskId` is the refusal `humanWork`, `questionHold` or `manualHold` makes
+ * (`«title» (ID): label … marks it as a person's work.`, `«title» (ID): its brief has an open question
+ * (…).`, `«title» (ID): it is kept manual only.`): the task waits for a person, the start did not fail.
  */
 export function isHumanWorkRefusal(error: string, taskId: string): boolean {
+  if (error.includes(`(${taskId}): ${QUESTION_HOLD} (`)) return true;
   if (error.endsWith(`(${taskId}): ${MANUAL_HOLD}.`)) return true;
   return error.endsWith(`as ${PERSON_WORK}.`) && /\): labels? /.test(error.slice(error.lastIndexOf(`(${taskId})`)));
 }

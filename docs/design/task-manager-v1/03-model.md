@@ -787,6 +787,20 @@ autopilot and queue may still start the task; the hold is complete only once eve
 starts work is updated. An older version keeps the line in the file when it edits the card. Cards
 created before the field carry no mark: turn the switch on for those that need it.
 
+#### Open questions
+
+A brief that lists an open question holds the task as `manual_only` does, until the person answers it.
+`server/plan/questions.ts` reads it: an entry under an "Open questions" heading or labeled line (also in
+Ukrainian or Russian); "none", a ticked item (`- [x]`), an empty section and a sentence that only
+mentions open questions are none. Only the brief is read: a clarification or a handoff does not clear
+or raise it.
+
+The autopilot's flags, Start next, Start ready tasks, `start_tasks`, the managed queue and a new task's
+start leave such a task and say the question; `start_plan` answers `needs: open_question`. Turning the
+autopilot on for it is refused, and so is `resume_task`. The claim asks again on the plan it fetched. A
+start of that one task still goes, and its read-back shows the question before any other hold. The
+check reads the plan, so a machine with an older Paseo Dash may still start the task.
+
 #### Delivery
 
 `delivery` holds the facts between a merged PR/MR and accepted work that only a person or an agent can

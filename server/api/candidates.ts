@@ -54,7 +54,7 @@ export function classify(ctx: ReadContext, plan: Plan, task: Task, mapped: boole
     return { group, reason: cut(task.requires.map(requirementText).join("; "), 200), next: "the user settles it and takes it off (update_task requires []), then it can start" };
   }
   const question = openQuestion(brief);
-  if (question) return { group: "decision", reason: cut(`an open question in its brief: ${question}`, 200), next: "the user answers it in the brief or a clarification" };
+  if (question) return { group: "decision", reason: cut(`an open question in its brief: ${question}`, 200), next: "the user answers it in the brief (ticks it [x] or removes it); start_task only if the user asks for this one task" };
   const manual = manualHold(task);
   if (manual) return { group: "person", reason: manual, next: "the user starts it, or turns Manual only off on its screen; start_task only if the user asks for this one task" };
   const marked = plan.space?.defaults.human_labels ?? [];

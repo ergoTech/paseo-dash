@@ -325,7 +325,8 @@ export const startCheckRpc = defineRpc({
     issue: z.string(),
     /**
      * That it waits for a person: a label marks it as a person's work (defaults.human_labels), its work
-     * is merged already (reconcile), or a requirement is open; empty otherwise.
+     * is merged already (reconcile), a requirement is open, its brief lists an open question, or it is
+     * kept manual only; empty otherwise.
      */
     human: z.string(),
     error: z.string(),
@@ -384,7 +385,7 @@ const startPlanTask = z.object({
   waits_for: z.array(z.object({ id: z.string(), title: z.string(), status: z.string(), in_set: z.boolean() })),
   /** With a live run: what its agent does (launching, working, waiting, failed, stopped); else "". */
   activity: z.string(),
-  /** With needs_owner: what waits for the user (draft, review, human_label, manual_only, or a needs_you kind); else "". */
+  /** With needs_owner: what waits for the user (draft, review, human_label, open_question, manual_only, or a needs_you kind); else "". */
   needs: z.string(),
   /** The agent a start would create and its permission mode; "" when it does not start. */
   profile: z.string(),

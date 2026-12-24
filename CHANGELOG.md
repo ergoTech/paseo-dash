@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### An open question in a brief holds automatic starts (JOBBY-WK4AC)
+
+- A task whose brief lists an open question is now left by the autopilot's flags, Start next, Start
+  ready tasks and `start_tasks`, as the managed queue and a new task's start already left it. Before, a
+  project's flag started it once its instructions were seen. The claim checks the plan it fetched, so a
+  question added meanwhile stops an automatic start and pauses nothing.
+- Each of them says the question; `start_plan` answers `needs: open_question`. Turning the autopilot on
+  for such a task, or resuming its paused flag through `resume_task`, is refused until it is answered.
+- A start of that one task still goes; the dialog, `start_check` and `start_task` show the question
+  first, also when a label or "Manual only" holds the task too.
+- A question is answered by ticking it (`- [x]`) or removing it from the brief; a clarification alone
+  does not clear it.
+
 ### "To Do only" holds against automatic starts (JOBBY-RWNJA)
 
 - A task created with `start: false` (the form's "To Do only", `create_task` with `start:false`, a draft

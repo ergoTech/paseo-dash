@@ -271,7 +271,7 @@ own, and drafts or ideas must never count as a request.
   or not), `blocked` (waits for a task
   nothing in the set starts, a draft, a missing task, a circle), `needs_owner` (a draft to accept,
   work in review to test and accept, an agent's question or failure, a label of the space's
-  `defaults.human_labels`; `needs` says which),
+  `defaults.human_labels`, an open question in its brief; `needs` says which),
   `already_started` (`activity` says `launching` or what the agent does), `finished`, `refused`
   (`reason` is the start check's error). Each has `reason`, `next`, `waits_for`; in a set `order`
   says what goes first and what may run at the same time. `asks_first` and `permission` say whether a
@@ -410,7 +410,9 @@ should start at once, in Auto mode with effort High, without anyone pressing Sta
   no flag, so it is not started later either: a blocked task starts when a person starts it.
   `start: false` is also written to the card as `manual_only`, so no project flag or queue takes it on
   any machine ([03-model.md](03-model.md#manual-only)); `start_plan` answers `needs_owner` with
-  `needs: manual_only` for it, and `start_task` of that one task still starts it, saying so.
+  `needs: manual_only` for it, and `start_task` of that one task still starts it, saying so. An open
+  question holds every automatic start the same way (`needs: open_question`,
+  [03-model.md](03-model.md#open-questions)).
 - **Who may start.** Nothing here widens who may start. The dashboard's form calls `ui.tasks.create`
   (not described): the person who wrote the brief at this Mac; its text counts as seen, the space's
   start template still must be seen as it is. `tasks.create` (God Mode's `create_task`, and any other
