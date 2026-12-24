@@ -60,8 +60,8 @@ async function provider(ctx: WriteContext, paseo: PaseoApi, space: SpaceEntry): 
 /** One failed ask: whether it is a refusal, and the line that says so, both from the same answer. */
 function failure(stderr: string): { refused: boolean; why: string } {
   const said = stderr.trim().split("\n");
-  // URLs are left out of the judging: a repository or organisation named "auth-proxy" or "api-404" says nothing.
-  const judged = (pattern: RegExp) => (line: string) => pattern.test(line.replace(/https?:\/\/\S+/g, ""));
+  // URLs and the organisation names GitHub quotes are left out of the judging: "auth-proxy", "cloudflare" or "api-404" say nothing.
+  const judged = (pattern: RegExp) => (line: string) => pattern.test(line.replace(/https?:\/\/\S+|`[\w.-]+`|'[^']*'(?= organization)/g, ""));
   const limit = said.find(judged(NOT_JUDGED));
   const evidence = limit === undefined ? said.find(judged(REFUSED)) : undefined;
   const line = evidence ?? limit ?? said.at(-1);

@@ -168,6 +168,23 @@ test("readiness: a forge refusal is told from a limit, a transient failure and a
     ]) {
       assert.equal((await forgeRow(stderr)).state, "unknown", stderr);
     }
+    // A name the forge quotes is not evidence of anything between here and it.
+    for (const org of ["acme", "cloudflare", "acme-proxy", "ratelimit", "temporary.captcha"]) {
+      const refusal = `gh: \`${org}\` forbids access via a personal access token (classic). (HTTP 403)`;
+      const row = await forgeRow(refusal);
+      assert.equal(row.state, "problem", org);
+      assert.ok(row.detail.endsWith(refusal), row.detail);
+      for (const limit of ["You have exceeded a secondary rate limit.", "Blocked by Cloudflare.", "proxyconnect tcp: EOF", "Temporarily unavailable."]) {
+        assert.equal((await forgeRow(`${refusal}\n${limit}`)).state, "unknown", `${org}: ${limit}`);
+      }
+    }
+    for (const org of ["Acme", "Cloudflare", "Acme Proxy"]) {
+      const refusal = `gh: The '${org}' organization forbids access via a fine-grained personal access tokens if the token's lifetime is greater than 366 days. (HTTP 403)`;
+      assert.equal((await forgeRow(refusal)).state, "problem", org);
+      assert.equal((await forgeRow(`${refusal}\nBlocked by Cloudflare.`)).state, "unknown", org);
+    }
+    assert.equal((await forgeRow("403 Forbidden (Cloudflare Ray ID: 8a1b)")).state, "unknown");
+
     const secret = await forgeRow("HTTP 403: Forbidden https://user:hunter2secret@github.com\ntoken=abcdef123456");
     assert.equal(secret.state, "problem");
     assert.match(secret.detail, /403: Forbidden/);
