@@ -12,7 +12,7 @@ verdict.
 | Rule | Lives in | Notes |
 |---|---|---|
 | Claude pick per task: clear → Sonnet medium; localized (more lines or a longer brief, nothing risky) → Sonnet high; complex → Opus high: no acceptance lines, an open question in the brief, many acceptance lines, or a risky word in the title or labels (architecture, more than one repository, migration, security, **authentication**, research, audit, rewrite, concurrency) | `server/runner/model-policy.ts` (the code wins over any table, including the model versions) | The authentication words (`authenticat`, `oauth`, `автентифікац…`) are the owner's rule of 2026-12-19; authorization and passkeys are not matched, so a passkey localization stays Sonnet medium. |
-| A choice a person confirms | the start confirmation (model, effort, profile) | beats everything below |
+| A choice a person confirms | the start confirmation (model, effort, profile) | beats everything below. Its model chips are the policy's models, Haiku 5.5 (`OFFERED_MODELS` in `model-policy.ts`: offered for a choice, never picked by the policy; shown only where Paseo lists it), the provider's default and the chosen one |
 | A task's or space's profile | Paseo's agent profiles (`agentProfiles`), named in the task's `agent_profile` or the space's `defaults.agent_profile` | a profile names provider, model, effort and mode, and the start passes them as they are |
 | Opus advice at one decision | `consult: manual` on a Sonnet start (README, "Asking for advice on one task") | the agent writes Problem / Evidence / Attempts / Options / Question and waits |
 
@@ -180,14 +180,16 @@ $2 / $2.50 / $0.10 / $10). A subscription is not billed per token, so this is a 
   quality. "Better than Go" is not shown (it is a tie on correctness); "as good, cleaner and cheap on
   Claude" is.
 
-## 4. Which model for which task (owner's direction, 2026-12-24) and what is not built
+## 4. Which model for which task (owner's direction, 2026-12-24)
 
 The direction: Haiku 5.5 and Sonnet for ordinary tasks, Opus 5.6 for heavy or research tasks (architecture,
 research, audit, security, authentication, several repositories, migration: what the policy already calls
 complex). Haiku at medium effort is for tasks that need no thinking (a rename, a copy edit, a string swap
-with a test), Sonnet for the rest. **Not built:** `server/runner/model-policy.ts` still picks Sonnet for
-"clear" and "localized" work and Opus for "complex"; a Haiku tier below "clear" is the next change, and the
-code wins over this text until it is made. What the measurements support and do not:
+with a test), Sonnet for the rest. **Built (2026-12-24):** Haiku 5.5 is a model chip in the start
+confirmation beside Sonnet and Opus, so a person can pick it. **Not built:** `server/runner/model-policy.ts`
+still picks Sonnet for "clear" and "localized" work and Opus for "complex" and never picks Haiku; a Haiku
+tier below "clear" would be a further change, and the code wins over this text. What the measurements
+support and do not:
 
 - Support: on two closed server tasks and one mechanical string task Haiku medium matched the other models
   on tests, and high and xhigh added cost, not quality.

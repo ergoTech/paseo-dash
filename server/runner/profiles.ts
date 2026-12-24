@@ -1,5 +1,5 @@
 import type { PaseoApi } from "../paseo.ts";
-import { POLICY_PROVIDER, type PolicyPick, TIER_SETTINGS } from "./model-policy.ts";
+import { OFFERED_MODELS, POLICY_PROVIDER, type PolicyPick, TIER_SETTINGS } from "./model-policy.ts";
 
 /**
  * Agent settings for a start (05-architecture.md, What a start sends): the task's profile, else the
@@ -330,9 +330,11 @@ export class Profiles {
       const label = listedAs(id)?.label;
       return label && label !== id ? `${label} (${id}, ${where})` : `${id} (${where})`;
     };
-    // Few chips, not the provider's whole catalogue: what the policy picks from, the default and the chosen one.
+    // Few chips, not the provider's whole catalogue: what the policy picks from, the models offered as a
+    // choice beside it (Haiku), the default and the chosen one.
     const options = (chosen: string): ModelOption[] => {
-      const ids = [...new Set([chosen, ...(profile.provider === POLICY_PROVIDER ? Object.values(TIER_SETTINGS).map((tier) => tier.model) : []), fallback?.id])];
+      const policyModels = profile.provider === POLICY_PROVIDER ? [...Object.values(TIER_SETTINGS).map((tier) => tier.model), ...OFFERED_MODELS] : [];
+      const ids = [...new Set([chosen, ...policyModels, fallback?.id])];
       return ids.flatMap((id) => {
         const entry = id ? (id === chosen || id === fallback?.id ? listedAs(id) : entryOf(id)) : undefined;
         return entry ? [{ id: entry.id, label: entry.label || entry.id }] : [];

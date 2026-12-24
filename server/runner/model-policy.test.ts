@@ -5,7 +5,7 @@ import { setup } from "../api/testing.ts";
 import { startPlan } from "../api/start-set.ts";
 import { createTask, startTask } from "../api/writes.ts";
 import { setAutopilot } from "../queue.ts";
-import { pickForTask, type TaskSignals } from "./model-policy.ts";
+import { OFFERED_MODELS, pickForTask, TIER_SETTINGS, type TaskSignals } from "./model-policy.ts";
 import { runSettingsText } from "./run-settings.ts";
 import { settled } from "./testing.ts";
 
@@ -88,8 +88,8 @@ test("the confirmation, the start and God Mode's check pick the same model and e
     assert.equal(check.effort, "Medium (medium, picked for the task)");
     assert.deepEqual(
       check.models.map((m) => m.id),
-      ["claude-sonnet-5-6", "claude-opus-5-6"],
-      "the policy's models and the provider's default, not the whole catalogue",
+      ["claude-sonnet-5-6", "claude-opus-5-6", "claude-haiku-5-5"],
+      "the policy's models, Haiku offered as a choice and the provider's default, not the whole catalogue",
     );
     assert.deepEqual(check.profiles, ["Review"]);
     assert.match((await startCheck(s.ctx, { task: risky })).profile, /^claude with its defaults \(this Mac's\); model Opus 5\.6 \(claude-opus-5-6, picked for the task: its title or labels name architecture\)$/);
@@ -146,6 +146,41 @@ test("a person's pick wins: a model, an effort or a profile picked at the start"
     assert.deepEqual([config(s).provider, config(s).thinkingOptionId], ["claude/claude-opus-5-6", "max"]);
   } finally {
     s.stop();
+  }
+});
+
+test("Haiku is offered as a choice but the policy never picks it; a person who picks it starts on it", async () => {
+  assert.ok(Object.values(TIER_SETTINGS).every((tier) => tier.model !== "claude-haiku-5-5"));
+  assert.deepEqual([...OFFERED_MODELS], ["claude-haiku-5-5"]);
+  const s = await setup(PASEO);
+  try {
+    const id = await todo(s, "Rename the footer label", "Rename it.", ["renamed"]);
+    const check = await uiStartCheck(s.ctx, { task: id, anyway: false });
+    assert.equal(check.model_id, "claude-sonnet-5-6", "the policy keeps its own pick");
+    assert.ok(check.models.some((m) => m.id === "claude-haiku-5-5" && m.label === "Haiku 5.5"));
+
+    const haiku = await uiStartCheck(s.ctx, { task: id, anyway: false, model: "claude-haiku-5-5" });
+    assert.equal(haiku.error, "");
+    assert.equal(haiku.model, "Haiku 5.5 (claude-haiku-5-5, picked)");
+    // The usual effort rule applies (here this Mac's default is high), not the policy's medium for the task's own model.
+    assert.deepEqual([haiku.effort, haiku.effort_id], ["High (high, this Mac's default)", "high"]);
+    assert.ok(haiku.models.some((m) => m.id === "claude-sonnet-5-6"), "Sonnet stays one click away");
+
+    const started = await startTask(s.ctx, { task: id }, { model: "claude-haiku-5-5", effort: "medium" });
+    assert.equal(started.ok, true, started.error);
+    await settled(() => s.fake.agents.size === 1);
+    assert.deepEqual([config(s).provider, config(s).thinkingOptionId], ["claude/claude-haiku-5-5", "medium"]);
+  } finally {
+    s.stop();
+  }
+  // Where Paseo does not list Haiku, no chip is made up for it.
+  const without = await setup({ ...PASEO, models: { claude: CLAUDE.filter((m) => m.id !== "claude-haiku-5-5") } });
+  try {
+    const id = await todo(without, "Rename the footer label", "Rename it.", ["renamed"]);
+    const check = await uiStartCheck(without.ctx, { task: id, anyway: false });
+    assert.deepEqual(check.models.map((m) => m.id), ["claude-sonnet-5-6", "claude-opus-5-6"]);
+  } finally {
+    without.stop();
   }
 });
 
