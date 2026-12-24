@@ -501,10 +501,20 @@ new attempt. So (I6):
   unchanged with the same key.
 - Any changed request is a new attempt with a new key: the retry without the agent tools bridge, a
   changed branch, a retry after a clear failure.
-- When Paseo reports `outcomeUnknown` (a failure after provisioning started), the job reconciles
-  before any new attempt: `agents.list({ filter: { labels: { "dashboard.run": run_id } } })` and the
-  workspaces on the run's branch. A found agent or workspace is adopted (it was created by this run);
-  only if none exists does a new attempt start.
+- An unclear workspace creation is reconciled from the workspaces on the run's branch; one that fits
+  is adopted. An asked-for agent ends one of three ways, found by
+  `agents.list({ filter: { labels: { "dashboard.run": run_id } } })`:
+  - **adopted**: exactly one labelled agent is in the run's workspace (of several, the only one not
+    archived);
+  - **refused**: Paseo's creation snapshot (the `onEvent` of `agents.create`) says `failed` with
+    `outcomeUnknown: false`, and no labelled agent is listed: the claim is released;
+  - **unclear**: everything else (a lost answer, a failed or empty list, an agent in another
+    workspace, several matches). The claim stays, the run says why, and the agent is never asked for
+    again, not even with the same key: this Mac only reads, after each sync, up to ten times in one
+    plugin lifetime (a reload reads again). Then, or at once on several matches, the run shows as
+    `failed` and waits for a person to archive the extras or release the task.
+  A start interrupted before any answer was stored reads the list first and only then resends the
+  stored request with its key; a list that cannot be read leaves it unclear.
 
 A start acts for its task only while its run holds it: the plan has the task in progress or in review
 with this run, and no journaled change ending the run waits to be applied; a task deleted from the

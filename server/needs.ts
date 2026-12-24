@@ -63,6 +63,8 @@ const NEXT = {
   // Self-contained: tasks and task carry it without the overview's description (JOBBY-RTWBY).
   question: QUESTION_NEXT,
   failed: "read the error shown with it; if the agent has a chat, tell it to go on there; otherwise release the task (to todo to start it again)",
+  // Its start may have made an agent (runner.ts, unclear): the chat is looked for before anything is released.
+  unclear: "look in Paseo for a chat of this task first, then do what the error shown with it says",
   stopped: "check its branch and PR/MR for the work, then release it: to done if it is finished, to todo to start it again",
   // Stopped, its chat not read yet: said apart from an agent that is gone.
   stoppedUnread: "check its chat in Paseo and continue it if it is there; otherwise release it: to done if it is finished, to todo to start it again",
@@ -131,7 +133,7 @@ export function waitState(dashboard: Dashboard, task: Task, host = localHost(), 
   if (need?.kind === "subagent") return { state: "subagent_open", note: need.why };
   if (need?.kind === "answer") return { state: run?.waitingOn?.kind !== "user" && /^blocked: /.test(task.progress_note ?? "") ? "blocked" : "answer", note: need.why };
   if (!run) return task.run_host !== host ? { state: "elsewhere", note: `on ${task.run_host ?? "another machine"}` } : { state: claiming(dashboard, task) ? "launching" : "record_lost", note: "" };
-  if (run.activity === "launching") return { state: "launching", note: "" };
+  if (run.activity === "launching") return { state: "launching", note: run.error ? flat(run.error) : "" };
   if (run.activity === "waiting" && task.status === "in_progress") return idleWait(dashboard, run, now) ?? { state: "answer", note: "" };
   if (run.activity === "waiting" && task.status === "review") return { state: "waiting_for_review", note: "its work is in review" };
   // In review too: the run's agent is stopped, and a sub-agent of it may still be at the work.
@@ -272,7 +274,7 @@ export function needOf(dashboard: Dashboard, task: Task, host = localHost(), now
     const kind = child.kind === "question" ? "question" : "permission";
     return { ...need(kind, flat(`a sub-agent asks: ${child.text}`), kind === "question" ? NEXT.question.replace("the agent's chat", "the sub-agent's chat") : "answer it in the sub-agent's chat", run!.activityAt), chatId: child.agentId };
   }
-  if (run?.activity === "failed") return need("failed", flat(run.error ?? "the agent failed"), NEXT.failed, run.activityAt);
+  if (run?.activity === "failed") return need("failed", flat(run.error ?? "the agent failed"), run.attempts.at(-1)?.unclear ? NEXT.unclear : NEXT.failed, run.activityAt);
   // An agent stopped while its run holds the task: work merged from any branch says more than that, and
   // what is left of it is the step, never a second start of the same work (server/reconcile/stopped.ts).
   const gone = stoppedReading(dashboard, task, host);

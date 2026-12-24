@@ -965,18 +965,34 @@ export async function releaseTask(ctx: WriteContext, input: RpcInput<typeof task
   const now = (ctx.now ?? (() => new Date()))();
   const op: Operation = { op_id: opaqueId("op"), kind: "release", id: task.id, run_id: task.run_id!, to: input.to, at: now.toISOString() };
   const run = localRun(ctx.dashboard.runs, task);
-  const outcomes = await record(ctx, space, [op]);
+  // Read before the release: the runner settles an ended start by itself, and may while the write is pushed.
+  const unidentified = mayHaveAgent(run);
+  const outcomes = await record(ctx, space, [op]).catch((error: unknown) => {
+    // A queued release still ends the run later, and a second call then finds nothing to warn about.
+    if (error instanceof Unknown && unidentified) throw new Unknown(`${error.message}. An agent of this run may be at work and none was stopped: check Paseo for chats of this task`);
+    throw error;
+  });
   const reason = refusal(outcomes.get(op.op_id));
   if (reason) return fail(reason, task);
-  const agent = await stopReleased(ctx, task, run, input.to);
+  const agent = await stopReleased(ctx, task, run, input.to, unidentified);
   return { ok: true, id: task.id, status: input.to, agent, ...mirrorNote(ctx, space, task.id), error: "" };
 }
+
+/** A start that asked for its agent and has no answer: one, or several, may be at work unknown to this Mac. */
+export function mayHaveAgent(run: RunRecord | undefined): boolean {
+  if (!run || run.agentId) return false;
+  const last = run.attempts.at(-1);
+  return Boolean(last && (last.unclear || last.state === "agent"));
+}
+
+// Begins as a failed stop does: the screen shows that as a warning.
+const UNIDENTIFIED = "its agent could not be identified, so this release stopped none, and one or more may still be at work: check Paseo for chats of this task and stop them there";
 
 /**
  * After a release was written: the run is over, so its agent stops (D23); its chat and workspace stay,
  * archived by a separate button. What became of the agent, said; release_task and release_tasks alike.
  */
-export async function stopReleased(ctx: WriteContext, task: Pick<Task, "run_host">, run: RunRecord | undefined, to: "todo" | "canceled" | "done"): Promise<string> {
+export async function stopReleased(ctx: WriteContext, task: Pick<Task, "run_host">, run: RunRecord | undefined, to: "todo" | "canceled" | "done", seenUnidentified = false): Promise<string> {
   if (run?.agentId && run.activity !== "stopped") {
     // Bounded, so the answer stays inside Paseo's 30 s with the write before it; a slower stop goes on.
     const stopping = ctx.dashboard.stopAgentOf(run);
@@ -985,6 +1001,8 @@ export async function stopReleased(ctx: WriteContext, task: Pick<Task, "run_host
     clearTimeout(timer);
     return failed === undefined ? "its agent on this Mac is being stopped; its chat stays" : failed ? `its agent could not be stopped: ${failed}` : "its agent on this Mac is stopped; its chat stays";
   }
+  // As first read, or as it stands now: a start may have asked for its agent while the release was pushed.
+  if (!run?.agentId && (seenUnidentified || mayHaveAgent(run))) return UNIDENTIFIED;
   if (!run && task.run_host && task.run_host !== localHost()) {
     // Another machine cannot tell a release to done from a merge, so it stops only todo and canceled.
     return to === "done" ? `its agent on ${task.run_host} keeps running; stop it in its chat if it should` : `its agent on ${task.run_host} stops once that machine syncs`;

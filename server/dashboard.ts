@@ -902,6 +902,10 @@ export class Dashboard {
       const last = run.attempts.at(-1);
       const task = sync.plan.entities.get(run.task)?.entity;
       if (run.claim === "undecided") add(run.task, undecided(run.task));
+      else if (last?.unclear) {
+        const live = task?.type === "task" && task.run_id === run.run_id && !task.run_ended;
+        add(run.task, live ? `it is not known whether the start of ${name(run.task)} made its agent; release the task first` : `the ended start of ${name(run.task)} is not looked up in Paseo yet; wait for the next syncs`);
+      }
       else if (last && last.state !== "done" && last.state !== "failed") add(run.task, `the start of ${name(run.task)} is still creating its workspace or agent; wait until it is done or failed`);
       else if (task?.type === "task" && task.run_id === run.run_id && !task.run_ended) add(run.task, `${name(run.task)} has a live run on this machine; release it or let it finish first`);
     }
