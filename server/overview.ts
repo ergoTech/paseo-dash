@@ -39,6 +39,19 @@ function reviewSince(task: { run_review_at?: string; run_started?: string }): st
   return task.run_review_at && task.run_review_at >= started ? task.run_review_at : started;
 }
 
+const FORGE_UNREAD = "forge not read: may be out of date";
+
+/** Whether the forge could not be asked about this run on the last check. */
+function forgeUnread(dashboard: Dashboard, task: Task): boolean {
+  return Boolean(task.run_id) && dashboard.prs.unread.get(task.id) === task.run_id;
+}
+
+/** A review row's PR/MR, saying so when the forge could not be asked about it on the last check. */
+function reviewPr(dashboard: Dashboard, task: Task): string {
+  const text = prText(dashboard.prs.seen.get(task.id), task);
+  return forgeUnread(dashboard, task) ? [text, FORGE_UNREAD].filter(Boolean).join(" · ") : text;
+}
+
 /** Earlier first; an unknown time after the known ones. */
 function oldest(a: string, b: string): number {
   if (a === b) return 0;
@@ -221,12 +234,13 @@ export function readOverview(dashboard: Dashboard, { space, limit }: RpcInput<ty
         if (only!.item.kind === "partial" && merging!.by === "owner" && open.length && open.every((pr) => rows.has(pr.url))) continue;
       }
       const one = oneItem(list);
+      if (forgeUnread(dashboard, task)) one.item.why = `${one.item.why} · ${FORGE_UNREAD}`;
       put(one.item, one.by, [task]);
     }
     for (const { by, ...item } of shared) put({ ...item, chat_id: "", space: key, since: "" }, by, (item.cards ?? []).map((card) => byId.get(card.task)));
     const review = tasks.filter((t) => t.status === "review");
     result.counts.review += review.length;
-    result.review.push(...review.map((t) => ({ task: t.id, title: t.title, pr: prText(dashboard.prs.seen.get(t.id), t), since: reviewSince(t) })));
+    result.review.push(...review.map((t) => ({ task: t.id, title: t.title, pr: reviewPr(dashboard, t), since: reviewSince(t) })));
     const milestones = [...plan.entities.values()]
       .map((l) => l.entity)
       .filter((e): e is Milestone => e.type === "milestone" && e.status !== "done" && e.status !== "canceled");

@@ -10,6 +10,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FakeHooks, settled } from "../runner/testing.ts";
 import { activityOf, describeRequest } from "./tracker.ts";
+import { changesToken } from "../changes.ts";
+import { ForgeCli } from "./forge.ts";
 import { listEvents } from "../events.ts";
 import { taskCodeMap, taskView } from "../views.ts";
 import { readBoard } from "../api/reads.ts";
@@ -19,8 +21,8 @@ import type { Task } from "../../shared/model.ts";
 
 const PROFILE = { id: "p1", name: "Review", provider: "claude", model: "claude-haiku-5-5", modeId: "default" };
 
-async function started(extra: Parameters<typeof setup>[0] = {}) {
-  const s = await setup({ profiles: [PROFILE], ...extra });
+async function started(extra: Parameters<typeof setup>[0] = {}, options: Parameters<typeof setup>[1] = {}) {
+  const s = await setup({ profiles: [PROFILE], ...extra }, options);
   const hooks = new FakeHooks(s.fake.api());
   const unhook = s.dashboard.tracker.register(hooks as never);
   await startTask(s.ctx, { task: "TST-FX001", profile: "Review" });
@@ -493,5 +495,43 @@ test("on a host with addHook the tracker's hooks are registered there, under the
   } finally {
     unhook.forEach((off) => off());
     s.stop();
+  }
+});
+
+test("a review row says the forge could not be read, until a check reads it again; the token moves", async () => {
+  let listed = true;
+  const url = "https://github.com/acme/core/pull/7";
+  let branch = "";
+  const forge = new ForgeCli(async (_command, args) => {
+    if (!listed) return { code: 1, stdout: "" };
+    const found = { number: 7, url, state: "OPEN", isDraft: false, headRefName: branch, isCrossRepository: false };
+    return { code: 0, stdout: args[1] === "list" ? JSON.stringify([found]) : JSON.stringify(found) };
+  });
+  const t = await started({}, { forge });
+  try {
+    branch = (t.s.task("TST-FX001") as Task).run_branch!;
+    const pass = () => t.s.dashboard.prs.check({ sync: t.s.sync(), mapping: t.s.dashboard.spaces.get("TST")!.record.mapping }, t.s.task("TST-FX001") as Task);
+    const row = () => readOverview(t.s.dashboard, {}).review[0]?.pr;
+    await pass();
+    assert.equal(row(), "#7 open");
+    const fresh = changesToken(t.s.dashboard);
+
+    listed = false;
+    await pass();
+    assert.equal(row(), "#7 open · forge not read: may be out of date");
+    t.run.activity = "waiting";
+    t.s.dashboard.prs.seen.set("TST-FX001", { run_id: t.run.run_id, label: "#7", state: "closed", url });
+    assert.match(readOverview(t.s.dashboard, {}).needs_you[0]!.why, / · forge not read: may be out of date$/, "in Needs you too");
+    t.s.dashboard.prs.seen.set("TST-FX001", { run_id: t.run.run_id, label: "#7", state: "open", url });
+    const stale = changesToken(t.s.dashboard);
+    assert.notEqual(stale, fresh);
+    await pass();
+    assert.equal(changesToken(t.s.dashboard), stale, "a repeated failure does not move the token again");
+
+    listed = true;
+    await pass();
+    assert.equal(row(), "#7 open");
+  } finally {
+    t.stop();
   }
 });

@@ -5,6 +5,7 @@ import { useEffect, useRef } from "react";
 import { Text, View } from "react-native";
 import { spacesListRpc, spacesSyncRpc } from "../shared/spaces.ts";
 import { Button, type Styles } from "./common.tsx";
+import { syncedAt } from "./live-state.ts";
 
 /**
  * "Sync" (05-architecture.md, Fetching): fetches the plan of the space on view, or of every space,
@@ -14,16 +15,6 @@ import { Button, type Styles } from "./common.tsx";
 
 /** The spaces' sync state is read again this often while nothing is asked (as Settings reads it). */
 const SYNC_STATE_MS = 60_000;
-
-/** "14:03", or "24 Nov 14:03" when it was not today; "" for no time. */
-export function syncedAt(iso: string, now = new Date()): string {
-  const at = new Date(iso);
-  if (!iso || Number.isNaN(at.getTime())) return "";
-  const time = `${String(at.getHours()).padStart(2, "0")}:${String(at.getMinutes()).padStart(2, "0")}`;
-  if (at.toDateString() === now.toDateString()) return time;
-  const month = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][at.getMonth()];
-  return `${at.getDate()} ${month} ${time}`;
-}
 
 /** What the control says of the spaces it syncs: the oldest last sync of them, and every problem. */
 export function syncState(spaces: { key: string; name: string; last_sync: string; error: string }[], now = new Date()): { text: string; error: string } {
