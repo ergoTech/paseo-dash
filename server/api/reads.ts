@@ -12,6 +12,7 @@ import type {
 } from "../../shared/api.ts";
 import { TASK_ROW_OPTIONAL } from "../../shared/api.ts";
 import type { uiStartCheckRpc } from "../../shared/ui.ts";
+import type { EligibilityReason } from "../../shared/eligibility.ts";
 import { BOARD_COLUMN_LIMIT, BOARD_COLUMNS, BOARD_DONE_LIMIT, type uiBoardRpc } from "../../shared/board.ts";
 import type { Dashboard } from "../dashboard.ts";
 import type { Glyph } from "../../shared/map.ts";
@@ -39,6 +40,7 @@ import { hasDelivery, readDelivery } from "../delivery.ts";
 import { stoppedReading } from "../reconcile/stopped.ts";
 import { cardPrsView } from "../tracker/card-prs.ts";
 import { outsideRefusal } from "./outside.ts";
+import { automaticHold, eligibility, eligibilityOf, knownOutside, waitsToStart } from "./eligibility.ts";
 import { decideSet, ownerGate, UNHELD_REASON, waitsText } from "./start-verdict.ts";
 import { startWithoutAsking } from "../godmode-settings.ts";
 import { findPerson, personByEmail, sameLabel } from "../../shared/labels.ts";
@@ -329,6 +331,10 @@ export async function readBoard(ctx: ReadContext, input: RpcInput<typeof uiBoard
   const out = columns();
   const byColumn = new Map(out.map((c) => [c.column as string, c]));
   const overlaps = overlapsByTask(ctx.dashboard);
+  const held = automaticHold(ctx.dashboard);
+  // Like the chats below: one look for the whole board, not waited for.
+  ctx.dashboard.autopilot?.peekFloor();
+  const mappings = new Map(spaces.value.map((space) => [space.sync.plan, space.record.mapping]));
   for (const item of sortTasks(found, { activity: (task) => localRun(ctx.dashboard.runs, task)?.activity })) {
     const column = byColumn.get(input.archived ? "done" : taskSection(item.plan, item.task));
     if (!column) continue;
@@ -337,6 +343,7 @@ export async function readBoard(ctx: ReadContext, input: RpcInput<typeof uiBoard
     const merged = ctx.dashboard.merged.shown(item.plan, item.task);
     const live = liveNowOf(ctx.dashboard.runs, ctx.dashboard.follower, item.task);
     const shared = overlaps.get(item.task.id);
+    const reasons = eligibilityOf(ctx.dashboard, item.plan, item.task, { mapping: mappings.get(item.plan) ?? {}, outside: knownOutside(ctx.dashboard, item.task) }, held);
     column.tasks.push({
       ...taskRowOf(ctx, item.plan, item.task, host, item.match),
       ...(merged.length ? { merged } : {}),
@@ -344,10 +351,13 @@ export async function readBoard(ctx: ReadContext, input: RpcInput<typeof uiBoard
       ...(unheld(item.task) ? { unheld: true } : {}),
       ...(live ? { live } : {}),
       ...(shared ? { overlaps: shared } : {}),
+      ...(reasons.length ? { eligibility: reasons } : {}),
     });
   }
   // A board on view keeps the readings of work merged outside the dashboard fresh, without waiting for them.
   ctx.dashboard.merged.peek();
+  // One listing of Paseo's open chats for the whole board, not waited for: the next read says it.
+  ctx.dashboard.outsideChats.peek();
   return { columns: out, ...(searched?.searchedFor ? { searched_for: searched.searchedFor } : {}), error: "" };
 }
 
@@ -827,7 +837,7 @@ export async function planStart(
   input: RpcInput<typeof startCheckRpc>,
   options: StartOptions = {},
 ): Promise<StartPlan | StartRefusal> {
-  const facts: StartCheck = { title: "", project: "", branch: "", workspace: "", profile: "", mode: "", instructions: "", issue: "", human: "", error: "", decision: "", next: "", waits_for: "", asks_first: true, consult: "" };
+  const facts: StartCheck = { title: "", project: "", branch: "", workspace: "", profile: "", mode: "", instructions: "", issue: "", human: "", error: "", decision: "", next: "", waits_for: "", asks_first: true, reasons: [], consult: "" };
   let blocking: { id: string; text: string }[] = [];
   let waits: Wait[] = [];
   const fail = (error: string, existing?: ExistingBranch, chat?: ContinuableChat): StartRefusal => ({
@@ -1048,6 +1058,7 @@ async function previousWorkspace(paseo: PaseoApi, run: RunRecord | undefined): P
 export async function startCheck(ctx: ReadContext, input: RpcInput<typeof startCheckRpc>): Promise<StartCheck> {
   const options: StartOptions = input.consult ? { consult: input.consult } : {};
   const checked = await planStart(ctx, input, options);
+  await ctx.dashboard.autopilot?.lookAtFloor();
   // God Mode shows at most 8 fields of a read-back: the label goes first into `issue`, the sentence
   // just before "Start it?", and stays in the first 200 characters it keeps of a field. The consult
   // pilot's read-back goes right after it, the longest of its sentences that fits what is left.
@@ -1062,15 +1073,31 @@ export async function startCheck(ctx: ReadContext, input: RpcInput<typeof startC
   // An unheld task (in progress with no live run) says why a start is allowed: it claims the task again.
   if ("found" in plan && !plan.facts.human) {
     const task = plan.found.entity;
-    return { ...plan.facts, decision: "can_start", next: unheld(task) ? UNHELD_REASON(task.status) : "", waits_for: "", asks_first };
+    const reasons = startReasons(ctx, plan.found, "");
+    return { ...plan.facts, decision: "can_start", next: unheld(task) ? UNHELD_REASON(task.status) : "", waits_for: "", asks_first, reasons };
   }
   const found = notOwner(ctx) ? undefined : resolveEntity([...ctx.dashboard.spaces.values()], "task", input.task);
   if (!found?.ok) return { ...plan.facts, decision: "refused", next: "nothing starts until this is fixed: tell the user the reason", asks_first };
   // A blocked task's other objections come only from a check past its blockers.
   const past = plan.blocking.length ? await planStart(ctx, input, { ...options, startPast: "all", cached: true }) : plan;
-  const item = { plan: found.value.space.sync.plan, task: found.value.entity, refusal: "found" in past ? "" : past.error };
+  const refusal = "found" in past ? "" : past.error;
+  const reasons = startReasons(ctx, found.value, refusal);
+  const item = { plan: found.value.space.sync.plan, task: found.value.entity, refusal };
   const verdict = decideSet(ctx.dashboard, ctx.host ?? localHost(), [item]).get(found.value.entity.id)!;
-  return { ...plan.facts, decision: verdict.decision, next: verdict.next, waits_for: waitsText(verdict.waits_for), asks_first };
+  return { ...plan.facts, decision: verdict.decision, next: verdict.next, waits_for: waitsText(verdict.waits_for), asks_first, reasons };
+}
+
+/**
+ * The reasons start_check says: the recorded ones, with the outside chats the check itself just listed,
+ * and `preflight` for a refusal none of them explains.
+ */
+function startReasons(ctx: ReadContext, found: FoundEntity, refusal: string): EligibilityReason[] {
+  const task = found.entity as Task;
+  const reasons = eligibilityOf(ctx.dashboard, found.space.sync.plan, task, { mapping: found.space.record.mapping, outside: knownOutside(ctx.dashboard, task) }, automaticHold(ctx.dashboard));
+  if (refusal && waitsToStart(task) && !reasons.some((r) => r.kind === "local")) {
+    reasons.push(eligibility("preflight", cut(refusal, 300), "fix what it says, then check again"));
+  }
+  return reasons;
 }
 
 /** An existing branch as the start confirmation shows it. */

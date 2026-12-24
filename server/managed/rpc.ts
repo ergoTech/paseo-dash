@@ -77,8 +77,8 @@ export function queueReason(ctx: WriteContext, space: SpaceEntry, task: Task): s
   const used = dashboard.queue!.store.used(key, task.project!);
   const oldest = used.at(-1)?.at;
   const nextFree = oldest ? `at ${new Date(Date.parse(oldest) + QUEUE_WINDOW_HOURS * 3_600_000).toISOString()}` : "";
-  // The usage floor as the autopilot last read it, for its default provider.
-  const hold = holdOf(dashboard, key, task.project!, used.length, policy.max_starts, nextFree) || (dashboard.autopilot?.read().floor.hold ?? "");
+  // The usage floor of the default provider, only while its last reading is fresh.
+  const hold = holdOf(dashboard, key, task.project!, used.length, policy.max_starts, nextFree) || (dashboard.autopilot?.freshFloorHold() ?? "");
   return [hold, `${card.action.replace(/_/g, " ")}: ${card.reason}`].filter(Boolean).join("; ");
 }
 

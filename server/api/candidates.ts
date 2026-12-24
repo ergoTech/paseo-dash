@@ -1,16 +1,14 @@
 import type { RpcInput, RpcOutput } from "@getpaseo/plugin";
 import { CANDIDATE_GROUPS, type startCandidatesRpc } from "../../shared/api.ts";
 import { hasLiveRun, holdsTask, type RequirementKind, type Task, unheld } from "../../shared/model.ts";
-import type { OutsideChat } from "../../shared/chats.ts";
+import type { EligibilityCode, EligibilityReason } from "../../shared/eligibility.ts";
 import { sameLabel } from "../../shared/labels.ts";
-import { openQuestion } from "../auto-start.ts";
+import { automaticHold, eligibilityOf } from "./eligibility.ts";
 import type { Plan } from "../plan/load.ts";
 import { loadProfiles, nextStart } from "./batch.ts";
 import type { ReadContext } from "./reads.ts";
 import { resolveSpaces } from "./resolve.ts";
-import { OUTSIDE_NEXT, outsideReason } from "./outside.ts";
-import { ownerGate, requirementText } from "./start-verdict.ts";
-import { blockers, cut, humanWork, manualHold, plannedBranch, sortTasks } from "./view.ts";
+import { cut, plannedBranch, sortTasks } from "./view.ts";
 
 /**
  * What of the open work can start, and on whom it waits (06-god-mode.md, Start candidates). Read
@@ -35,28 +33,33 @@ const PERSON_LIKE = ["manual", "needs-owner", "owner", "live-check", "human", "p
 
 const DECISION: RequirementKind[] = ["owner", "decision"];
 
+const DECISION_GROUP: Group = "decision";
+
+/** The group of each reason that decides one; "unheld" and the automatic holds leave the task for an agent. */
+const GROUP_OF: Partial<Record<EligibilityCode, Group>> = {
+  outside_chat: "outside_chat",
+  dependencies: "dependencies",
+  human_label: "person",
+  merged: "merged",
+  requirement: "qa_environment",
+  open_question: DECISION_GROUP,
+  manual_only: "person",
+};
+
+const LOCAL_GROUP: Partial<Record<EligibilityCode, Group>> = { no_project: "not_here", unlisted_project: "not_here", not_mapped: "not_here" };
+
 /**
- * The group, why and what to do: the first thing that holds the task, as the module comment orders
- * them. `outside` are the open chats outside the dashboard that name it (the caller reads Paseo once).
+ * The group, why and what to do: the first reason that decides one (server/api/eligibility.ts), then a
+ * label that reads like a person's work, then a project that cannot run here.
  */
-export function classify(ctx: ReadContext, plan: Plan, task: Task, mapped: boolean, brief: string, outside: OutsideChat[] = []): { group: Group; reason: string; next: string } {
-  // First: a chat that works on it already is the answer to "why not start it", whatever else it waits for.
-  if (outside.length) return { group: "outside_chat", reason: outsideReason(outside), next: OUTSIDE_NEXT };
-  const waits = blockers(plan, task);
-  if (waits.length) return { group: "dependencies", reason: cut(`waits for ${waits.join("; ")}`, 200), next: "finish or start what it waits for first" };
-  const human = humanWork(plan, task);
-  if (human) return { group: "person", reason: human, next: "the user does it, or removes the label; start_task only if the user asks for this one task" };
-  const gate = ownerGate(ctx.dashboard, plan, task);
-  if (gate?.needs === "merged") return { group: "merged", reason: gate.reason, next: gate.next };
-  if (task.requires.length) {
-    const first = task.requires[0]!;
-    const group: Group = DECISION.includes(first.kind) ? "decision" : "qa_environment";
-    return { group, reason: cut(task.requires.map(requirementText).join("; "), 200), next: "the user settles it and takes it off (update_task requires []), then it can start" };
+export function classify(plan: Plan, task: Task, reasons: EligibilityReason[]): { group: Group; reason: string; next: string } {
+  // An outside chat comes first: a chat that works on it already is the answer to "why not start it".
+  const first = reasons.find((r) => GROUP_OF[r.code]);
+  if (first) {
+    // A requirement is the owner's to settle, or an environment's: its first one says which.
+    const group = first.code === "requirement" && DECISION.includes(task.requires[0]!.kind) ? DECISION_GROUP : GROUP_OF[first.code]!;
+    return { group, reason: first.reason, next: first.next };
   }
-  const question = openQuestion(brief);
-  if (question) return { group: "decision", reason: cut(`an open question in its brief: ${question}`, 200), next: "the user answers it in the brief (ticks it [x] or removes it); start_task only if the user asks for this one task" };
-  const manual = manualHold(task);
-  if (manual) return { group: "person", reason: manual, next: "the user starts it, or turns Manual only off on its screen; start_task only if the user asks for this one task" };
   const marked = plan.space?.defaults.human_labels ?? [];
   const like = task.labels.filter((label) => PERSON_LIKE.some((name) => sameLabel(name, label)) && !marked.some((name) => sameLabel(name, label)));
   if (like.length) {
@@ -66,12 +69,12 @@ export function classify(ctx: ReadContext, plan: Plan, task: Task, mapped: boole
       next: "the user says whether an agent may do it: mark the label as a person's work in Paseo Dash, record a requirement (update_task requires), or check it (update_task readiness_note)",
     };
   }
-  if (!mapped) return { group: "not_here", reason: `project ${task.project ?? "(none)"} is not mapped on this Mac`, next: "open the project in Paseo on this Mac" };
-  return {
-    group: "agent",
-    reason: unheld(task) ? "in progress with no run; nothing the plan records holds it" : "ready; nothing the plan records holds it",
-    next: "start_task or start_tasks when the user asks; reading this starts nothing",
-  };
+  const away = reasons.find((r) => LOCAL_GROUP[r.code]);
+  if (away) return { group: LOCAL_GROUP[away.code]!, reason: away.reason, next: away.next };
+  const hold = reasons.find((r) => r.kind === "automatic");
+  const start = unheld(task) ? "start_task when the user asks; reading this starts nothing" : "start_task or start_tasks when the user asks; reading this starts nothing";
+  const free = unheld(task) ? "in progress with no run; nothing the plan records holds it" : "ready; nothing the plan records holds it";
+  return { group: "agent", reason: hold ? cut(`${free}, but ${hold.reason}`, 300) : free, next: hold ? `${hold.next}; ${start}` : start };
 }
 
 /** A shared branch with a task under way or another candidate: the overlap known before any agent works. */
@@ -108,6 +111,9 @@ export async function startCandidates(ctx: ReadContext, input: RpcInput<typeof s
   const chats = await dashboard.outsideChats.read();
   const counts: Record<string, number> = Object.fromEntries(CANDIDATE_GROUPS.map((g) => [g, 0]));
   const rows: Row[] = [];
+  await dashboard.autopilot?.lookAtFloor();
+  const held = automaticHold(dashboard);
+  slots.hold ||= held.floor;
   let total = 0;
   for (const space of spaces.value) {
     const plan = space.sync.plan;
@@ -127,9 +133,9 @@ export async function startCandidates(ctx: ReadContext, input: RpcInput<typeof s
     let order = 0;
     for (const { task, loaded } of sortTasks(tasks)) {
       order += 1;
-      const mapped = Boolean(task.project && space.record.mapping[task.project]);
       const outside = chats.ok ? dashboard.outsideChats.of(task.id) : [];
-      const { group, reason, next } = classify(ctx, plan, task, mapped, loaded.brief, outside);
+      const reasons = eligibilityOf(dashboard, plan, task, { mapping: space.record.mapping, outside }, held);
+      const { group, reason, next } = classify(plan, task, reasons);
       counts[group] = (counts[group] ?? 0) + 1;
       if (input.group && group !== input.group) continue;
       total += 1;
@@ -141,6 +147,7 @@ export async function startCandidates(ctx: ReadContext, input: RpcInput<typeof s
         order,
         reason,
         next,
+        codes: reasons.map((r) => r.code),
         start_with: group === "agent" || group === "check" ? nextStart(ctx, space, task, loaded, profiles) : "",
         checked: task.readiness_checked ? `${task.readiness_checked.slice(0, 10)}: ${task.readiness_note ?? "checked"}` : "",
         overlap: overlapOf(plan, task, branches),

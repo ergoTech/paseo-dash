@@ -16,6 +16,7 @@ import type { MatchedBy, MergedPr } from "../tracker/merged.ts";
 import { prKey } from "../tracker/forge.ts";
 import { mergedCandidates, namedIds } from "../tracker/merged.ts";
 import { classify } from "./candidates.ts";
+import { eligibilityOf, NO_HOLD } from "./eligibility.ts";
 import { ancestorsOf, chainsOf, type Root } from "./chains.ts";
 import type { ReadContext } from "./reads.ts";
 import { reconcileNext } from "./reconcile.ts";
@@ -406,8 +407,7 @@ function review(ctx: ReadContext, facts: SpaceFacts, task: Task, chain: Held, se
   if (more) evidence.push(`${more} more related card${more === 1 ? "" : "s"} not listed`);
 
   const candidate = (task.status === "todo" && !hasLiveRun(task)) || unheld(task);
-  const mapped = Boolean(task.project && space.record.mapping[task.project]);
-  const held = candidate ? classify(ctx, plan, task, mapped, loaded.brief) : undefined;
+  const held = candidate ? classify(plan, task, eligibilityOf(ctx.dashboard, plan, task, { mapping: space.record.mapping, outside: [] }, NO_HOLD)) : undefined;
   const waits = task.depends_on.map((ref) => refId(ref) ?? ref).filter((id) => {
     const other = plan.entities.get(id)?.entity;
     return !other || (other.status !== "done" && other.status !== "canceled");

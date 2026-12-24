@@ -4,9 +4,10 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { syncAnswer } from "../spaces/list.ts";
 import { featureView, taskView } from "../views.ts";
-import { readBoard } from "./reads.ts";
+import { readBoard, startCheck } from "./reads.ts";
+import { startPlan, startSet } from "./start-set.ts";
 import { setup } from "./testing.ts";
-import { archiveTasks, releaseTask, updateTask } from "./writes.ts";
+import { archiveTasks, releaseTask, setManualOnly, startTask, updateTask } from "./writes.ts";
 
 /**
  * JOBBY-7QK3T (03-model.md, Statuses and Archive): a task in progress that no run holds is closed,
@@ -77,6 +78,91 @@ test("the board marks a task in progress with no run on its card", async () => {
     await edit(s, FX, "status: todo", "status: in_progress");
     const cards = (await readBoard(s.ctx, {})).columns.find((c) => c.column === "running")!.tasks;
     assert.deepEqual(new Map(cards.map((c) => [c.id, c.unheld ?? false])), new Map([["TST-FX001", true], ["TST-RD002", false]]));
+  } finally {
+    s.stop();
+  }
+});
+
+test("a set never promises to start or queue a task no run holds: the plan and the start of the same set agree", async () => {
+  const s = await setup();
+  try {
+    await edit(s, FX, "status: todo", "status: in_progress");
+
+    const alone = await startPlan(s.ctx, { tasks: ["TST-FX001"] });
+    assert.deepEqual([alone.start_now, alone.after], ["none", "none"]);
+    assert.deepEqual([alone.tasks[0]!.decision, alone.tasks[0]!.needs, alone.tasks[0]!.order], ["needs_owner", "unheld", 0]);
+    assert.match(alone.tasks[0]!.reason, /only a person starts it again/);
+    assert.match(alone.tasks[0]!.next, /start_task/);
+    assert.match((await startPlan(s.ctx, { tasks: ["TST-FX001"], for_start: true })).error, /Nothing of the set would start/);
+    const none = await startSet(s.ctx, { tasks: ["TST-FX001"] });
+    assert.deepEqual([none.ok, none.started, none.queued], [false, [], []]);
+
+    const input = { tasks: ["TST-FX001", "TST-TASK2"] };
+    const plan = await startPlan(s.ctx, input);
+    const planned = plan.tasks.find((t) => t.id === "TST-FX001")!;
+    assert.match(plan.start_now, /TST-TASK2/);
+    assert.doesNotMatch(plan.start_now, /TST-FX001/);
+    const set = await startSet(s.ctx, input);
+    assert.deepEqual([set.started.map((t) => t.id), set.queued], [["TST-TASK2"], []], set.error);
+    assert.deepEqual(
+      set.not_started.map((t) => [t.id, t.decision, t.reason, t.next]),
+      [["TST-FX001", planned.decision, planned.reason, planned.next]],
+    );
+    assert.equal(s.task("TST-FX001")!.run_id, undefined, "nothing claimed it");
+    await s.settle();
+
+    // By itself, asked by a person, it still starts.
+    const check = await startCheck(s.ctx, { task: "TST-FX001" });
+    assert.deepEqual([check.error, check.decision, check.reasons.map((r) => r.code)], ["", "can_start", ["unheld"]]);
+    const direct = await startTask(s.ctx, { task: "TST-FX001" });
+    assert.equal(direct.ok, true, direct.error);
+    await s.settle();
+  } finally {
+    s.stop();
+  }
+});
+
+test("a task no run holds keeps its other reasons in a set, and what waits for it waits as before", async () => {
+  const s = await setup();
+  try {
+    const said = async (tasks: string[]) => (await startPlan(s.ctx, { tasks })).tasks.map((t) => [t.id, t.decision, t.needs]);
+
+    await edit(s, FX, "status: todo", "status: in_progress");
+    assert.equal((await setManualOnly(s.ctx, { task: "TST-FX001", manual_only: true })).error, "");
+    assert.deepEqual(await said(["TST-FX001"]), [["TST-FX001", "needs_owner", "manual_only"]]);
+
+    await edit(s, "TST-DEP01-blocked-thing.md", "status: todo", "status: in_progress");
+    assert.deepEqual(await said(["TST-DEP01"]), [["TST-DEP01", "blocked", ""]], "its prerequisite is not started");
+
+    // The dependent is queued for when a person has finished the card; the card itself is not.
+    await edit(s, "TST-DEP01-blocked-thing.md", "status: in_progress", "status: todo");
+    await edit(s, "TST-TASK1-one.md", "status: todo", "status: in_progress");
+    assert.deepEqual(await said(["TST-TASK1", "TST-DEP01"]), [
+      ["TST-DEP01", "after_prerequisites", ""],
+      ["TST-TASK1", "needs_owner", "unheld"],
+    ]);
+    const set = await startSet(s.ctx, { tasks: ["TST-TASK1", "TST-DEP01"] });
+    assert.deepEqual([set.started, set.queued.map((t) => t.id), set.not_started.map((t) => t.id)], [[], ["TST-DEP01"], ["TST-TASK1"]], set.error);
+    await s.settle();
+    assert.equal(s.task("TST-TASK1")!.run_id, undefined);
+  } finally {
+    s.stop();
+  }
+});
+
+test("a task no run holds that also waits for work under way says both, and when starting it works", async () => {
+  const s = await setup();
+  try {
+    await edit(s, "TST-TASK1-one.md", "status: todo", "status: review");
+    await edit(s, "TST-DEP01-blocked-thing.md", "status: todo", "status: in_progress");
+    const planned = (await startPlan(s.ctx, { tasks: ["TST-DEP01"] })).tasks[0]!;
+    assert.deepEqual([planned.decision, planned.needs, planned.waits_for.map((w) => w.id)], ["needs_owner", "unheld", ["TST-TASK1"]]);
+    assert.match(planned.reason, /only a person starts it again; also waits for TST-TASK1 to be done/);
+    assert.match(planned.next, /^once TST-TASK1 is done, the user starts/);
+    const check = await startCheck(s.ctx, { task: "TST-DEP01" });
+    assert.match(check.error, /blocked by/);
+    assert.deepEqual([check.decision, check.next], [planned.decision, planned.next]);
+    assert.equal((await startTask(s.ctx, { task: "TST-DEP01" })).ok, false, "refused until then");
   } finally {
     s.stop();
   }

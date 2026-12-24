@@ -3,6 +3,7 @@ import type { StartDecision } from "../../shared/api.ts";
 import type { Dashboard } from "../dashboard.ts";
 import type { Plan } from "../plan/load.ts";
 import { needOf, runActivity } from "../needs.ts";
+import { eligibilityOf, knownOutside, NO_HOLD } from "./eligibility.ts";
 import { blockingTasks, cut, HUMAN_WORK_CHARS, humanWork, humanWorkOf, manualHold, questionHold } from "./view.ts";
 import { mergedText, reconcileNext } from "./reconcile.ts";
 
@@ -29,7 +30,7 @@ export interface Verdict {
   waits_for: Wait[];
   /** With a live run: what its agent does; else "". */
   activity: string;
-  /** With needs_owner: draft, review, human_label, open_question, manual_only or a needs_you kind; else "". */
+  /** With needs_owner: draft, review, human_label, open_question, manual_only, unheld or a needs_you kind; else "". */
   needs: string;
 }
 
@@ -59,6 +60,9 @@ const MANUAL_NEXT =
 
 const MANUAL_HELD_NEXT =
   "the user starts it, or turns Manual only off on its screen in Paseo Dash; a start of it alone would be refused now too: tell the user both reasons";
+
+const UNHELD_HELD_NEXT =
+  "the user starts this one task by itself (start_task), closes it, or puts it back to todo; a set never starts or queues it";
 
 const HUMAN_HELD_NEXT = "the user does this work, or removes the label; a start of it alone would be refused now too: tell the user both reasons";
 
@@ -199,7 +203,12 @@ export function decideSet(dashboard: Dashboard, host: string, items: SetItem[]):
       return kept;
     }
     if (item.refusal) {
-      const refused = verdict("refused", item.refusal, "nothing starts until this is fixed: tell the user the reason");
+      // The concrete next step, where a recorded reason names the cause (eligibility.ts).
+      const mapping = [...dashboard.spaces.values()].find((space) => space.sync.plan === plan)?.record.mapping ?? {};
+      const local = eligibilityOf(dashboard, plan, task, { mapping, outside: knownOutside(dashboard, task) }, NO_HOLD).filter((r) => r.kind === "local");
+      // The start check asks about the project before it asks about outside chats.
+      const cause = local.find((r) => r.code !== "outside_chat") ?? local[0];
+      const refused = verdict("refused", item.refusal, cause ? `nothing starts until this is fixed: ${cause.next}` : "nothing starts until this is fixed: tell the user the reason");
       out.set(task.id, refused);
       return refused;
     }
@@ -231,6 +240,14 @@ export function decideSet(dashboard: Dashboard, host: string, items: SetItem[]):
     let result: Verdict;
     if (stuck.length) {
       result = verdict("blocked", `waits for ${stuck.join("; ")}`, "start what it waits for first, or name it in the same set; or the user decides it", { waits_for: waits });
+    } else if (unheld(task)) {
+      // A set starts and queues as an automatic start does, which refuses it (reads.ts planStart): only a person, by itself.
+      // A start of it alone is refused while it waits for anything: say that too, and when the step below works.
+      const names = waits.map((w) => w.id).join(", ");
+      const reason = `${task.status} with no live run; only a person starts it again`;
+      const also = waits.length ? `; also waits for ${names} to be done` : "";
+      const next = waits.length ? `once ${names} ${waits.length === 1 ? "is" : "are"} done, ${UNHELD_HELD_NEXT}` : UNHELD_HELD_NEXT;
+      result = verdict("needs_owner", `${reason}${also}`, next, { needs: "unheld", waits_for: waits });
     } else if (waits.length) {
       const names = waits.map((w) => w.id).join(", ");
       result = verdict(
@@ -240,7 +257,7 @@ export function decideSet(dashboard: Dashboard, host: string, items: SetItem[]):
         { order, waits_for: waits },
       );
     } else {
-      result = verdict("can_start", unheld(task) ? `${UNHELD_REASON(task.status)}, nothing to wait for, its project mapped here` : "todo, nothing to wait for, its project mapped here", "", { order: 1 });
+      result = verdict("can_start", "todo, nothing to wait for, its project mapped here", "", { order: 1 });
     }
     out.set(task.id, result);
     return result;

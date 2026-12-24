@@ -271,7 +271,8 @@ own, and drafts or ideas must never count as a request.
   or not), `blocked` (waits for a task
   nothing in the set starts, a draft, a missing task, a circle), `needs_owner` (a draft to accept,
   work in review to test and accept, an agent's question or failure, a label of the space's
-  `defaults.human_labels`, an open question in its brief; `needs` says which),
+  `defaults.human_labels`, an open question in its brief, a task in progress with no run (`unheld`:
+  a set never starts or queues it, `start_task` of it alone does); `needs` says which),
   `already_started` (`activity` says `launching` or what the agent does), `finished`, `refused`
   (`reason` is the start check's error). Each has `reason`, `next`, `waits_for`; in a set `order`
   says what goes first and what may run at the same time. `asks_first` and `permission` say whether a
@@ -321,6 +322,12 @@ own, and drafts or ideas must never count as a request.
   its own `pluginActionOn` through the read-back. What God Mode does not offer, and a later God Mode
   could: a confirmation that covers longer lists than eight lines of 200 characters, and a way for
   the plugin to know that the user's own words, not text from a read, asked for the start.
+
+`start_check` also returns `reasons`, and each `start_candidates` row `codes`: every recorded reason the
+task does not simply start, from one list shared with the board ([04-ux.md](04-ux.md#the-board),
+Eligibility). Kinds are `dependency`, `local`, `manual` and `automatic`; no reason means unknown until
+the start check, not a yes. A refusal whose cause is recorded (an unmapped project) names the step that
+removes it in `next`; one that only git, the forge or Paseo shows is the code `preflight`.
 
 ### Resuming a paused task
 
@@ -1456,6 +1463,13 @@ for it), waiting at most four seconds before answering; on another Mac once that
 that ended before that machine first ran this version are left alone), except for a release to done, which it cannot tell from a merge.
 The agent's chat and workspace stay ("Archive workspace" on the task screen is a separate step).
 
+The confirmation promises no stop, because this Mac may not know the agent. The answer's `agent` (each
+item's in `release_tasks`, also while the release is queued as `unknown`) then warns that one or more
+may still be at work. A start still waiting for its agent asks it to stop only if it later gets exactly one;
+a lost answer is looked for once after the release, and a start that finds none then is dropped.
+Several agents listed for one run are named, and none is adopted or stopped. A `done` or `canceled`
+card with its run left open says so too, also after the start was dropped.
+
 A run gets one stop command. A command that fails or gets no answer leaves the stop unresolved: `task`
 reads and the task screen say so (`stop_warning`, and `stop` on that run), also after a reload. It is
 never sent again; the reconcile pass only reads the agent, and one that is gone or not at work
@@ -1466,7 +1480,7 @@ input:  { task: string; to: "todo" | "canceled" | "done" }
 output: { ok: boolean; id: string; status: string; error: string;
           agent: string }   // "its agent on this Mac is stopped; its chat stays", "… stops once that machine syncs", or why not
 target: { read: "release_check", args: { task: "task" }, show: ["title", "held_by", "host", "since"] }
-confirmText: "Release «{target.title}», held by {target.held_by} on {target.host} since {target.since}, and set it to {to}. Their agent is stopped; its chat stays."
+confirmText: "Release «{target.title}», held by {target.held_by} on {target.host} since {target.since}, and set it to {to}. An agent this Mac knows is asked to stop. One still being created is stopped only if it is later identified; several matching are not stopped. Chats stay."
 ```
 
 **`release_tasks`** (`disruptive`, asks first): up to 25 releases, each as `release_task`
