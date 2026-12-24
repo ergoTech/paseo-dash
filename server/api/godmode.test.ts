@@ -6,6 +6,7 @@ import { pathToFileURL } from "node:url";
 import type { PluginRpcContract } from "@getpaseo/plugin";
 import { describeDashboard, OPERATIONS } from "../capabilities.ts";
 import { PLUGIN_NAME } from "../../shared/edition.ts";
+import { godModeCore } from "../../fixtures/godmode-core.ts";
 import { readOverview } from "../overview.ts";
 import { listEvents, markEventsRead } from "../events.ts";
 import { readRecap } from "../recap.ts";
@@ -38,10 +39,11 @@ import {
 } from "./writes.ts";
 
 /**
- * God Mode's own plugin_read and plugin_action code (gpt-site/core/paseo.mjs) driving the handlers
+ * God Mode's own plugin_read and plugin_action code (core/paseo.mjs) driving the handlers
  * in process, through a stand-in for the daemon client: what ChatGPT gets, without the relay or the
- * pairing link. Needs GODMODE_CHECKOUT pointing at a God Mode checkout whose gpt-site can import
- * @getpaseo/protocol and @getpaseo/client (installed, or a node_modules link to this repository's).
+ * pairing link. Needs GODMODE_CHECKOUT pointing at a God Mode checkout whose core (server/core, or
+ * gpt-site/core before 1.x) can import @getpaseo/protocol and @getpaseo/client: its own installed
+ * dependencies, or a node_modules link to this repository's.
  */
 
 type GodMode = {
@@ -54,12 +56,12 @@ async function godMode(): Promise<{ paseo?: GodMode; caps?: { resultLines: (v: u
   const checkout = process.env.GODMODE_CHECKOUT;
   if (!checkout) return { why: "set GODMODE_CHECKOUT to a God Mode checkout (not the copy Paseo manages under ~/.paseo)" };
   try {
-    const core = join(checkout, "gpt-site/core");
+    const core = godModeCore(checkout);
     const paseo = (await import(pathToFileURL(join(core, "paseo.mjs")).href)) as GodMode;
     const caps = await import(pathToFileURL(join(core, "capabilities.mjs")).href);
     return { paseo, caps };
   } catch (error) {
-    return { why: `God Mode's paseo.mjs does not load (${(error as Error).message.split("\n")[0]}); give its gpt-site a node_modules` };
+    return { why: `God Mode's paseo.mjs does not load (${(error as Error).message.split("\n")[0]}); give its checkout a node_modules` };
   }
 }
 
@@ -215,7 +217,8 @@ test("God Mode drives the plugin: reads, a low-risk action twice, task events re
     const startedEvent = recap.data.result.events.find((e: Record<string, unknown>) => e.kind === "started" && e.task_id === "TST-FX001");
     assert.ok(startedEvent, recap.text);
     assert.deepEqual(Object.keys(recap.data.result), ["since", "total", "counts", "more", "partial", "events"]);
-    assert.match(recap.text, /^counts: \{.*"started":\d/m);
+    // God Mode speaks an object as JSON before 1.x and as `key=value` pairs since.
+    assert.match(recap.text, /^counts: (\{.*"started":|.*\bstarted=)\d/m);
     const tooOld = await pluginReadOn(daemon, { plugin: "dashboard", operation: "recap", args: { since: "2020-01-01" } });
     assert.equal(tooOld.data.refused, true);
     assert.match(tooOld.data.reason, /more than 31 days ago/);
@@ -643,8 +646,10 @@ test("ChatGPT finds a task by a dictated id or a vague name and a feature by its
     // A feature by its name, before the rows, where a long answer is not cut.
     const login = await read("tasks", { query: "login" });
     assert.match(login.text, /^Paseo Dash[^\n]* · Find tasks\n/);
-    assert.ok(login.text.indexOf("also: ") < login.text.indexOf("tasks: "), login.text);
-    assert.match(login.text, /^also: \[\{"kind":"feature","id":"TST-FEAT1","title":"Login"\}\]$/m);
+    // A list is one JSON line before God Mode 1.x, and a heading with one item a line since.
+    const [also, tasks] = [login.text.search(/^also\b/m), login.text.search(/^tasks\b/m)];
+    assert.ok(also >= 0 && also < tasks, login.text);
+    assert.match(login.text, /^(also: \[\{"kind":"feature","id":"TST-FEAT1","title":"Login"\}\]|also \(1\):\nkind=feature; id=TST-FEAT1; title=Login)$/m);
   } finally {
     s.stop();
   }

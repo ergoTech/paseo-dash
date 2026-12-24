@@ -301,7 +301,7 @@ export const startCheckInput = taskRef.extend({
   consult: z
     .enum(["manual", "native"])
     .optional()
-    .describe("Only if the user asked for advice on this task: manual (the agent asks the user) or native (unavailable)"),
+    .describe("Only if the user asked for advice: manual (agent asks them); native: unavailable"),
 });
 
 export const startCheckRpc = defineRpc({
@@ -635,7 +635,7 @@ export const tasksUpdateInput = z.object({
   remove_labels: labels(),
   depends_on: z.array(z.string().trim().min(1)).max(20).optional().describe("Replaces the list"),
   issue: issue("Issue URL; empty takes it off"),
-  agent_profile: z.string().trim().max(80).optional().describe("Agent profile name on this Mac; its model and effort start the task; empty takes it off"),
+  agent_profile: z.string().trim().max(80).optional().describe("A profile on this Mac; its model and effort start the task; empty takes it off"),
   requires: z
     .array(z.object({ kind: z.enum(REQUIREMENT_KINDS), reason: z.string().trim().min(1).max(200) }))
     .max(10)
