@@ -46,6 +46,27 @@ function forgeUnread(dashboard: Dashboard, task: Task): boolean {
   return Boolean(task.run_id) && dashboard.prs.unread.get(task.id) === task.run_id;
 }
 
+/** The kinds whose words are PR/MR state. */
+const FORGE_KINDS: readonly string[] = ["merged", "closed", "partial", "accept", "stopped"];
+/** A gone agent's steps that come from its own report or question, or from the plan. */
+const OWN_EVIDENCE: readonly string[] = ["blocked", "question", "dependencies"];
+
+/**
+ * Whether an item's words rest on the forge. What the agent asks (a permission, a question, a reply),
+ * a failure and checks do not; a gone agent's report, its sub-agents and QA do only where they name
+ * the run's PR/MR with its state.
+ */
+export function restsOnForge(dashboard: Pick<Dashboard, "prs">, task: Pick<Task, "id" | "run_id" | "run_pr">, item: Pick<Item, "kind" | "why" | "gone">): boolean {
+  if (FORGE_KINDS.includes(item.kind)) return true;
+  if (item.kind === "gone" && item.gone && !OWN_EVIDENCE.includes(item.gone.evidence)) return true;
+  if (item.kind !== "gone" && item.kind !== "subagent" && item.kind !== "qa") return false;
+  const seen = dashboard.prs.seen.get(task.id);
+  const own = seen && seen.run_id === task.run_id ? seen : undefined;
+  const label = own?.label ?? task.run_pr?.replace(/^https:\/\/[^/]+\//, "");
+  // The label with a state, so "#70" or a number the agent quotes is not taken for it.
+  return Boolean(label) && [own?.state ?? "recorded", "merged"].some((state) => item.why.includes(`${label} ${state}`));
+}
+
 /** A review row's PR/MR, saying so when the forge could not be asked about it on the last check. */
 function reviewPr(dashboard: Dashboard, task: Task): string {
   const text = prText(dashboard.prs.seen.get(task.id), task);
@@ -234,7 +255,7 @@ export function readOverview(dashboard: Dashboard, { space, limit }: RpcInput<ty
         if (only!.item.kind === "partial" && merging!.by === "owner" && open.length && open.every((pr) => rows.has(pr.url))) continue;
       }
       const one = oneItem(list);
-      if (forgeUnread(dashboard, task)) one.item.why = `${one.item.why} · ${FORGE_UNREAD}`;
+      if (forgeUnread(dashboard, task) && restsOnForge(dashboard, task, one.item)) one.item.why = `${one.item.why} · ${FORGE_UNREAD}`;
       put(one.item, one.by, [task]);
     }
     for (const { by, ...item } of shared) put({ ...item, chat_id: "", space: key, since: "" }, by, (item.cards ?? []).map((card) => byId.get(card.task)));

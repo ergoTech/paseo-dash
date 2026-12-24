@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { getTask } from "../api/reads.ts";
 import { setup } from "../api/testing.ts";
 import { startTask } from "../api/writes.ts";
-import { readOverview } from "../overview.ts";
+import { readOverview, restsOnForge } from "../overview.ts";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
@@ -521,7 +521,26 @@ test("a review row says the forge could not be read, until a check reads it agai
     assert.equal(row(), "#7 open · forge not read: may be out of date");
     t.run.activity = "waiting";
     t.s.dashboard.prs.seen.set("TST-FX001", { run_id: t.run.run_id, label: "#7", state: "closed", url });
-    assert.match(readOverview(t.s.dashboard, {}).needs_you[0]!.why, / · forge not read: may be out of date$/, "in Needs you too");
+    const first = () => {
+      const item = readOverview(t.s.dashboard, {}).needs_you[0]!;
+      return [item.kind, item.why.endsWith(" · forge not read: may be out of date")];
+    };
+    assert.deepEqual(first(), ["closed", true], "in Needs you too");
+    // What the agent asks has nothing to do with the forge.
+    for (const waitingKind of ["permission", "question"] as const) {
+      Object.assign(t.run, { activity: "needs_input", waitingKind, waitingFor: "asks to run: npm test" });
+      assert.deepEqual(first(), [waitingKind, false]);
+    }
+    Object.assign(t.run, { activity: "waiting", waitingKind: undefined, waitingFor: undefined });
+    t.s.dashboard.prs.seen.set("TST-FX001", { run_id: t.run.run_id, label: "#7", state: "merged", url });
+    assert.deepEqual(first(), ["merged", true]);
+    // Back in progress with the PR/MR open: a waiting agent's words are its own, a stopped run's line quotes the PR/MR.
+    t.s.dashboard.prs.seen.set("TST-FX001", { run_id: t.run.run_id, label: "#7", state: "open", url });
+    await t.s.sync().record([{ op_id: "op-back", kind: "transition", id: "TST-FX001", to: "in_progress", run_id: t.run.run_id, at: "2026-10-26T10:02:00Z" }]).outcomes;
+    assert.deepEqual(first(), ["answer", false]);
+    t.run.activity = "stopped";
+    assert.deepEqual(first(), ["stopped", true]);
+    t.run.activity = "waiting";
     t.s.dashboard.prs.seen.set("TST-FX001", { run_id: t.run.run_id, label: "#7", state: "open", url });
     const stale = changesToken(t.s.dashboard);
     assert.notEqual(stale, fresh);
@@ -530,8 +549,28 @@ test("a review row says the forge could not be read, until a check reads it agai
 
     listed = true;
     await pass();
+    t.run.activity = "stopped";
+    assert.deepEqual(first(), ["stopped", false], "read again: the warning is gone");
+    t.run.activity = "waiting";
+    await t.s.sync().record([{ op_id: "op-review-again", kind: "transition", id: "TST-FX001", to: "review", run_id: t.run.run_id, at: "2026-10-26T10:03:00Z" }]).outcomes;
     assert.equal(row(), "#7 open");
   } finally {
     t.stop();
   }
+});
+
+test("which Needs you words rest on the forge: PR/MR state, not what the agent says", () => {
+  const task = { id: "TST-FX001", run_id: "r1", run_pr: undefined };
+  const prs = { seen: new Map([["TST-FX001", { run_id: "r1", label: "#7", state: "open", url: "https://github.com/acme/core/pull/7" }]]) };
+  const rests = (kind: string, why: string, evidence?: string) =>
+    restsOnForge({ prs } as never, task, { kind, why, ...(evidence ? { gone: { evidence, record: true } } : {}) } as never);
+  for (const kind of ["merged", "closed", "partial", "accept", "stopped"]) assert.equal(rests(kind, "anything"), true, kind);
+  for (const kind of ["permission", "question", "failed", "answer", "checkout", "ci", "reconcile"]) assert.equal(rests(kind, "#7 open"), false, kind);
+  for (const evidence of ["work", "release", "acceptance"]) assert.equal(rests("gone", "anything", evidence), true, evidence);
+  assert.equal(rests("gone", "it reported blocked: see #7 and #70 open", "blocked"), false);
+  assert.equal(rests("gone", "#7 open; it reported blocked: no key", "blocked"), true);
+  assert.equal(rests("subagent", "its sub-agent a1 is at work"), false);
+  assert.equal(rests("subagent", "its sub-agent a1 is at work; #7 merged"), true);
+  assert.equal(rests("qa", "Trello card open"), false);
+  assert.equal(rests("qa", "Trello card open; #7 merged"), true);
 });
