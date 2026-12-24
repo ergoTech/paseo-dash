@@ -20,6 +20,21 @@ import type { Pilot } from "./pilot.ts";
 
 export const LABEL_RUN = "dashboard.run";
 
+/** Ends the error of a dropped start whose asked-for agent was never taken as the run's (`mayHaveAgent`). */
+export const UNFOUND = "none was adopted or stopped";
+
+const severalListed = (matches: Match[]) => `Paseo lists ${matches.length} agents of this run (${matches.map((m) => m.agentId).join(", ")})`;
+
+/** Whether a dropped start's stored error leaves its agent possibly at work; older runs name several without a count. */
+export function droppedUnfound(error: string): boolean {
+  return error.includes(UNFOUND) || error.includes("Paseo lists agents of this run (");
+}
+
+/** The agents of a run that has none of its own, when Paseo last listed several for it; else "". */
+export function ambiguousAgents(run: RunRecord): string {
+  return /Paseo lists (?:\d+ )?agents of this run \(([^)]*)\)/.exec(run.error ?? "")?.[1] ?? "";
+}
+
 const NOT_HELD = "The task is no longer held by this run (released or changed meanwhile); nothing more was started.";
 /** How many times one plugin lifetime reads Paseo for an unclear agent; a reload reads again. */
 const AGENT_CHECKS = 10;
@@ -332,8 +347,8 @@ export class Runner {
       return this.started(paseo, run, attempt);
     }
     const still = this.holds(run);
-    if (still === false) return this.lost(paseo, run, attempt);
     const nothingListed = !seen || (!seen.matches.length && !seen.elsewhere.length);
+    if (still === false) return this.lost(paseo, run, attempt, refused && nothingListed);
     if (refused && nothingListed) {
       // Released only while it can be told the claim is this run's; a later `recover()` asks again, and
       // Paseo, having made nothing, may take the same key anew.
@@ -349,7 +364,7 @@ export class Runner {
     const several = (seen?.matches.length ?? 0) > 1;
     const spent = (this.checks.get(run.run_id) ?? 0) >= (this.options.agentChecks ?? AGENT_CHECKS);
     const found = several
-      ? `Paseo lists ${seen!.matches.length} agents of this run (${seen!.matches.map((m) => m.agentId).join(", ")})`
+      ? severalListed(seen!.matches)
       : seen?.elsewhere.length
         ? `an agent labelled with this run is outside its workspace (${seen.elsewhere.join(", ")}), so it is not taken as this run's`
         : unread
@@ -420,8 +435,9 @@ export class Runner {
   /**
    * The run lost its task. An agent its start already made is recorded and stopped; nothing is
    * created, archived or released, so a newer owner and a workspace it reuses are left alone.
+   * `refused`: Paseo just said the creation made nothing, and it lists nothing.
    */
-  private async lost(paseo: PaseoApi, run: RunRecord, attempt: Attempt): Promise<void> {
+  private async lost(paseo: PaseoApi, run: RunRecord, attempt: Attempt, refused = false): Promise<void> {
     if (!attempt.agentId && attempt.state === "agent") {
       // The agent was asked for before a restart or a failed answer: it is looked for by the run's label.
       const seen = await this.lookUp(paseo, run).catch((error: unknown) => {
@@ -432,7 +448,9 @@ export class Runner {
       if (!seen) return;
       const found = only(seen.matches);
       if (found) this.adopt(run, attempt, found);
-      else if (seen.matches.length) return this.drop(run, attempt, ` Paseo lists agents of this run (${seen.matches.map((m) => m.agentId).join(", ")}); stop them there.`);
+      else if (seen.matches.length) return this.drop(run, attempt, ` ${severalListed(seen.matches)}; ${UNFOUND}: stop them there.`);
+      // An empty list is no proof that nothing was made, so the dropped run keeps saying so.
+      else if (!refused) return this.drop(run, attempt, ` An agent asked for it may be at work: check Paseo; ${UNFOUND}.`);
     }
     if (!attempt.agentId) return this.drop(run, attempt);
     await this.stopLost(run, attempt);

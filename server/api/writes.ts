@@ -38,6 +38,8 @@ import {
 import { newToken } from "../agent-tools/bridge.ts";
 import { agentTitle, buildPrompt } from "../runner/prompt.ts";
 import { pilotReport } from "../runner/pilot.ts";
+import { ambiguousAgents, droppedUnfound } from "../runner/runner.ts";
+import { stopUnresolved, stopWhy } from "../runner/stop.ts";
 import { hashText, taskInstructions, taskPartKey, TEMPLATE_PART } from "../runner/seen.ts";
 import { startWithoutAsking } from "../godmode-settings.ts";
 import { type CreatedBy, startNew } from "../auto-start.ts";
@@ -978,15 +980,27 @@ export async function releaseTask(ctx: WriteContext, input: RpcInput<typeof task
   return { ok: true, id: task.id, status: input.to, agent, ...mirrorNote(ctx, space, task.id), error: "" };
 }
 
-/** A start that asked for its agent and has no answer: one, or several, may be at work unknown to this Mac. */
+/** A start that asked for its agent and never got one as its own: one, or several, may be at work unknown to this Mac. */
 export function mayHaveAgent(run: RunRecord | undefined): boolean {
   if (!run || run.agentId) return false;
   const last = run.attempts.at(-1);
-  return Boolean(last && (last.unclear || last.state === "agent"));
+  return Boolean(last && (last.unclear || last.state === "agent" || (last.state === "failed" && droppedUnfound(last.error ?? ""))));
 }
 
-// Begins as a failed stop does: the screen shows that as a warning.
-const UNIDENTIFIED = "its agent could not be identified, so this release stopped none, and one or more may still be at work: check Paseo for chats of this task and stop them there";
+/**
+ * The warning for a run whose agent this Mac does not know. Each begins as a failed stop does: the
+ * screen shows that as a warning. A start still waiting for its one agent stops it once known;
+ * several that fit are never taken or stopped.
+ */
+export function unidentifiedAgent(run: RunRecord | undefined): string {
+  const lead = "its agent could not be identified";
+  const look = "one or more may still be at work: check Paseo for chats of this task and stop them there";
+  const several = run && ambiguousAgents(run);
+  if (several) return `${lead}: Paseo lists several for this run (${several}), and this release adopted and stopped none, so ${look}`;
+  const last = run?.attempts.at(-1);
+  if (last && (last.unclear || last.state === "agent")) return `${lead} yet, so this release stopped none; this Mac asks it to stop only if it later gets exactly one, and ${look}`;
+  return `${lead}, so this release stopped none, and ${look}`;
+}
 
 /**
  * After a release was written: the run is over, so its agent stops (D23); its chat and workspace stay,
@@ -1002,7 +1016,11 @@ export async function stopReleased(ctx: WriteContext, task: Pick<Task, "run_host
     return failed === undefined ? "its agent on this Mac is being stopped; its chat stays" : failed ? `its agent could not be stopped: ${failed}` : "its agent on this Mac is stopped; its chat stays";
   }
   // As first read, or as it stands now: a start may have asked for its agent while the release was pushed.
-  if (!run?.agentId && (seenUnidentified || mayHaveAgent(run))) return UNIDENTIFIED;
+  if (!run?.agentId && (seenUnidentified || mayHaveAgent(run))) return unidentifiedAgent(run);
+  // Unknown when the release was asked for, known and no longer at work now.
+  if (run?.agentId && seenUnidentified) {
+    return stopUnresolved(run) ? `its agent could not be stopped: check its chat. ${stopWhy(run)}` : "its agent was identified late and reads as stopped now; its chat stays";
+  }
   if (!run && task.run_host && task.run_host !== localHost()) {
     // Another machine cannot tell a release to done from a merge, so it stops only todo and canceled.
     return to === "done" ? `its agent on ${task.run_host} keeps running; stop it in its chat if it should` : `its agent on ${task.run_host} stops once that machine syncs`;

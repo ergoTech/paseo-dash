@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### A release warns about agents this Mac could not identify (JOBBY-2D793)
+
+- `release_task` and its confirmation no longer promise that the agent stops. An agent this Mac knows is
+  asked to stop; one still being created is stopped only if this Mac later gets exactly one.
+- A queued `release_tasks` item now carries the warning in `agent`, on the first `unknown` answer and
+  after a retry of its key.
+- When Paseo listed several agents for the run, the warning names them, also on a `done` or `canceled`
+  card whose run was left open. None is adopted or stopped. `tasks.holds` marks such a dangling hold.
+- A start dropped without finding its agent keeps warning. The automatic release of runs left open
+  still ends such a run without a message; it stops no unidentified agent.
+
 ### An open question in a brief holds automatic starts (JOBBY-WK4AC)
 
 - A task whose brief lists an open question is now left by the autopilot's flags, Start next, Start

@@ -508,11 +508,11 @@ export const OPERATIONS: OperationSpec[] = [
     contract: tasksReleaseRpc,
     title: "Release a task",
     description:
-      "End a live run's hold: the task goes to todo, canceled or done; its agent stops, chat and workspace stay. To accept work in review, use accept_task.",
+      "End a live run's hold: the task goes to todo, canceled or done; chat and workspace stay. An agent this Mac knows is asked to stop, unconfirmed until the answer's agent says so: say it. One still being created is stopped only if this Mac later gets exactly one; several matching are never stopped. To accept work in review, use accept_task.",
     input: tasksReleaseInput,
     risk: "disruptive",
     confirmText:
-      "Release «{target.title}», held by {target.held_by} on {target.host} since {target.since}, and set it to {to}. Their agent is stopped; its chat stays.",
+      "Release «{target.title}», held by {target.held_by} on {target.host} since {target.since}, and set it to {to}. An agent this Mac knows is asked to stop. One still being created is stopped only if it is later identified; several matching are not stopped. Chats stay.",
     target: { read: "release_check", args: { task: "task" }, show: ["title", "held_by", "host", "since"] },
     outcome: ACTION_OUTCOME,
   },
