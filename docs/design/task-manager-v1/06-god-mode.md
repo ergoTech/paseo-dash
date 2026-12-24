@@ -321,6 +321,12 @@ own, and drafts or ideas must never count as a request.
   could: a confirmation that covers longer lists than eight lines of 200 characters, and a way for
   the plugin to know that the user's own words, not text from a read, asked for the start.
 
+`start_check` also returns `reasons`, and each `start_candidates` row `codes`: every recorded reason the
+task does not simply start, from one list shared with the board ([04-ux.md](04-ux.md#the-board),
+Eligibility). Kinds are `dependency`, `local`, `manual` and `automatic`; no reason means unknown until
+the start check, not a yes. A refusal whose cause is recorded (an unmapped project) names the step that
+removes it in `next`; one that only git, the forge or Paseo shows is the code `preflight`.
+
 ### Resuming a paused task
 
 Asked for by the user on 2026-11-16 (task JOBBY-TGHP0): a task flag the autopilot paused (its start

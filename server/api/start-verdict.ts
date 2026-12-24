@@ -3,6 +3,7 @@ import type { StartDecision } from "../../shared/api.ts";
 import type { Dashboard } from "../dashboard.ts";
 import type { Plan } from "../plan/load.ts";
 import { needOf, runActivity } from "../needs.ts";
+import { eligibilityOf, knownOutside, NO_HOLD } from "./eligibility.ts";
 import { blockingTasks, cut, HUMAN_WORK_CHARS, humanWork, humanWorkOf, manualHold, questionHold } from "./view.ts";
 import { mergedText, reconcileNext } from "./reconcile.ts";
 
@@ -199,7 +200,12 @@ export function decideSet(dashboard: Dashboard, host: string, items: SetItem[]):
       return kept;
     }
     if (item.refusal) {
-      const refused = verdict("refused", item.refusal, "nothing starts until this is fixed: tell the user the reason");
+      // The concrete next step, where a recorded reason names the cause (eligibility.ts).
+      const mapping = [...dashboard.spaces.values()].find((space) => space.sync.plan === plan)?.record.mapping ?? {};
+      const local = eligibilityOf(dashboard, plan, task, { mapping, outside: knownOutside(dashboard, task) }, NO_HOLD).filter((r) => r.kind === "local");
+      // The start check asks about the project before it asks about outside chats.
+      const cause = local.find((r) => r.code !== "outside_chat") ?? local[0];
+      const refused = verdict("refused", item.refusal, cause ? `nothing starts until this is fixed: ${cause.next}` : "nothing starts until this is fixed: tell the user the reason");
       out.set(task.id, refused);
       return refused;
     }

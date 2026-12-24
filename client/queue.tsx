@@ -190,7 +190,7 @@ export function StartCandidatesSection({ space, styles, theme }: { space?: strin
             key={t.id}
             glyph={t.group === "agent" ? "todo" : t.group === "dependencies" ? "blocked" : "needs_you"}
             title={`${t.order}. ${t.title}`}
-            note={[t.id, t.reason, t.start_with, t.checked ? `checked ${t.checked}` : t.group === "agent" ? "not checked by a person" : "", t.overlap].filter(Boolean).join(" · ")}
+            note={[t.id, t.reason, t.group === "agent" && !t.codes.length ? "" : `Next: ${t.next}`, t.start_with, t.checked ? `checked ${t.checked}` : t.group === "agent" ? "not checked by a person" : "", t.overlap].filter(Boolean).join(" · ")}
             onPress={() => show.task(t.id, { title: t.title })}
             theme={theme}
             styles={styles}

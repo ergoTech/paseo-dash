@@ -8,6 +8,7 @@ import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { spaceOfId } from "../shared/across.ts";
 import { tasksUpdateRpc } from "../shared/api.ts";
 import { type BoardColumn, type BoardMove, boardMove, RANKED_COLUMNS, uiBoardRpc } from "../shared/board.ts";
+import { ELIGIBILITY_TITLE, NOT_CHECKED_TEXT } from "../shared/eligibility.ts";
 import { overlapText } from "../shared/live.ts";
 import { tasksArchiveRpc, tasksRankRpc } from "../shared/ui.ts";
 import { ArchiveTasksDialog, StatusDialog } from "./actions.tsx";
@@ -353,9 +354,15 @@ function BoardCard({ card, column, active, onOpen, onDrop, onDragEnd, act, onArc
             {`⚠ Also changed here by ${card.overlaps.map(overlapText).join("; ")}`}
           </Text>
         ) : null}
-        {card.blocked_by ? (
+        {card.blocked_by && !card.eligibility?.some((r) => r.kind === "dependency") ? (
           <Text style={styles.muted} numberOfLines={2}>{`⊘ waits for ${card.blocked_by}`}</Text>
         ) : null}
+        {card.eligibility?.map((r) => (
+          <Text key={r.code} style={styles.muted} numberOfLines={3}>
+            {r.kind === "dependency" ? `⊘ ${r.reason}` : `${ELIGIBILITY_TITLE[r.kind]}: ${r.reason}. Next: ${r.next}`}
+          </Text>
+        ))}
+        {card.status === "todo" && ranked && !card.eligibility?.length ? <Text style={styles.muted}>{NOT_CHECKED_TEXT}</Text> : null}
         {(card.needs === "merged" || card.needs === "qa") && card.next ? (
           <Text style={styles.text} numberOfLines={4}>{`✓ Merged work waits: ${card.next}`}</Text>
         ) : null}

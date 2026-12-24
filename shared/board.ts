@@ -2,6 +2,7 @@ import { defineRpc } from "@getpaseo/plugin";
 import { z } from "zod";
 import { spaceOfId } from "./across.ts";
 import { taskRow } from "./api.ts";
+import { eligibilityReason } from "./eligibility.ts";
 import { liveNow, liveOverlap } from "./live.ts";
 
 /**
@@ -44,6 +45,8 @@ export const boardRow = taskRow.extend({
   unheld: z.literal(true).optional(),
   /** The latest call of the task's agent on this machine, while it runs (shared/live.ts). */
   live: liveNow.optional(),
+  /** Why it does not simply start, when something recorded says so (shared/eligibility.ts). */
+  eligibility: z.array(eligibilityReason).optional(),
   /** Other tasks whose runs on this machine change some of the same files (shared/live.ts). */
   overlaps: z.array(liveOverlap).optional(),
 });
