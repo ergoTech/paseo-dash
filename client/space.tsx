@@ -7,10 +7,12 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { spaceOfId } from "../shared/across.ts";
 import { inboxListRpc, tasksListRpc, TASK_FILTERS } from "../shared/api.ts";
+import { spacesListRpc } from "../shared/spaces.ts";
 import { type Glyph, mapRpc, type MetroMap } from "../shared/map.ts";
 import { tasksSendBackRpc, uiRoadmapRpc } from "../shared/ui.ts";
 import { type NeedsKind, overviewRpc, workingMark } from "../shared/overview.ts";
-import { useChanges } from "./changes.ts";
+import { useChanges, useReachable } from "./changes.ts";
+import { liveState, syncedAt, syncProblems } from "./live-state.ts";
 import { Button, Chip, FoldSection, ItemRow, LineBadge, LiveStrip, Mark, REFRESH_MS, Section, SpaceTag, type Styles, Tabs, Toggle, useStyles } from "./common.tsx";
 import { GLYPH_CHAR } from "./glyphs.ts";
 import { glyphStrip, MetroLegend, MetroView } from "./metro.tsx";
@@ -517,7 +519,16 @@ function LiveTab({ space, spaces, theme, styles, navigation }: { space: string; 
   const asked = space || only;
   // The whole lists, not God Mode's excerpts of ten.
   const query = useQuery({ queryKey: ["dashboard", "overview", asked, "board"], queryFn: () => read({ space: asked || undefined, limit: BOARD_LIMIT }), refetchInterval: REFRESH_MS });
-  const data = query.data;
+  // Lists and counts come from a successful answer only; a stale one is shown as of its time.
+  const state = liveState(query, useReachable());
+  const data = state.data;
+  const stale = state.phase === "stale" ? syncedAt(new Date(state.at).toISOString()) : "";
+  // The same query as the Sync control's (client/sync.tsx).
+  const listSpaces = useRpc(spacesListRpc);
+  const sync = useQuery({ queryKey: ["dashboard", "spaces"], queryFn: () => listSpaces({}), refetchInterval: REFRESH_MS });
+  const problems = syncProblems(sync.data?.spaces ?? [], asked, syncedAt);
+  const marked = (key: string) => problems.get(key)?.mark ?? "";
+  const markOf = (task: string) => marked(spaceOfId(task));
   const tag = (task: string) => (spaces ? spaceOfId(task) : undefined);
   // Previous and next in the inspector walk the board: needs you, then working, then review.
   const board = [
@@ -533,17 +544,30 @@ function LiveTab({ space, spaces, theme, styles, navigation }: { space: string; 
   return (
     <ScrollView contentContainerStyle={[styles.content, { paddingTop: 12 }]}>
       {spaces ? <SpaceFilter spaces={spaces} value={only} onChange={setOnly} styles={styles} /> : null}
-      {query.isError ? <Text style={styles.error}>{`Could not read: ${String(query.error)}`}</Text> : null}
-      {data?.error ? <Text style={styles.error}>{data.error}</Text> : null}
+      {state.phase === "initial" ? <Text style={styles.muted}>Reading…</Text> : null}
+      {state.phase === "failed" ? <Text style={styles.error}>{`Could not read: ${state.reason}`}</Text> : null}
+      {stale ? <Text style={styles.error} accessibilityLiveRegion="polite">{`Not current: showing what was read at ${stale}. ${state.reason}`}</Text> : null}
+      {state.phase === "failed" || stale ? (
+        <View style={styles.row}>
+          <Button label="Try again" ghost onPress={() => void query.refetch()} styles={styles} />
+        </View>
+      ) : null}
+      {[...problems].map(([key, problem]) => (
+        <Text key={key} style={problem.failed ? styles.error : styles.muted}>
+          {problem.text}
+        </Text>
+      ))}
       {/* What waits for the person comes first (04-ux.md, Live). */}
       <Section title={`Needs you · ${data?.counts.needs_you ?? "–"}`} styles={styles}>
-        {data?.needs_you.length ? null : <Text style={styles.muted}>Nothing waits for you.</Text>}
+        {data && !data.needs_you.length ? <Text style={styles.muted}>{stale ? `Nothing waited for you at ${stale}.` : "Nothing waits for you."}</Text> : null}
         {data?.needs_you.map((n, i, all) => (
           <View key={`${n.kind}:${n.task || n.space}`} style={{ gap: 4 }}>
             {/* Holds whose agent is gone are one group, in the kinds' order (server/gone.ts). */}
             {n.kind === "gone" && all[i - 1]?.kind !== "gone" ? <Text style={styles.muted}>Agent gone</Text> : null}
             <NeedsRow
               item={n}
+              // A sync item says the problem itself.
+              mark={n.kind === "sync" ? "" : marked(n.space)}
               spaces={Boolean(spaces)}
               active={Boolean(n.task) && shows(n.task)}
               onOpen={n.task ? () => openTask(n.task, n.title) : undefined}
@@ -564,7 +588,7 @@ function LiveTab({ space, spaces, theme, styles, navigation }: { space: string; 
                 glyph={workingMark(r).glyph}
                 space={tag(r.task)}
                 title={r.title}
-                note={[STATE_WORDS[r.state] ?? r.activity, workingMark(r).here ? "this Mac" : r.host, ago(r.since)].filter(Boolean).join(" · ")}
+                note={[STATE_WORDS[r.state] ?? r.activity, workingMark(r).here ? "this Mac" : r.host, ago(r.since), markOf(r.task)].filter(Boolean).join(" · ")}
                 active={shows(r.task)}
                 onPress={() => openTask(r.task, r.title)}
                 theme={theme}
@@ -584,6 +608,8 @@ function LiveTab({ space, spaces, theme, styles, navigation }: { space: string; 
         total={data?.counts.review}
         listedAbove={new Set((data?.needs_you ?? []).flatMap((n) => (n.task ? [n.task] : [])))}
         tag={tag}
+        mark={markOf}
+        asOf={stale}
         shows={shows}
         onOpen={openTask}
         ago={ago}
@@ -596,7 +622,7 @@ function LiveTab({ space, spaces, theme, styles, navigation }: { space: string; 
       {/* What others do next, what could start, the queue and the autopilot: one folded row each, with its status. */}
       <FoldSection
         title="Waiting on others"
-        summary={data ? QUEUES.map(({ title, count }) => `${title} ${data.counts[count] ?? 0}`).join(" · ") : "reading…"}
+        summary={data ? QUEUES.map(({ title, count }) => `${title} ${data.counts[count] ?? 0}`).join(" · ") : state.phase === "initial" ? "reading…" : "not read"}
         styles={styles}
       >
         {QUEUES.map(({ title, count, of }) => {
@@ -609,6 +635,7 @@ function LiveTab({ space, spaces, theme, styles, navigation }: { space: string; 
                 <NeedsRow
                   key={`${n.kind}:${n.task}`}
                   item={n}
+                  mark={marked(n.space)}
                   who={n.who}
                   spaces={Boolean(spaces)}
                   active={shows(n.task)}
@@ -623,7 +650,7 @@ function LiveTab({ space, spaces, theme, styles, navigation }: { space: string; 
             </Section>
           );
         })}
-        {data && QUEUES.every(({ count }) => !data.counts[count]) ? <Text style={styles.muted}>Nobody else has a step to take.</Text> : null}
+        {data && QUEUES.every(({ count }) => !data.counts[count]) ? <Text style={styles.muted}>{stale ? `Nobody else had a step to take at ${stale}.` : "Nobody else has a step to take."}</Text> : null}
       </FoldSection>
       <StartCandidatesSection space={asked} styles={styles} theme={theme} />
       <ManagedQueueSection key={asked ?? ""} space={asked} styles={styles} theme={theme} />
@@ -695,10 +722,12 @@ const needLabel = (item: NeedsItem) =>
  * One thing waiting for the person, with what can be done about it in place: open the agent's chat,
  * and for an agent that finished its turn while the task is in progress, answer it right here.
  */
-function NeedsRow({ item, who, spaces, active, onOpen, onOpenCard, navigation, theme, styles }: {
+function NeedsRow({ item, who, mark, spaces, active, onOpen, onOpenCard, navigation, theme, styles }: {
   item: NeedsItem;
   /** A queued card's responsible; left out for the person's own. */
   who?: string;
+  /** Its space's sync trouble, when it has one. */
+  mark?: string;
   spaces: boolean;
   active: boolean;
   onOpen?: () => void;
@@ -739,7 +768,7 @@ function NeedsRow({ item, who, spaces, active, onOpen, onOpenCard, navigation, t
             glyph={NEEDS_GLYPH[item.kind]}
             space={spaces ? item.space : undefined}
             title={item.title}
-            note={[who, needLabel(item), ago(item.since), item.why].filter(Boolean).join(" · ")}
+            note={[who, needLabel(item), ago(item.since), mark, item.why].filter(Boolean).join(" · ")}
             active={active}
             onPress={onOpen}
             theme={theme}

@@ -17,13 +17,16 @@ export interface ChangesPollOptions {
   visible: () => boolean;
   /** Calls back when `visible()` may have changed; returns the cleanup. */
   onVisibility: (listener: () => void) => () => void;
+  /** Told when requests stop being answered (two failures in a row), and when one is answered again. */
+  reach?: (reachable: boolean) => void;
   pauseMs?: number;
 }
 
-export function pollChanges({ read, changed, visible, onVisibility, pauseMs = POLL_PAUSE_MS }: ChangesPollOptions): () => void {
+export function pollChanges({ read, changed, visible, onVisibility, reach, pauseMs = POLL_PAUSE_MS }: ChangesPollOptions): () => void {
   let stopped = false;
   let busy = false;
   let last: string | undefined;
+  let failures = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
 
   const cancel = () => {
@@ -39,9 +42,14 @@ export function pollChanges({ read, changed, visible, onVisibility, pauseMs = PO
       const { token } = await read();
       const moved = last !== undefined && token !== last;
       last = token;
-      if (moved && !stopped) await changed();
+      // After an outage the reads that failed meanwhile are made again, whether or not the token moved.
+      const back = failures >= 2;
+      failures = 0;
+      if (back && !stopped) reach?.(true);
+      if ((moved || back) && !stopped) await changed();
     } catch {
       // The daemon is out of reach for now: the screens keep what they have, and the next pass asks again.
+      if (++failures === 2 && !stopped) reach?.(false);
     } finally {
       busy = false;
     }

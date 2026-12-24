@@ -5,7 +5,9 @@ import { type ReactNode, useMemo, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import type { Glyph } from "../shared/map.ts";
 import { overviewRpc } from "../shared/overview.ts";
+import { useReachable } from "./changes.ts";
 import { GLYPH_CHAR, GLYPH_LABEL, glyphColor } from "./glyphs.ts";
+import { liveState, syncedAt } from "./live-state.ts";
 
 /**
  * The reserve: how often a visible screen reads again whatever the token says. Changes show through
@@ -179,7 +181,8 @@ export function LineBadge({ project, color, theme, size = "normal" }: { project:
 export function LiveStrip({ space, theme, onOpen }: { space: string; theme: Theme; onOpen: (tab: "live" | "inbox") => void }) {
   const read = useRpc(overviewRpc);
   const overview = useQuery({ queryKey: ["dashboard", "overview", space], queryFn: () => read({ space }), refetchInterval: REFRESH_MS });
-  const counts = overview.data?.counts;
+  const state = liveState(overview, useReachable());
+  const counts = state.data?.counts;
   const badges: { label: string; glyph?: Glyph; value: number | undefined; tab: "live" | "inbox"; alarm?: boolean }[] = [
     { label: "needs you", glyph: "needs_you", value: counts?.needs_you, tab: "live", alarm: true },
     { label: "working", glyph: "working", value: counts?.running, tab: "live" },
@@ -189,7 +192,7 @@ export function LiveStrip({ space, theme, onOpen }: { space: string; theme: Them
   return (
     <View accessibilityRole="summary" style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 4 }}>
       {badges.map((b) => {
-        // Before the first answer show no number: a zero would read as "all quiet".
+        // Without a successful answer show no number: a zero would read as "all quiet".
         const text = b.value === undefined ? "–" : String(b.value);
         const lit = Boolean(b.value);
         const color = lit && b.alarm ? theme.colors.statusDanger : lit ? theme.colors.foreground : theme.colors.foregroundMuted;
@@ -215,6 +218,7 @@ export function LiveStrip({ space, theme, onOpen }: { space: string; theme: Them
           </Pressable>
         );
       })}
+      {state.phase === "stale" ? <Text style={{ color: theme.colors.statusDanger, fontSize: 12 }}>{`as of ${syncedAt(new Date(state.at).toISOString())}`}</Text> : null}
     </View>
   );
 }
