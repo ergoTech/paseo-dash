@@ -2,6 +2,7 @@ import type { QueueAction, QueueNeed } from "../../shared/managed-queue.ts";
 import { sameLabel } from "../../shared/labels.ts";
 import { closed, hasLiveRun, type Task, unheld } from "../../shared/model.ts";
 import { classify } from "../api/candidates.ts";
+import { eligibilityOf, NO_HOLD } from "../api/eligibility.ts";
 import { instructionTexts, type ReadContext } from "../api/reads.ts";
 import { reviewCards } from "../api/ready-review.ts";
 import type { SpaceEntry } from "../api/resolve.ts";
@@ -73,7 +74,7 @@ const OWN_START = "start it from its own screen if an agent should do it";
  * What the plan alone holds a todo card for: what the claim asks again on the plan it fetched
  * (queueObjection), so a change that arrived meanwhile stops the start.
  */
-function planHold(ctx: ReadContext, plan: Plan, loaded: LoadedEntity, mapped: boolean, duplicates: ReturnType<typeof confirmedDuplicates>, cycle: boolean): Hold | undefined {
+function planHold(ctx: ReadContext, plan: Plan, loaded: LoadedEntity, mapping: Record<string, string | null>, duplicates: ReturnType<typeof confirmedDuplicates>, cycle: boolean): Hold | undefined {
   const task = loaded.entity as Task;
   const checked = Boolean(task.readiness_checked);
   const twin = duplicates.get(task.id);
@@ -102,7 +103,8 @@ function planHold(ctx: ReadContext, plan: Plan, loaded: LoadedEntity, mapped: bo
   }
   // A card that ran once is never started again by itself, whatever the plan or another Mac made of that run.
   if (task.run_id) return owner("ran_before", "it ran before and was released: the queue starts a card once", `check what that run left, then ${OWN_START}`);
-  const { group, reason, next } = classify(ctx, plan, task, mapped, loaded.brief);
+  // Outside chats and this Mac's usage hold are judged by the pass itself (managed/queue.ts).
+  const { group, reason, next } = classify(plan, task, eligibilityOf(ctx.dashboard, plan, task, { mapping, outside: [] }, NO_HOLD));
   switch (group) {
     case "person":
       return owner("person_work", reason, next);
@@ -191,7 +193,6 @@ export function planQueue(ctx: ReadContext, space: SpaceEntry, scope: Scope, not
       .map((task) => ({ plan, task })),
   ).map((item) => item.task);
   const duplicates = confirmedDuplicates(plan, scope.project);
-  const mapped = Boolean(space.record.mapping[scope.project]);
   const { cards: reviews, cycles } = reviewCards(
     ctx,
     space,
@@ -208,7 +209,7 @@ export function planQueue(ctx: ReadContext, space: SpaceEntry, scope: Scope, not
   return cards.map((task): Planned => {
     const loaded = plan.entities.get(task.id)!;
     const base = { id: task.id, title: task.title, status: task.status, waits_for: [] as string[] };
-    let hold = planHold(ctx, plan, loaded, mapped, duplicates, cycles.has(task.id));
+    let hold = planHold(ctx, plan, loaded, space.record.mapping, duplicates, cycles.has(task.id));
     const review = reviews.get(task.id);
     const checked = Boolean(task.readiness_checked);
     const proven = new Set([...duplicates].flatMap(([id, twin]) => (id === task.id ? [twin.of] : twin.of === task.id ? [id] : [])));
@@ -265,6 +266,6 @@ export function queueObjection(ctx: ReadContext, space: SpaceEntry, fresh: Plan,
   if (!inScope(task, scope)) return `${id} left the queue's scope`;
   if (instructionHash(space.sync.root, loaded) !== expected) return `${id}'s instructions changed after planning; approve them as they are now`;
   const cycle = chainsOf(fresh, (t) => t.id === id).cycles.includes(id);
-  const hold = planHold(ctx, fresh, loaded, true, confirmedDuplicates(fresh, scope.project), cycle);
+  const hold = planHold(ctx, fresh, loaded, space.record.mapping, confirmedDuplicates(fresh, scope.project), cycle);
   return hold ? `${id}: ${hold.reason}` : undefined;
 }

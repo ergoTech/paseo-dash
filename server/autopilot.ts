@@ -143,6 +143,8 @@ const KEEP_STARTED = 20;
 const STRIKES_FOR_MS = 6 * 3_600_000;
 /** How long one reading of the usage report serves the usage floor; Paseo keeps its own for longer. */
 const USAGE_CACHE_MS = 60_000;
+/** How long a look at the floor is still said: longer than a board's refresh, which only then starts the next one. */
+const FLOOR_SAID_MS = 3 * USAGE_CACHE_MS;
 
 /** The provider of the run's agent, as `agents.create` was asked for it (`claude/claude-opus-5-5`: claude). */
 function providerOf(run: RunRecord | undefined): string {
@@ -216,7 +218,8 @@ export class Autopilot {
   /** The usage report per provider, read only while a usage floor is set. */
   private readonly usage = new Map<string, { at: number; reading: Promise<ProviderUsage> }>();
   /** The floor's verdict for this Mac's default provider at the last look, for `read`. */
-  private floorSeen: FloorVerdict & { floor: number } = { hold: "", left: "", floor: 0 };
+  private floorSeen: FloorVerdict & { floor: number; at: number } = { hold: "", left: "", floor: 0, at: 0 };
+  private floorLooking = false;
 
   private readonly dashboard: Dashboard;
   private readonly path: string;
@@ -352,7 +355,26 @@ export class Autopilot {
    */
   async lookAtFloor(): Promise<void> {
     const floor = this.file.min_left_pct ?? 0;
-    this.floorSeen = { ...(await this.floorFor()), floor };
+    this.floorSeen = { ...(await this.floorFor()), floor, at: this.now().getTime() };
+  }
+
+  /**
+   * The floor's hold for the eligibility reasons (api/eligibility.ts): only a look of the last
+   * FLOOR_SAID_MS counts; an older one is not known to hold now.
+   */
+  freshFloorHold(): string {
+    const { hold, floor, at } = this.floorSeen;
+    return floor === (this.file.min_left_pct ?? 0) && this.now().getTime() - at < FLOOR_SAID_MS ? hold : "";
+  }
+
+  /** For a read that cannot wait, like a board: a look older than USAGE_CACHE_MS, or at another floor, starts a new one in the background. */
+  peekFloor(): void {
+    const { floor, at } = this.floorSeen;
+    if (this.floorLooking || !this.file.min_left_pct || (floor === this.file.min_left_pct && this.now().getTime() - at < USAGE_CACHE_MS)) return;
+    this.floorLooking = true;
+    void this.lookAtFloor()
+      .catch(() => undefined)
+      .finally(() => (this.floorLooking = false));
   }
 
   private floorNow(): { min_left: number; hold: string; left: string } {

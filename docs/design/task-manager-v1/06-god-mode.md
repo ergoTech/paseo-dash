@@ -271,7 +271,8 @@ own, and drafts or ideas must never count as a request.
   or not), `blocked` (waits for a task
   nothing in the set starts, a draft, a missing task, a circle), `needs_owner` (a draft to accept,
   work in review to test and accept, an agent's question or failure, a label of the space's
-  `defaults.human_labels`, an open question in its brief; `needs` says which),
+  `defaults.human_labels`, an open question in its brief, a task in progress with no run (`unheld`:
+  a set never starts or queues it, `start_task` of it alone does); `needs` says which),
   `already_started` (`activity` says `launching` or what the agent does), `finished`, `refused`
   (`reason` is the start check's error). Each has `reason`, `next`, `waits_for`; in a set `order`
   says what goes first and what may run at the same time. `asks_first` and `permission` say whether a
@@ -321,6 +322,12 @@ own, and drafts or ideas must never count as a request.
   its own `pluginActionOn` through the read-back. What God Mode does not offer, and a later God Mode
   could: a confirmation that covers longer lists than eight lines of 200 characters, and a way for
   the plugin to know that the user's own words, not text from a read, asked for the start.
+
+`start_check` also returns `reasons`, and each `start_candidates` row `codes`: every recorded reason the
+task does not simply start, from one list shared with the board ([04-ux.md](04-ux.md#the-board),
+Eligibility). Kinds are `dependency`, `local`, `manual` and `automatic`; no reason means unknown until
+the start check, not a yes. A refusal whose cause is recorded (an unmapped project) names the step that
+removes it in `next`; one that only git, the forge or Paseo shows is the code `preflight`.
 
 ### Resuming a paused task
 

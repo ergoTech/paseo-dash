@@ -1,3 +1,4 @@
+import { ELIGIBILITY_CODES, eligibilityReason } from "./eligibility.ts";
 import { defineRpc } from "@getpaseo/plugin";
 import { z } from "zod";
 import { otherChat, runChat } from "./chats.ts";
@@ -340,6 +341,8 @@ export const startCheckRpc = defineRpc({
     waits_for: z.string(),
     /** Whether a start from ChatGPT is read back first on this Mac (the launch permission), apart from `mode`. */
     asks_first: z.boolean(),
+    /** Every reason it does not simply start (shared/eligibility.ts), as the board shows them; [] when none. */
+    reasons: z.array(eligibilityReason),
     /** With `consult`: the pinned provider, model and effort, the consult mode, how to go on, and the costs; "" without it. */
     consult: z.string(),
   }),
@@ -387,7 +390,7 @@ const startPlanTask = z.object({
   waits_for: z.array(z.object({ id: z.string(), title: z.string(), status: z.string(), in_set: z.boolean() })),
   /** With a live run: what its agent does (launching, working, waiting, failed, stopped); else "". */
   activity: z.string(),
-  /** With needs_owner: what waits for the user (draft, review, human_label, open_question, manual_only, or a needs_you kind); else "". */
+  /** With needs_owner: what waits for the user (draft, review, human_label, open_question, manual_only, unheld, or a needs_you kind); else "". */
   needs: z.string(),
   /** The agent a start would create and its permission mode; "" when it does not start. */
   profile: z.string(),
@@ -1181,7 +1184,7 @@ export const startCandidatesRpc = defineRpc({
       stopped: z.number().int(),
       review: z.number().int(),
       free: z.number().int(),
-      /** A usage limit holding every start: until when and why; "" when none. */
+      /** A usage limit holding every start (until when and why), else the usage floor holding automatic ones; "" when none. */
       hold: z.string(),
     }),
     counts: z.record(z.string(), z.number().int()),
@@ -1194,6 +1197,8 @@ export const startCandidatesRpc = defineRpc({
         order: z.number().int(),
         reason: z.string(),
         next: z.string(),
+        /** Every recorded reason it does not simply start (shared/eligibility.ts); none: unknown until start_check. */
+        codes: z.array(z.enum(ELIGIBILITY_CODES)),
         /** What its next start uses: its profile or the per-task pick, with the model and effort. */
         start_with: z.string(),
         /** When a person last checked it can start, and what they found; "" when nobody did. */
