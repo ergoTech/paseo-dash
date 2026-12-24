@@ -166,6 +166,8 @@ export function mergeCall(previous: CallState | undefined, item: Json, at: numbe
 }
 
 interface Followed {
+  /** When the last turn's end was seen (ms). */
+  turnEndedAt?: number;
   runId: string;
   agentId: string;
   cwd: string;
@@ -361,7 +363,9 @@ export class RunFollower {
   /** At a turn's end, git's answer replaces the edits seen during the turn (the probe, findings 7, 9). */
   async turnEnded(runId: string): Promise<void> {
     const entry = this.followed.get(runId);
-    if (entry) await this.readGit(entry);
+    if (!entry) return;
+    entry.turnEndedAt = this.time();
+    await this.readGit(entry);
   }
 
   /**
@@ -429,6 +433,24 @@ export class RunFollower {
     let running = 0;
     for (const call of entry.calls.values()) if (call.op === "agent" && call.status === "running" && now - call.at < freshMs) running += 1;
     return running;
+  }
+
+  /**
+   * For the health read: when the run's agent last made or updated a call (ms), and its latest call
+   * still running; undefined when the run is not followed.
+   */
+  signalOf(runId: string): { lastAt?: number; running?: { op: CallOp; since: number } } | undefined {
+    const entry = this.followed.get(runId);
+    if (!entry) return undefined;
+    let lastAt: number | undefined;
+    let running: { op: CallOp; since: number } | undefined;
+    for (const call of entry.calls.values()) {
+      if (lastAt === undefined || call.at > lastAt) lastAt = call.at;
+      // A sub-agent call is counted as a sub-agent (runningSubAgents), not as a command.
+      // No call outlives its turn: one still "running" from an ended turn lost its last event.
+      if (call.status === "running" && call.op !== "agent" && call.startedAt > (entry.turnEndedAt ?? -Infinity) && (!running || call.startedAt > running.since)) running = { op: call.op, since: call.startedAt };
+    }
+    return { ...(lastAt === undefined ? {} : { lastAt }), ...(running ? { running } : {}) };
   }
 
   /** The latest call of a run, without building its changed files; undefined when it is not followed. */

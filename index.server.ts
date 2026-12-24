@@ -161,6 +161,8 @@ import { acceptCheck, sendBack, taskChecks, taskResult } from "./server/result.t
 import { featureViewRpc, taskCodeMapRpc, taskRunsRpc, taskViewRpc } from "./shared/views.ts";
 import { spacesAddRpc, spacesCreateRpc, spacesDisconnectRpc, spacesListRpc, spacesSyncRpc } from "./shared/spaces.ts";
 import { localHost } from "./server/api/view.ts";
+import { readHealth } from "./server/health.ts";
+import { taskHealthRpc } from "./shared/health.ts";
 import { VERSION } from "./shared/version.ts";
 import {
   laconoteConfigureRpc,
@@ -281,6 +283,7 @@ export default function contribute(server: PluginServerContext) {
   server.handle(activityTrackRpc, started((input) => trackWorkspace(ctx, input)));
   server.handle(taskViewRpc, withChats((input) => taskView(dashboard, input)));
   server.handle(taskRunsRpc, started((input) => taskRuns(dashboard, input)));
+  server.handle(taskHealthRpc, started((input) => readHealth(ctx, input)));
   server.handle(taskCodeMapRpc, started((input) => taskCodeMap(dashboard, input)));
   server.handle(featureViewRpc, started((input) => featureView(dashboard, input)));
   // Actions only the dashboard's screens offer (shared/ui.ts), also not described to God Mode.

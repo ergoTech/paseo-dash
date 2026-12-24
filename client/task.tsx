@@ -17,7 +17,7 @@ import { LabelChips } from "./labels.tsx";
 import { LiveLine } from "./live.tsx";
 import { TopBar } from "./topbar.tsx";
 import { ResultSection } from "./result.tsx";
-import { EarlierRuns } from "./runs.tsx";
+import { EarlierRuns, RunHealthView } from "./runs.tsx";
 import { CodeMapSection } from "./codemap.tsx";
 import { DelegatedChanges } from "./delegation.tsx";
 import type { ScreenLocation } from "./history.ts";
@@ -171,6 +171,7 @@ export function TaskDetail({
           ) : t.progress ? (
             <Text style={styles.text}>{t.progress}</Text>
           ) : null}
+          <RunHealthView task={t.id} styles={styles} />
           <ResultSection key={t.id} view={t} onCover={setCovered} styles={styles} theme={theme} />
           {t.hold || t.requires.length || t.readiness ? (
             <Section title="Before an agent takes it" styles={styles}>
