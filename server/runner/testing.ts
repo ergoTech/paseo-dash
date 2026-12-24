@@ -25,6 +25,9 @@ export interface FakeAgent {
   provider?: string;
   title?: string;
   currentModeId?: string;
+  /** When a person or a plugin last wrote to it. */
+  lastUserMessageAt?: string | null;
+  updatedAt?: string;
   /** Gone from the daemon: `refresh()` answers null. */
   gone?: boolean;
   /** Its project placement as `agents.list` shows it. */
@@ -117,7 +120,9 @@ export class FakePaseo {
   readonly archived: string[] = [];
   readonly opened: string[] = [];
   /** Messages sent to agents (`agents.ref(id).send`), in order. */
-  readonly sent: { agentId: string; text: string }[] = [];
+  readonly sent: { agentId: string; text: string; options?: unknown }[] = [];
+  /** Every send fails with this error, after nothing was recorded. */
+  sendError = "";
   /** Live timeline subscribers by agent: a test sends stream events through them. */
   readonly subscribers = new Map<string, (message: unknown) => void>();
   private readonly keys = new Map<string, { fingerprint: string; id: string; failed?: string }>();
@@ -182,11 +187,12 @@ export class FakePaseo {
         await fake.options.beforeAgentRefresh?.();
         const a = fake.agents.get(id);
         if (!a || a.gone) return null;
-        return { agent: { id, cwd: a.cwd ?? "/", status: a.status, pendingPermissions: a.pendingPermissions, lastError: a.lastError, archivedAt: a.archivedAt }, project: null };
+        return { agent: { id, cwd: a.cwd ?? "/", workspaceId: a.workspaceId, lastUserMessageAt: a.lastUserMessageAt ?? null, updatedAt: a.updatedAt, status: a.status, pendingPermissions: a.pendingPermissions, lastError: a.lastError, archivedAt: a.archivedAt }, project: null };
       },
-      send: async (text: string) => {
+      send: async (text: string, options?: unknown) => {
         if (!fake.agents.has(id)) throw new Error(`agent ${id} not found`);
-        fake.sent.push({ agentId: id, text });
+        if (fake.sendError) throw new Error(fake.sendError);
+        fake.sent.push({ agentId: id, text, ...(options ? { options } : {}) });
       },
       timeline: {
         append: async (item: unknown) => {

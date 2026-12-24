@@ -11,8 +11,8 @@ import { stopProblem } from "./runner/stop.ts";
 import { locate } from "./views.ts";
 
 /**
- * A run's health from what this Mac already holds in memory and runs.json. Observation only: it calls
- * neither Paseo nor the forge, writes nothing, and nothing decides to stop or start by it.
+ * A run's health from what this Mac already holds in memory, runs.json and recovery.json. Observation
+ * only: it calls neither Paseo nor the forge, writes nothing, and nothing decides to stop or start by it.
  */
 
 /** Longer than three reconcile passes without an answer from Paseo: what the agent does is not known. */
@@ -91,7 +91,7 @@ function recoveryOf(run: RunRecord): string[] {
 export function healthOf(dashboard: Dashboard, task: Task, host: string, now: number): RunHealth | null {
   if (!hasLiveRun(task)) return null;
   const run = localRun(dashboard.runs, task);
-  const empty = { agentId: "", attempt: "", lastUpdate: "", lastUpdateFrom: "", checkedAt: "", monitorError: "", nextCheck: "", recovery: [], tokens: null, events: [] };
+  const empty = { agentId: "", attempt: "", lastUpdate: "", lastUpdateFrom: "", checkedAt: "", monitorError: "", nextCheck: "", recovery: [], retryNote: "", retry: false, tokens: null, events: [] };
   const id = { host: task.run_host ?? "", run: task.run_id ?? "" };
   if (!run) {
     const here = task.run_host === host;
@@ -111,6 +111,8 @@ export function healthOf(dashboard: Dashboard, task: Task, host: string, now: nu
     monitorError: seen?.error ? safe(seen.error) : "",
     nextCheck: iso(dashboard.tracker.nextCheckAt(run, now)),
     recovery: recoveryOf(run),
+    retryNote: safe(dashboard.recovery?.line(run.run_id) ?? ""),
+    retry: dashboard.recovery?.cancellable(run.run_id) ?? false,
     tokens: seen?.tokens ?? null,
     events: dashboard.tracker.eventsOf(run.run_id).map((event) => ({ at: iso(event.at), text: safe(event.text) })),
   };

@@ -64,6 +64,10 @@ export const runHealth = z.object({
   nextCheck: z.string(),
   /** What is pending to be settled, redacted. */
   recovery: z.array(z.string()),
+  /** What the recovery pilot does about the run (server/recovery/); "" while it has nothing to say. */
+  retryNote: z.string(),
+  /** Its retries can still be canceled. */
+  retry: z.boolean(),
   /** Only the counters Paseo reported; null when it reported none. */
   tokens: tokens.nullable(),
   /** The latest changes this Mac saw since the plugin started, oldest first. */

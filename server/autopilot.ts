@@ -561,6 +561,18 @@ export class Autopilot {
   }
 
   /**
+   * Why a recovery retry (server/recovery/) may not go now: the limit and the places an automatic start
+   * waits for, and the usage floor of the provider the run was started on.
+   */
+  async recoveryHold(run: RunRecord): Promise<string> {
+    const held = await this.startHold();
+    const floor = this.file.min_left_pct ?? 0;
+    if (held || !floor) return held;
+    const provider = providerOf(run);
+    return floorVerdict(await this.usageOf(provider), provider, floor, this.now()).hold;
+  }
+
+  /**
    * A start for the managed queue: what the autopilot checks for any card (an ordinary start would go,
    * instructions approved as they are), then the claim, with the queue's own checks asked again in it.
    * Another machine that won the claim is no failure: the card is its run's now.

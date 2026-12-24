@@ -7,6 +7,7 @@ import { Pressable, Text } from "react-native";
 import { PLUGIN_NAME } from "../shared/edition.ts";
 import { godModeSettingsRpc, godModeSettingsSetRpc } from "../shared/godmode.ts";
 import { autopilotReadRpc, autopilotSetRpc, autopilotStartOptionsRpc, MAX_RUNNING_CAP, MAX_USAGE_FLOOR, slotNote } from "../shared/ui.ts";
+import { RECOVERY_MODES, type RecoveryMode, recoveryReadRpc, recoverySetRpc } from "../shared/recovery.ts";
 import { REFRESH_MS, type Styles } from "./common.tsx";
 import { openSettings } from "./nav.ts";
 
@@ -68,8 +69,39 @@ function AutopilotLimit() {
         ))}
       </SettingsCard>
       <UsageFloor />
+      <RecoveryPilot />
       <StartDefaults />
     </SettingsSection>
+  );
+}
+
+const RECOVERY_LABEL: Record<RecoveryMode, string> = { off: "Off", propose: "Propose only", continue: "Send \"continue\"" };
+
+/** The bounded recovery pilot (server/recovery/recovery.ts). */
+function RecoveryPilot() {
+  const read = useRpc(recoveryReadRpc);
+  const write = useRpc(recoverySetRpc);
+  const queryClient = useQueryClient();
+  const state = useQuery({ queryKey: ["dashboard", "recovery"], queryFn: () => read({}) });
+  const saving = useMutation({
+    mutationFn: (mode: RecoveryMode) => write({ mode }),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ["dashboard", "recovery"] }),
+  });
+  const a = state.data;
+  const value = saving.isPending ? saving.variables : a && !a.error ? a.mode : undefined;
+  const error = a?.error || (saving.data && !saving.data.ok ? saving.data.error : "") || (saving.isError ? `Unknown whether it changed: ${String(saving.error)}` : "");
+  return (
+    <SettingsCard>
+      <SettingsSelect
+        label="Recovery of failed agents (pilot)"
+        hint="For an agent of this Mac whose turn failed on a usage limit or a lost connection. Propose only shows the retry on the task screen and sends nothing. Send continue writes one message to the same chat after the reset or a short wait, at most 3 times per run; no new agent is ever made. Never for work left to a person, a paused project, changed instructions, a chat you wrote to since, or an agent with sub-agents at work."
+        value={value ?? ""}
+        options={RECOVERY_MODES.map((mode) => ({ label: RECOVERY_LABEL[mode], value: mode }))}
+        disabled={!value || saving.isPending}
+        onValueChange={(next) => saving.mutate(next as RecoveryMode)}
+        error={error || null}
+      />
+    </SettingsCard>
   );
 }
 

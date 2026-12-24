@@ -163,6 +163,8 @@ import { spacesAddRpc, spacesCreateRpc, spacesDisconnectRpc, spacesListRpc, spac
 import { localHost } from "./server/api/view.ts";
 import { readHealth } from "./server/health.ts";
 import { taskHealthRpc } from "./shared/health.ts";
+import { cancelRecovery, readRecovery, setRecovery } from "./server/recovery/recovery.ts";
+import { recoveryCancelRpc, recoveryReadRpc, recoverySetRpc } from "./shared/recovery.ts";
 import { VERSION } from "./shared/version.ts";
 import {
   laconoteConfigureRpc,
@@ -284,6 +286,9 @@ export default function contribute(server: PluginServerContext) {
   server.handle(taskViewRpc, withChats((input) => taskView(dashboard, input)));
   server.handle(taskRunsRpc, started((input) => taskRuns(dashboard, input)));
   server.handle(taskHealthRpc, started((input) => readHealth(ctx, input)));
+  server.handle(recoveryReadRpc, started(() => readRecovery(ctx.dashboard)));
+  server.handle(recoverySetRpc, started((input) => setRecovery(ctx.dashboard, input.mode)));
+  server.handle(recoveryCancelRpc, started((input) => cancelRecovery(ctx.dashboard, input.task)));
   server.handle(taskCodeMapRpc, started((input) => taskCodeMap(dashboard, input)));
   server.handle(featureViewRpc, started((input) => featureView(dashboard, input)));
   // Actions only the dashboard's screens offer (shared/ui.ts), also not described to God Mode.

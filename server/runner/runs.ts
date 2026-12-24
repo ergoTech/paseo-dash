@@ -171,6 +171,8 @@ const runSchema = z.object({
   cardPrs: z.array(cardPrSchema).optional().catch(undefined),
   /** What Paseo last reported the agent runs with: its current mode and its effective effort ids. */
   reported: z.object({ modeId: z.string().optional(), effortId: z.string().optional(), providerId: z.string().optional(), modelId: z.string().optional() }).optional(),
+  /** A hash of the instructions the agent was started with (server/recovery/instructions.ts); absent in runs started before it was kept and tracked ones. */
+  instructions: z.string().optional(),
   /** The consult pilot the run was started under (server/runner/pilot.ts): what it pinned, to be set against what Paseo reports. */
   pilot: z.object({ consult: z.literal("manual"), provider: z.string(), model: z.string(), effort: z.string() }).optional(),
 });

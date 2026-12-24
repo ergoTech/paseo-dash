@@ -1,9 +1,10 @@
 import type { PluginScreenProps } from "@getpaseo/plugin/client";
 import { useRpc } from "@getpaseo/plugin/client";
 import { ExternalLink, Markdown } from "@getpaseo/plugin/client/ui";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { Text, View } from "react-native";
 import { type HealthState, taskHealthRpc, type TokenCounts } from "../shared/health.ts";
+import { recoveryCancelRpc } from "../shared/recovery.ts";
 import { taskRunsRpc } from "../shared/views.ts";
 import { syncedAt } from "./live-state.ts";
 import { Button, isWebUrl, REFRESH_MS, Section, type Styles } from "./common.tsx";
@@ -126,6 +127,9 @@ const TOKEN_LABEL: [keyof TokenCounts, string][] = [
 export function RunHealthView({ task, styles }: { task: string; styles: Styles }) {
   const read = useRpc(taskHealthRpc);
   const query = useQuery({ queryKey: ["dashboard", "task-health", task], queryFn: () => read({ task }), refetchInterval: REFRESH_MS, enabled: Boolean(task) });
+  const cancel = useRpc(recoveryCancelRpc);
+  const canceling = useMutation({ mutationFn: () => cancel({ task }), onSettled: () => query.refetch() });
+  const canceled = (canceling.data && !canceling.data.ok ? canceling.data.error : "") || (canceling.isError ? `Unknown whether it was canceled: ${String(canceling.error)}` : "");
   const answer = query.data;
   const run = answer?.run;
   const error = query.isError ? `Could not read the run's health: ${String(query.error)}` : (answer?.error ?? "");
@@ -148,6 +152,9 @@ export function RunHealthView({ task, styles }: { task: string; styles: Styles }
           {run.recovery.map((line) => (
             <Text key={line} style={styles.text}>{`Pending: ${line}`}</Text>
           ))}
+          {run.retryNote ? <Text style={styles.text}>{run.retryNote}</Text> : null}
+          {run.retry ? <Button label="Cancel automatic retries" ghost onPress={() => canceling.mutate()} styles={styles} /> : null}
+          {canceled ? <Text style={styles.error}>{canceled}</Text> : null}
           {run.events.map((event, i) => (
             <Text key={`${i}:${event.at}`} style={styles.muted} numberOfLines={2}>{`${when(event.at)} ${event.text}`}</Text>
           ))}
