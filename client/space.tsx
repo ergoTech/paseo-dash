@@ -864,7 +864,7 @@ function TasksTab({ space, spaces, theme, styles, query, onQuery }: { space: str
   return (
     <ScrollView contentContainerStyle={[styles.content, { paddingTop: 12 }]}>
       <View style={styles.row}>
-        <StartNextButton space={asked} styles={styles} theme={theme} />
+        <StartNextButton space={asked} selection={{ status, shownStatus: status ?? (/[\p{L}\p{N}]/u.test(query) ? "all" : "open"), mine, label, query }} styles={styles} theme={theme} />
       </View>
       <View style={[styles.row, { flexWrap: "wrap" }]}>
         {TASK_FILTERS.map((f) => (

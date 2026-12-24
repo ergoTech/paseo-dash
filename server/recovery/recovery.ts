@@ -55,6 +55,8 @@ const entrySchema = z.object({
   state: z.enum(["pending", "sending", "idle", "canceled", "owner"]),
   /** When the last message was sent. */
   sentAt: z.string().optional(),
+  /** A turn began since then. Until one does, a failure reported again is the one already retried. */
+  turned: z.boolean().optional(),
   /** Why it is held or was returned to the owner; "" when nothing holds it. */
   why: z.string(),
 });
@@ -142,8 +144,10 @@ export class Recovery {
   /** A turn of the run's agent began: what was pending answered an earlier failure. */
   turnStarted(runId: string): void {
     const entry = this.entry(runId);
-    if (entry?.state !== "pending") return;
-    Object.assign(entry, { state: "idle", why: "" });
+    if (!entry || entry.state === "canceled" || entry.state === "owner") return;
+    if (entry.state === "pending") Object.assign(entry, { state: "idle", why: "" });
+    // Also while the message is still being sent: its turn may start before the send is answered.
+    entry.turned = true;
     this.save();
   }
 
@@ -201,7 +205,8 @@ export class Recovery {
       }
       if (run.claim !== "won" || this.dashboard.isLive(run) !== true) continue;
       // A later event of the same failure changes nothing while its retry is pending.
-      if (entry && (entry.state !== "idle" || run.activityAt <= (entry.sentAt ?? entry.failedAt))) continue;
+      // Nor does one repeated after the send, before any turn began.
+      if (entry && (entry.state !== "idle" || run.activityAt <= (entry.sentAt ?? entry.failedAt) || (entry.sentAt && !entry.turned))) continue;
       const next = this.schedule(run, kind, entry?.attempts ?? 0);
       if (entry) Object.assign(entry, next);
       else this.file.entries.push(next);
@@ -340,7 +345,7 @@ export class Recovery {
     if (this.file.mode !== "continue" || entry.state !== "pending" || this.dashboard.tracker.hooksSeen(entry.run_id) !== hooks) return false;
     const still = this.refusal(run);
     if (still) return this.refuse(entry, still), false;
-    Object.assign(entry, { state: "sending", attempts: entry.attempts + 1, sentAt: this.now().toISOString(), why: "" });
+    Object.assign(entry, { state: "sending", attempts: entry.attempts + 1, sentAt: this.now().toISOString(), turned: false, why: "" });
     this.save();
     try {
       // Queued, never interrupting: a turn that began meanwhile is not cut. The 0.13 SDK's type has no

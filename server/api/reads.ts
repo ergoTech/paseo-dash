@@ -192,30 +192,10 @@ export async function listTasks(ctx: ReadContext, input: RpcInput<typeof tasksLi
       return fail(one ? (resolveProject(one, input.project) as { error: string }).error : `No project «${input.project}».`);
     }
   }
-  const query = input.query ? parseQuery(input.query) : undefined;
-  // A search looks through finished work too, unless a status is asked.
-  const status = input.status ?? (query ? "all" : "open");
+  const selection = await selectTasks(ctx, spaces.value, input, { project: input.project ? projectBySpace : undefined, feature, milestone });
+  if (!selection.ok) return fail(selection.error);
+  const { query, found, matches } = selection.value;
   const host = ctx.host ?? localHost();
-  const filter = await taskFilter(spaces.value, input);
-  if (!filter.ok) return fail(filter.error);
-
-  const candidates: Candidate[] = [];
-  for (const space of spaces.value) {
-    if (input.project && !projectBySpace.has(space.record.key)) continue;
-    const plan = space.sync.plan;
-    for (const loaded of plan.entities.values()) {
-      if (loaded.entity.type !== "task") continue;
-      const task = loaded.entity;
-      if (status === "open" ? task.status === "done" || task.status === "canceled" : status !== "all" && task.status !== status) continue;
-      if (input.project && task.project !== projectBySpace.get(space.record.key)) continue;
-      if (feature && refId(task.feature) !== feature) continue;
-      if (milestone && milestoneOf(plan, task) !== milestone) continue;
-      if (!passes(filter.value, space, task)) continue;
-      candidates.push({ task, plan, loaded });
-    }
-  }
-  const found = query ? searchCandidates(ctx, candidates, input.query!, true) : undefined;
-  const matches = found ? found.hits.map((h) => ({ ...h.item, match: h.match })) : sortTasks(candidates, { activity: (task) => localRun(ctx.dashboard.runs, task)?.activity });
   const offset = input.offset ?? 0;
   const shown = matches.slice(offset, offset + limit);
   // Only on the first page: what else the words name, so a feature or release is found by its name.
@@ -228,6 +208,43 @@ export async function listTasks(ctx: ReadContext, input: RpcInput<typeof tasksLi
     ...searchFacts(found),
     error: "",
   };
+}
+
+/**
+ * The tasks a list shows for these filters and words, in its order: tasks.list pages them, and "Start
+ * next" (server/queue.ts) starts only one of them.
+ */
+export async function selectTasks(
+  ctx: ReadContext,
+  spaces: SpaceEntry[],
+  input: Pick<RpcInput<typeof tasksListRpc>, "status" | "assignee" | "mine" | "label" | "query">,
+  within: { project?: Map<string, string>; feature?: string; milestone?: string } = {},
+) {
+  const query = input.query ? parseQuery(input.query) : undefined;
+  // A search looks through finished work too, unless a status is asked.
+  const status = input.status ?? (query ? "all" : "open");
+  const filter = await taskFilter(spaces, input);
+  if (!filter.ok) return filter;
+  const { project, feature, milestone } = within;
+
+  const candidates: Candidate[] = [];
+  for (const space of spaces) {
+    if (project && !project.has(space.record.key)) continue;
+    const plan = space.sync.plan;
+    for (const loaded of plan.entities.values()) {
+      if (loaded.entity.type !== "task") continue;
+      const task = loaded.entity;
+      if (status === "open" ? task.status === "done" || task.status === "canceled" : status !== "all" && task.status !== status) continue;
+      if (project && task.project !== project.get(space.record.key)) continue;
+      if (feature && refId(task.feature) !== feature) continue;
+      if (milestone && milestoneOf(plan, task) !== milestone) continue;
+      if (!passes(filter.value, space, task)) continue;
+      candidates.push({ task, plan, loaded });
+    }
+  }
+  const found = query ? searchCandidates(ctx, candidates, input.query!, true) : undefined;
+  const matches: Candidate[] = found ? found.hits.map((h) => ({ ...h.item, match: h.match })) : sortTasks(candidates, { activity: (task) => localRun(ctx.dashboard.runs, task)?.activity });
+  return { ok: true as const, value: { query, found, matches } };
 }
 
 /** A task a list may show, before the search. */

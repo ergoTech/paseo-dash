@@ -126,11 +126,13 @@ test("start_check, start_task, start_tasks, Start next and the autopilot refuse 
 test("Start next passes over a card a chat works on, and says so", async () => {
   const s = await setup({ profiles: [PROFILE] });
   try {
-    const first = nextTask(s.ctx, {}).task;
+    const first = (await nextTask(s.ctx, {})).task;
     assert.ok(first, "a task is ready");
+    // The listing that call began ends before the chat opens: read(0) would join it otherwise.
+    await s.dashboard.outsideChats.read(0);
     chat(s, "ext-1", { title: `fix ${first.toLowerCase()}` });
     await s.dashboard.outsideChats.read(0);
-    const next = nextTask(s.ctx, {});
+    const next = await nextTask(s.ctx, {});
     assert.notEqual(next.task, first);
     assert.match(next.passed_over, new RegExp(`A chat outside the dashboard works on ${first}`));
     // The ordinary start behind the button refuses it all the same.

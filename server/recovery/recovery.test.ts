@@ -123,6 +123,27 @@ test("continue sends one message to the same chat when due; duplicate events and
   }
 });
 
+test("the same failure reported again after its retry was sent, with no turn in between, sends no second one", async () => {
+  const s = await started();
+  try {
+    s.recovery.setMode("continue");
+    s.fail();
+    await s.pass();
+    s.advance(2 * MIN);
+    await s.pass();
+    s.advance(MIN);
+    s.fail();
+    await s.pass();
+    s.restart();
+    s.advance(60 * MIN);
+    await s.pass();
+    assert.equal(s.fake.sent.length, 1);
+    assert.equal(s.entry()!.attempts, 1);
+  } finally {
+    s.stop();
+  }
+});
+
 test(`a run gets ${MAX_ATTEMPTS} retries, each later than the last, then goes back to the owner`, async () => {
   const s = await started();
   try {
@@ -436,6 +457,14 @@ const EXCLUDED: [string, (s: Started) => void | Promise<void>, RegExp][] = [
     /sub-agent/,
   ],
   ["a paused line", (s) => void (s.dashboard.autopilot!.set({ space: "TST", project: "core", on: true }), ((s.dashboard.autopilot as never as { file: { projects: { paused?: string }[] } }).file.projects[0]!.paused = "paused: by hand")), /paused/],
+  [
+    "a paused managed queue",
+    (s) => void (s.dashboard.queue!.store.state = () => ({ revision: 1, paused: "", projects: [{ space: "TST", project: "core", paused: "paused by you" }] }) as never),
+    /managed queue of its project is paused/,
+  ],
+  ["a task its agent reported blocked", (s) => elsewhere(s, (text) => text.replace("type: task\n", "type: task\nprogress_note: 'blocked: needs a decision'\n")), /reported the task blocked/],
+  ["an archived workspace", (s) => void (s.run.workspaceArchivedAt = s.at()), /workspace archived/],
+  ["no quota known under a usage floor", (s) => void s.dashboard.autopilot!.setFloor(20), /usage limit left/],
   ["a manual-only task", (s) => elsewhere(s, (text) => text.replace("type: task\n", "type: task\nmanual_only: true\n")), /manual/i],
   ["changed instructions", (s) => elsewhere(s, (text) => text.replace("## Acceptance", "And one more thing.\n\n## Acceptance")), /instructions changed/],
   ["a run taken by another machine", (s) => elsewhere(s, (text) => text.replace(/run_id: .*/, "run_id: r-other")), /does not say that this run holds/],

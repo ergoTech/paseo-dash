@@ -77,7 +77,7 @@ test("without human_labels a label changes nothing: every path starts the task a
     assert.deepEqual(s.task("TST-FX001")?.labels, ["manual"]);
     assert.deepEqual(s.sync().plan.space?.defaults.human_labels, []);
 
-    assert.deepEqual(nextTask(s.ctx, {}), { task: "TST-FX001", title: "Fix flaky login test", space: "TST", passed_over: "", error: "" });
+    assert.deepEqual(await nextTask(s.ctx, {}), { task: "TST-FX001", title: "Fix flaky login test", space: "TST", passed_over: "", error: "" });
     const check = await startCheck(s.ctx, { task: "TST-FX001" });
     assert.deepEqual([check.error, check.human, check.decision], ["", "", "can_start"]);
     assert.equal((await uiStartCheck(s.ctx, { task: "TST-FX001", anyway: false })).human, "");
@@ -107,7 +107,7 @@ test("the setting reads a list, a single label or nothing; anything else reads a
 test("Start next passes over a person's work and names it; with only such tasks it starts nothing and says why", async () => {
   const s = await marked("TST-FX001");
   try {
-    const next = nextTask(s.ctx, {});
+    const next = await nextTask(s.ctx, {});
     assert.notEqual(next.task, "TST-FX001");
     assert.equal(next.error, "");
     assert.match(next.passed_over, /TST-FX001: label manual marks it as a person's work/);
@@ -116,7 +116,7 @@ test("Start next passes over a person's work and names it; with only such tasks 
   }
   const all = await marked("TST-FX001", "TST-TASK1", "TST-TASK2");
   try {
-    const next = nextTask(all.ctx, {});
+    const next = await nextTask(all.ctx, {});
     assert.equal(next.task, "");
     assert.match(next.error, /left to a person: .*TST-FX001.*label manual marks them as a person's work/);
   } finally {
