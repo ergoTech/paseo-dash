@@ -109,7 +109,7 @@ test("every automatic path holds the same unanswered card and says why", async (
     assert.equal(flagged.ok, false);
     assert.match(flagged.error, /open question \(Bars or lines\?\).*answer the question/i);
 
-    const next = nextTask(s.ctx, { space: "TST" });
+    const next = await nextTask(s.ctx, { space: "TST" });
     assert.notEqual(next.task, made.id);
     assert.match(next.passed_over + next.error, HELD);
 

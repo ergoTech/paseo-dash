@@ -5,7 +5,9 @@ import type { autopilotReadRpc, autopilotSetRpc, autopilotStartOptionsRpc, tasks
 import { DEFAULT_START } from "./autopilot.ts";
 import { humanWork, MANUAL_HOLD, QUESTION_HOLD, sortTasks, taskSection } from "./api/view.ts";
 import { agentHold, agentHoldOf } from "./api/start-verdict.ts";
-import { planStart } from "./api/reads.ts";
+import { planStart, selectTasks } from "./api/reads.ts";
+import { resolveSpaces } from "./api/resolve.ts";
+import { withTypo } from "./search/core.ts";
 import { startTask, type WriteContext } from "./api/writes.ts";
 
 /** "Start next", "Start ready tasks" and the autopilot's settings (D24): starting more than one task at a time. */
@@ -27,21 +29,26 @@ function startable(ctx: WriteContext, space: string, task: Task): boolean {
   return Boolean(entry && task.project && entry.record.mapping[task.project] && taskSection(entry.sync.plan, task) === "ready");
 }
 
-export function nextTask(ctx: WriteContext, input: RpcInput<typeof tasksNextRpc>): RpcOutput<typeof tasksNextRpc> {
+export async function nextTask(ctx: WriteContext, input: RpcInput<typeof tasksNextRpc>): Promise<RpcOutput<typeof tasksNextRpc>> {
   const empty = { task: "", title: "", space: "", passed_over: "", error: "" };
   const owner = notOwner(ctx);
   if (owner) return { ...empty, error: owner };
-  const wanted = input.space?.trim().toUpperCase();
-  const items = [...ctx.dashboard.spaces.values()]
-    .filter(({ record }) => !wanted || record.key === wanted)
-    .flatMap(({ record, sync }) =>
-      [...sync.plan.entities.values()]
-        .map((l) => l.entity)
-        .filter((e): e is Task => e.type === "task" && startable(ctx, record.key, e))
-        .map((task) => ({ plan: sync.plan, task, space: record.key })),
-    );
-  const sorted = sortTasks(items);
-  if (!sorted.length) return { ...empty, error: "No task is ready to start from this Mac: none is todo with nothing to wait for and its project mapped here." };
+  const narrowed = Boolean(input.status || input.mine || input.label?.trim() || input.query?.trim());
+  const none = (why: string) => ({ ...empty, error: narrowed ? `In the selected tasks: ${why}` : why });
+  const spaces = resolveSpaces(ctx.dashboard, input.space);
+  if (!spaces.ok) return { ...empty, error: spaces.error };
+  // The list's own selection, every status it shows: a search over the startable tasks alone would fall
+  // back to an inexact match where the list's exact ones are tasks that cannot start.
+  const selection = await selectTasks(ctx, spaces.value, input);
+  if (!selection.ok) return { ...empty, error: selection.error };
+  const { found, matches } = selection.value;
+  if (found?.searchedFor) return none(`nothing matches as typed, the list shows «${found.searchedFor}», the other keyboard layout. Correct the words to start one.`);
+  if (found?.partial) return none("no task has every word, the list shows partial matches. Change the words to start one.");
+  const spaceOf = new Map(spaces.value.map((s) => [s.sync.plan, s.record.key]));
+  const ready = matches.map(({ task, plan, match }) => ({ task, plan, match, space: spaceOf.get(plan)! })).filter(({ space, task }) => startable(ctx, space, task));
+  const sorted = ready.filter(({ match }) => !match || !withTypo(match));
+  if (!sorted.length && ready.length) return none("the ready tasks match the words only with a typo. Correct the words to start one.");
+  if (!sorted.length) return none("No task is ready to start from this Mac: none is todo with nothing to wait for and its project mapped here.");
   // A chat outside the dashboard that already works on a card: passed over by the last listing of Paseo's
   // chats (this answers at once); the start's own check reads Paseo again and refuses it all the same.
   ctx.dashboard.outsideChats.peek();
@@ -49,8 +56,8 @@ export function nextTask(ctx: WriteContext, input: RpcInput<typeof tasksNextRpc>
   const at = sorted.findIndex(({ plan, task }) => !agentHold(ctx.dashboard, plan, task) && !chatOf(task));
   if (at < 0) {
     const chats = sorted.filter(({ plan, task }) => !agentHold(ctx.dashboard, plan, task) && chatOf(task));
-    if (chats.length === sorted.length) return { ...empty, error: `No task is ready for an agent from this Mac: a chat outside the dashboard already works on ${chats.map(({ task }) => task.id).join(", ")}. Continue there, or archive that chat.` };
-    return { ...empty, error: `No task is ready for an agent from this Mac. Ready, but left to a person: ${agentHoldOf(ctx.dashboard, sorted.filter(({ plan, task }) => agentHold(ctx.dashboard, plan, task)))}${chats.length ? `; a chat outside the dashboard works on ${chats.map(({ task }) => task.id).join(", ")}` : ""}. To give one to an agent, start it from its own screen.` };
+    if (chats.length === sorted.length) return none(`No task is ready for an agent from this Mac: a chat outside the dashboard already works on ${chats.map(({ task }) => task.id).join(", ")}. Continue there, or archive that chat.`);
+    return none(`No task is ready for an agent from this Mac. Ready, but left to a person: ${agentHoldOf(ctx.dashboard, sorted.filter(({ plan, task }) => agentHold(ctx.dashboard, plan, task)))}${chats.length ? `; a chat outside the dashboard works on ${chats.map(({ task }) => task.id).join(", ")}` : ""}. To give one to an agent, start it from its own screen.`);
   }
   const first = sorted[at]!;
   const passed = sorted.slice(0, at);

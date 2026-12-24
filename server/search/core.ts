@@ -375,6 +375,11 @@ function matchWords(id: string, status: string, fields: Field[], query: Query, p
   return { field: best!.field.name, quote: quoteAround(best!.field.text, best!.at.start, best!.at.end - best!.at.start), exact: false, strengths, key };
 }
 
+/** Whether a word of the query is held only with a typo. */
+export function withTypo(match: Match): boolean {
+  return match.strengths.includes(TYPO);
+}
+
 /** How one task matches the query, or undefined; no plan around it, no typos. */
 export function matchOne(loaded: LoadedEntity, plan: Plan | undefined, query: Query): Match | undefined {
   const task = loaded.entity as Task;

@@ -233,10 +233,13 @@ export function StartDialog({
   onStarted,
   onOpenTask,
   navigation,
+  note,
   styles,
   theme,
 }: {
   task: string;
+  /** Why this task is offered ("Start next": the candidate and the filters it was picked with). */
+  note?: string;
   /** Opens a chat in Paseo; without it the chat is named but not opened from here. */
   navigation?: PluginScreenProps["navigation"];
   /** The task's title, shown while its facts are read. */
@@ -361,6 +364,7 @@ export function StartDialog({
   return (
     <Modal title="Start task" open={open} onOpenChange={(next) => (next ? undefined : onClose())}>
       <Modal.Content>
+        {note && current === task ? <Text style={styles.muted}>{note}</Text> : null}
         {facts.isError ? <Text style={styles.error}>{`Could not check the start: ${message(facts.error)}`}</Text> : null}
         {!f && title && current === task ? <Text style={styles.heading}>{title}</Text> : null}
         {!f && facts.isFetching ? <Text style={styles.muted}>Checking the branch, the profile and the instructions…</Text> : null}

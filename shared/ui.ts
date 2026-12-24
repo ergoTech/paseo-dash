@@ -1,6 +1,6 @@
 import { defineRpc } from "@getpaseo/plugin";
 import { z } from "zod";
-import { SEND_BACK_MAX, tasksCreateRpc } from "./api.ts";
+import { SEND_BACK_MAX, tasksCreateRpc, tasksListInput } from "./api.ts";
 import { GLYPHS } from "./map.ts";
 import { RUN_ACTIVITIES } from "./overview.ts";
 import { cardPrs } from "./card-prs.ts";
@@ -634,10 +634,13 @@ export const autopilotSetRpc = defineRpc({
   output: z.object({ ok: z.boolean(), error: z.string() }),
 });
 
-/** "Start next": the first task ready to start from this Mac across the spaces, in list order (D21). */
+/**
+ * "Start next": the first task ready to start from this Mac across the spaces, in list order (D21).
+ * With the Tasks tab's filters, only a task that tab lists for them, and never by an inexact match.
+ */
 export const tasksNextRpc = defineRpc({
   name: "tasks.next",
-  input: z.object({ space: z.string().optional() }),
+  input: z.object({ space: z.string().optional() }).extend(tasksListInput.pick({ status: true, mine: true, label: true, query: true }).shape),
   output: z.object({
     task: z.string(),
     title: z.string(),
