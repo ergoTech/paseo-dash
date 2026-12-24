@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
 import type { PaseoApi } from "./paseo.ts";
-import { closed, hasLiveRun, SPACE_KEY_PATTERN, type Task } from "../shared/model.ts";
+import { closed, hasLiveRun, holdsTask, SPACE_KEY_PATTERN, type Task } from "../shared/model.ts";
 import { readJsonFile, writeJsonFile } from "./json-file.ts";
 import { OwnerLock } from "./lock.ts";
 import { opaqueId } from "./plan/ids.ts";
@@ -160,6 +160,8 @@ export class Dashboard {
   private timer: ReturnType<typeof setInterval> | undefined;
   private started: Promise<void> | undefined;
   private syncing = false;
+  /** A sync pass went over the plans since this process opened them. */
+  private plansSynced = false;
   /** Whether the agent-gone pass after the start ran (server/gone-pass.ts). */
   private goneLooked = false;
   /** Spaces being disconnected: gone from `spaces`, and not connected again until that is over. */
@@ -503,6 +505,30 @@ export class Dashboard {
   }
 
   /**
+   * Whether `run` may still start an agent for its task: true while the plan holds the task with this
+   * run; false once it was released, canceled, taken by a newer run or deleted from the plan;
+   * undefined while that cannot be told (the plan is not loaded, the task's file does not read or its
+   * id is duplicated, this process does not own the data, or a change ending the run is journaled and
+   * not applied to the plan yet).
+   */
+  holds(run: RunRecord): boolean | undefined {
+    const sync = this.spaces.get(run.space)?.sync;
+    const plan = sync?.plan;
+    if (!this.owner || !sync || !plan?.space || plan.duplicates.has(run.task)) return undefined;
+    const task = plan.entities.get(run.task)?.entity;
+    if (task?.type !== "task") {
+      const unread = plan.problems.some(({ path }) => path === "tasks/" || path === `tasks/${run.task}.md` || path.startsWith(`tasks/${run.task}-`));
+      return unread ? undefined : false;
+    }
+    if (task.run_id !== run.run_id || !holdsTask(task)) return false;
+    // A sync reads the plan anew from origin and applies what is pending only afterwards.
+    const ending = sync.journalEntries.some(
+      ({ op }) => (op.kind === "release" || op.kind === "close" || (op.kind === "transition" && op.to === "done")) && op.id === run.task && op.run_id === run.run_id,
+    );
+    return ending ? undefined : true;
+  }
+
+  /**
    * Releases a task back to todo after its start failed before an agent was asked for (I4). The
    * release applies only while the plan still holds this run, so a task released or restarted
    * meanwhile is left as it is; an offline machine keeps it in the journal like any change.
@@ -527,7 +553,9 @@ export class Dashboard {
     void this.start()
       .then(() => {
         if (!this.owner) return;
-        this.starts?.recover();
+        // Not before the first sync pass: until then the clone may still show a claim released
+        // elsewhere. A machine that cannot reach origin goes on with what its clone has.
+        if (this.plansSynced) this.starts?.recover();
         this.tracker.start();
         this.prs.start();
         this.issues.start();
@@ -618,7 +646,8 @@ export class Dashboard {
       store: this.runs,
       paseo: () => this.paseo,
       log: (message) => console.error(`dashboard: ${message}`),
-      isLive: (run) => this.isLive(run),
+      holds: (run) => this.holds(run),
+      stop: (run) => this.stopAgentOf(run),
       release: (run) => this.releaseFailedStart(run),
       onAgent: (run) => void this.follower.follow(run),
       ...this.options.starts,
@@ -639,7 +668,6 @@ export class Dashboard {
     } catch (error) {
       this.warnings.push(`agent tools are off: ${(error as Error).message}`);
     }
-    if (this.paseo) this.starts.recover();
     this.timer = setInterval(() => void this.syncAll(), this.options.fetchIntervalMs ?? 60_000);
     this.timer.unref?.();
     void this.syncAll();
@@ -682,6 +710,9 @@ export class Dashboard {
           sync.state.error = String((error as Error).message);
         });
       }
+      // After the sync: unfinished starts go on, those deferred by an earlier pass too.
+      this.plansSynced = true;
+      if (this.paseo) this.starts?.recover();
       // With the plans fresh: the runs a hand edit left open on done tasks of this Mac end (only under its switch).
       await releaseDangling(this).catch((error: unknown) => console.error(`dashboard: ending left-open runs failed: ${String(error)}`));
       // With the plans fresh: once after the start, this Mac's runs are looked over; then, in shadow, what the

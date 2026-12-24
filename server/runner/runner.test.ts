@@ -498,7 +498,7 @@ test("a start resumed after a restart stops when the plan no longer holds its ru
     await restarted.start();
     const run = restarted.runs!.runs.get("r-crash")!;
     await settled(() => run.activity !== "launching");
-    assert.equal(run.activity, "failed");
+    assert.equal(run.activity, "stopped");
     assert.match(run.error ?? "", /no longer held by this run/);
     assert.deepEqual([fake.workspaces.size, fake.agents.size], [0, 0]);
   } finally {

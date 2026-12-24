@@ -506,6 +506,17 @@ new attempt. So (I6):
   workspaces on the run's branch. A found agent or workspace is adopted (it was created by this run);
   only if none exists does a new attempt start.
 
+A start acts for its task only while its run holds it: the plan has the task in progress or in review
+with this run, and no journaled change ending the run waits to be applied; a task deleted from the
+plan is not held. The job asks before it
+creates anything, again after the workspace and branch reads with nothing awaited before
+`agents.create`, once the agent exists, and after a failed creation. While that cannot be told (the
+plan is not loaded, the task's file does not read, or an ending change is not applied yet) it creates
+and settles nothing; unfinished starts are taken up again after every sync pass, the first one
+included, never before it (offline, on what the clone has). A run that lost its task archives and
+releases nothing; an agent its start already made is recorded on it and stopped, and a start with no
+agent ends as stopped, not failed.
+
 ### What a start sends
 
 - **Workspace.** A worktree from the mapped Paseo project: `source: { kind: "worktree", projectId,
@@ -1290,7 +1301,8 @@ values into delivery summaries itself, after generation.
 | Paseo created a different branch (the expected one exists or another worktree holds it) | The attempt fails with both names; nothing runs on the wrong branch; the task is released | Archive the worktree that holds the branch, or override the branch, then start again |
 | Paseo did not report the new workspace's branch (a read after a restart, before its git watcher looked) | The attempt fails saying so; its workspace is archived; the task is released | Start again |
 | Provider without MCP | Run marked "no reports" | Progress from lifecycle and PR/MR only |
-| Plugin reloaded mid-start | The job resumes: an unclear attempt is resent byte for byte with its key, or reconciled first (I6) | Automatic |
+| Plugin reloaded mid-start | The job resumes after the next sync pass, if its run still holds the task: an unclear attempt is resent byte for byte with its key, or reconciled first (I6) | Automatic |
+| Task released, canceled or taken over while its start is under way | No agent is asked for; one already being made is recorded on the old run and stopped. Its workspace stays | Nothing |
 | Daemon restarted, hooks missed | Activity refreshed by reconciliation | Automatic |
 | Laconote key invalid | Import screen shows the API error | Replace the key |
 | Laconote refuses the release context (no `release:write`, not a maintainer, another sender holds the project) | Settings → the space → the Laconote project's row, with Laconote's words | Automatic retry with backoff; fix the key or role, or stop the other machine |
