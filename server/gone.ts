@@ -92,6 +92,8 @@ export interface GoneStep {
   /** The card's own work merged, as the step counts it: PR/MR labels; empty when none is confirmed. */
   merged: string[];
   links: { label: string; url: string }[];
+  /** Whether `why` shows a fact read from the forge, apart from the agent's words, Trello and the plan. */
+  forge: boolean;
 }
 
 export interface GoneInput {
@@ -164,13 +166,13 @@ export function classifyGone(input: GoneInput): GoneStep {
   const tell = resume ? "then tell it there" : landed.length ? `then ${finish} once nothing is left; ${again}` : "then release it: to todo to start it again with that, or to done if nothing is left";
 
   // Work standing that is not merged: the forge's reading, else the run's own PR/MR as last seen.
-  let work: { fact: string; next: string } | undefined;
+  let work: { fact: string; next: string; forge: boolean } | undefined;
   if (reading?.pending.length) {
     const more = reading.pending.length > 1 ? ` (+${reading.pending.length - 1} more)` : "";
     const share = reading.partial ? `partial merge: ${reading.landed.length} merged, still open: ${reading.open.map((pr) => pr.label).slice(0, 4).join(", ")}; ` : "";
-    work = { fact: reading.pending[0]!.text, next: `${share}${reading.pending[0]!.next}${more}; ${landed.length ? again : notTwice}` };
+    work = { fact: reading.pending[0]!.text, next: `${share}${reading.pending[0]!.next}${more}; ${landed.length ? again : notTwice}`, forge: true };
   } else if (reading?.earlier) {
-    work = { fact: `${names} merged before this run started`, next: reading.next };
+    work = { fact: `${names} merged before this run started`, next: reading.next, forge: true };
   } else if (!reading && own && own.state !== "merged") {
     const step =
       own.state === "closed"
@@ -178,43 +180,46 @@ export function classifyGone(input: GoneInput): GoneStep {
         : own.state === "open" || own.state === "draft"
           ? `${own.label} is ${own.state === "draft" ? "a draft: finish it and mark it ready" : "open: review and merge it"}, or close it if it is not this card's work`
           : `check ${own.label}: merge it if it is still open, or close it if it is not this card's work`;
-    work = { fact: `${own.label} ${own.state}`, next: `${step}; ${notTwice}` };
+    // "recorded" is the plan's link, with no state the forge said.
+    work = { fact: `${own.label} ${own.state}`, next: `${step}; ${notTwice}`, forge: own.state !== "recorded" };
   }
 
-  type Found = Pick<GoneStep, "evidence" | "next"> & { fact: string; by?: GoneStep["by"]; stage?: DeliveryStage };
+  type Found = Pick<GoneStep, "evidence" | "next" | "forge"> & { fact: string; by?: GoneStep["by"]; stage?: DeliveryStage };
   let found: Found;
   if (blocked) {
     const also = asked ? `; its handoff also asks: ${quote(asked, 100)}` : "";
-    found = { evidence: "blocked", fact: `it reported blocked: ${blocked}`, next: `settle what it reported blocking it: ${quote(blocked, 140)}${also}; ${tell}` };
+    found = { evidence: "blocked", forge: false, fact: `it reported blocked: ${blocked}`, next: `settle what it reported blocking it: ${quote(blocked, 140)}${also}; ${tell}` };
   } else if (asked) {
-    found = { evidence: "question", fact: `its handoff asks: ${asked}`, next: `answer the open questions of its handoff: ${quote(asked, 140)}; ${tell}` };
+    found = { evidence: "question", forge: false, fact: `its handoff asks: ${asked}`, next: `answer the open questions of its handoff: ${quote(asked, 140)}; ${tell}` };
   } else if (work) {
-    found = { evidence: "work", fact: work.fact, next: work.next, stage: reading?.stage ?? "waiting_for_merge" };
+    found = { evidence: "work", forge: work.forge, fact: work.fact, next: work.next, stage: reading?.stage ?? "waiting_for_merge" };
   } else if (waitsFor.length) {
     const ids = waitsFor.map((other) => other.id);
     const named = `${ids.slice(0, 4).join(", ")}${ids.length > 4 ? ` and ${ids.length - 4} more` : ""}`;
-    found = { evidence: "dependencies", fact: `it waits for ${waitsFor.map((other) => other.text).join(", ")}`, next: `it waits for ${named}, not done yet: settle ${ids.length > 1 ? "those" : "that"} first; ${tell}` };
+    found = { evidence: "dependencies", forge: false, fact: `it waits for ${waitsFor.map((other) => other.text).join(", ")}`, next: `it waits for ${named}, not done yet: settle ${ids.length > 1 ? "those" : "that"} first; ${tell}` };
   } else if (reading?.landed.length && (reading.next_by === "QA" || reading.next_by === "deploy" || QA_STAGES.includes(reading.stage)) && !(reading.stage === "ready_for_qa" && reading.next_by !== "QA")) {
     const deploy = reading.next_by === "deploy" || (reading.stage === "waiting_for_stage" && reading.next_by !== "QA");
     const cards = reading.qa?.map((qa) => `${openCard(qa)}${ageOf(qa.card.checked, now) ? `, ${ageOf(qa.card.checked, now)} ago` : ""}`).join("; ");
     const by = reading.next_by === "QA" || reading.next_by === "deploy" ? reading.next_by : "owner";
-    found = { evidence: deploy ? "deploy" : "qa", fact: cards ? `Trello ${cards}` : `${names} merged`, next: reading.next, by };
+    found = { evidence: deploy ? "deploy" : "qa", forge: !cards, fact: cards ? `Trello ${cards}` : `${names} merged`, next: reading.next, by };
   } else if (landed.length && lines.length) {
     const more = lines.length > 1 ? ` (${lines.length - 1} more open)` : "";
     // A decision or manual step the plan names is settled before the lines (reconcile/plan-gate.ts).
     const settle = reading?.next.startsWith("settle first: ") ? `${reading.next.slice(0, reading.next.indexOf("; then ") + 1 || undefined)} ` : "";
     found = {
       evidence: "acceptance",
+      forge: true,
       fact: `${names} merged`,
       next: `${settle}${names} ${landed.length > 1 ? "are" : "is"} merged: do and tick the first open acceptance line ${quote(lines[0]!.text, 120)}${more}, then ${finish}; ${again}`,
       stage: "ready_for_qa",
     };
   } else if (landed.length) {
-    found = { evidence: "release", fact: `${names} merged`, next: reading?.landed.length ? reading.next : `${names} is merged: check it, then ${finish}; ${again}`, stage: "ready_to_accept" };
+    found = { evidence: "release", forge: true, fact: `${names} merged`, next: reading?.landed.length ? reading.next : `${names} is merged: check it, then ${finish}; ${again}`, stage: "ready_to_accept" };
   } else {
     const unread = reading ? "" : " (its forge is not read yet)";
     found = {
       evidence: "release",
+      forge: Boolean(reading),
       fact: `no merge of its own is confirmed${unread}`,
       next: `no merge of its own is confirmed${unread}: check its branch and PR/MR, then release it: to done if it is finished, to todo to start it again`,
       stage: "in_work",
@@ -234,6 +239,7 @@ export function classifyGone(input: GoneInput): GoneStep {
     next,
     since: run?.activityAt ?? task.run_started ?? "",
     record: Boolean(run),
+    forge: found.forge || Boolean(beside && work?.forge),
     stage: found.stage ?? reading?.stage ?? "in_work",
     merged: landed,
     links: [...qaLinks, ...forge.filter((link) => !qaLinks.some((qa) => qa.url === link.url))],

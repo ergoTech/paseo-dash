@@ -46,27 +46,6 @@ function forgeUnread(dashboard: Dashboard, task: Task): boolean {
   return Boolean(task.run_id) && dashboard.prs.unread.get(task.id) === task.run_id;
 }
 
-/** The kinds whose words are PR/MR state. */
-const FORGE_KINDS: readonly string[] = ["merged", "closed", "partial", "accept", "stopped"];
-/** A gone agent's steps that come from its own report or question, or from the plan. */
-const OWN_EVIDENCE: readonly string[] = ["blocked", "question", "dependencies"];
-
-/**
- * Whether an item's words rest on the forge. What the agent asks (a permission, a question, a reply),
- * a failure and checks do not; a gone agent's report, its sub-agents and QA do only where they name
- * the run's PR/MR with its state.
- */
-export function restsOnForge(dashboard: Pick<Dashboard, "prs">, task: Pick<Task, "id" | "run_id" | "run_pr">, item: Pick<Item, "kind" | "why" | "gone">): boolean {
-  if (FORGE_KINDS.includes(item.kind)) return true;
-  if (item.kind === "gone" && item.gone && !OWN_EVIDENCE.includes(item.gone.evidence)) return true;
-  if (item.kind !== "gone" && item.kind !== "subagent" && item.kind !== "qa") return false;
-  const seen = dashboard.prs.seen.get(task.id);
-  const own = seen && seen.run_id === task.run_id ? seen : undefined;
-  const label = own?.label ?? task.run_pr?.replace(/^https:\/\/[^/]+\//, "");
-  // The label with a state, so "#70" or a number the agent quotes is not taken for it.
-  return Boolean(label) && [own?.state ?? "recorded", "merged"].some((state) => item.why.includes(`${label} ${state}`));
-}
-
 /** A review row's PR/MR, saying so when the forge could not be asked about it on the last check. */
 function reviewPr(dashboard: Dashboard, task: Task): string {
   const text = prText(dashboard.prs.seen.get(task.id), task);
@@ -95,6 +74,8 @@ type Item = Overview["needs_you"][number];
 interface Found {
   item: Item;
   by: Actor;
+  /** Whether the item's `why` shows a fact read from the forge (needs.ts Need.forge). */
+  forge: boolean;
 }
 
 /**
@@ -117,7 +98,7 @@ function oneItem(found: Found[]): Found {
     const named = other.item.kind === "qa" && item.next.includes(other.item.next);
     if (other.by === "owner" && !named && !item.why.includes(other.item.why)) item.next = `${item.next}; also: ${other.item.why}`;
   }
-  return { item, by: chosen.by };
+  return { item, by: chosen.by, forge: chosen.forge };
 }
 
 /** A short queue that still shows each actor that has work: one of each in turn, in the queue's order. */
@@ -175,9 +156,9 @@ export function readOverview(dashboard: Dashboard, { space, limit }: RpcInput<ty
     const byId = new Map(tasks.map((task) => [task.id, task]));
     // What the reads below have to say, by card: each card gets one item.
     const found = new Map<string, Found[]>();
-    const need = (item: Omit<Item, "since">, at = "", by: Actor = "owner") => {
+    const need = (item: Omit<Item, "since">, at = "", by: Actor = "owner", forge = false) => {
       const list = found.get(item.task) ?? [];
-      list.push({ item: { ...item, since: at }, by });
+      list.push({ item: { ...item, since: at }, by, forge });
       found.set(item.task, list);
     };
     result.counts.inbox += tasks.filter((t) => t.status === "inbox").length;
@@ -205,7 +186,7 @@ export function readOverview(dashboard: Dashboard, { space, limit }: RpcInput<ty
         const by = (mine ? undefined : held?.by) ?? needed.by ?? "owner";
         const item = { task: task.id, title: task.title, why: needed.why, next: mine ? needed.next : (held?.next ?? needed.next), chat_id: needed.chatId ?? own, kind: needed.kind, space: key, ...(cards ? { cards } : {}), ...(chat ? { chat } : {}), ...(needed.gone ? { gone: needed.gone } : {}) };
         // No agent can take a card a run holds: what is an agent's to do there, the user starts.
-        need(item, needed.since, shownActor(by));
+        need(item, needed.since, shownActor(by), needed.forge);
       }
       if (task.status !== "in_progress") continue;
       const wait = waitState(dashboard, task, host, Date.now(), mode);
@@ -238,7 +219,7 @@ export function readOverview(dashboard: Dashboard, { space, limit }: RpcInput<ty
       if (!reading || !isPartial(reading)) continue;
       const why = flat(partialText(reading));
       const cards = [{ task: task.id, title: task.title, note: why, source: "the forges, as last read", links: prLinks(reading) }];
-      need({ task: task.id, title: task.title, why, next: partialNext(reading), chat_id: "", kind: "partial", space: key, cards });
+      need({ task: task.id, title: task.title, why, next: partialNext(reading), chat_id: "", kind: "partial", space: key, cards }, "", "owner", true);
     }
     // The merge list and the groups are items of their own; a card with its own item is in no group.
     const shared = reconcileNeeds(dashboard, entry, new Set(found.keys()));
@@ -255,7 +236,7 @@ export function readOverview(dashboard: Dashboard, { space, limit }: RpcInput<ty
         if (only!.item.kind === "partial" && merging!.by === "owner" && open.length && open.every((pr) => rows.has(pr.url))) continue;
       }
       const one = oneItem(list);
-      if (forgeUnread(dashboard, task) && restsOnForge(dashboard, task, one.item)) one.item.why = `${one.item.why} · ${FORGE_UNREAD}`;
+      if (one.forge && forgeUnread(dashboard, task)) one.item.why = `${one.item.why} · ${FORGE_UNREAD}`;
       put(one.item, one.by, [task]);
     }
     for (const { by, ...item } of shared) put({ ...item, chat_id: "", space: key, since: "" }, by, (item.cards ?? []).map((card) => byId.get(card.task)));

@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 import { getTask } from "../api/reads.ts";
 import { setup } from "../api/testing.ts";
 import { startTask } from "../api/writes.ts";
-import { readOverview, restsOnForge } from "../overview.ts";
+import { readOverview } from "../overview.ts";
+import { writeGoneSettings } from "../gone.ts";
+import type { CardFacts, PrFact } from "../reconcile/facts.ts";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
@@ -559,18 +561,85 @@ test("a review row says the forge could not be read, until a check reads it agai
   }
 });
 
-test("which Needs you words rest on the forge: PR/MR state, not what the agent says", () => {
-  const task = { id: "TST-FX001", run_id: "r1", run_pr: undefined };
-  const prs = { seen: new Map([["TST-FX001", { run_id: "r1", label: "#7", state: "open", url: "https://github.com/acme/core/pull/7" }]]) };
-  const rests = (kind: string, why: string, evidence?: string) =>
-    restsOnForge({ prs } as never, task, { kind, why, ...(evidence ? { gone: { evidence, record: true } } : {}) } as never);
-  for (const kind of ["merged", "closed", "partial", "accept", "stopped"]) assert.equal(rests(kind, "anything"), true, kind);
-  for (const kind of ["permission", "question", "failed", "answer", "checkout", "ci", "reconcile"]) assert.equal(rests(kind, "#7 open"), false, kind);
-  for (const evidence of ["work", "release", "acceptance"]) assert.equal(rests("gone", "anything", evidence), true, evidence);
-  assert.equal(rests("gone", "it reported blocked: see #7 and #70 open", "blocked"), false);
-  assert.equal(rests("gone", "#7 open; it reported blocked: no key", "blocked"), true);
-  assert.equal(rests("subagent", "its sub-agent a1 is at work"), false);
-  assert.equal(rests("subagent", "its sub-agent a1 is at work; #7 merged"), true);
-  assert.equal(rests("qa", "Trello card open"), false);
-  assert.equal(rests("qa", "Trello card open; #7 merged"), true);
+const landed = (n: number): PrFact =>
+  ({ label: `#${n}`, url: `https://github.com/acme/core/pull/${n}`, state: "merged", base: "main", head: "feat/x", title: "TST-FX001", createdAt: "2030-01-01T00:00:00Z", mergedAt: "2030-01-02T00:00:00Z", mergeSha: "", own: true, ways: ["run"], doubts: [], theirs: "", merge: { state: "unknown", why: "" } }) as unknown as PrFact;
+
+test("the unread-forge warning follows where a Needs you fact came from, not what its words say", async () => {
+  const t = await started();
+  try {
+    const { dashboard } = t.s;
+    const warned = () => {
+      const item = [...readOverview(dashboard, {}).needs_you, ...readOverview(dashboard, {}).queue].find((n) => n.task === "TST-FX001")!;
+      return { kind: item.kind, why: item.why, warned: item.why.endsWith(" · forge not read: may be out of date") };
+    };
+    const url = "https://github.com/acme/core/pull/7";
+    const see = (state: string) => dashboard.prs.seen.set("TST-FX001", { run_id: t.run.run_id, label: "#7", state, url });
+    // This Mac's reading of the forge for a stopped run; the steps made of it are the real ones.
+    let facts: CardFacts | undefined;
+    dashboard.reconciler.stoppedHold = () => facts !== undefined;
+    dashboard.reconciler.stoppedFacts = () => facts;
+    dashboard.reconciler.spread = (_space, _task, own) => own;
+    const read = (...prs: PrFact[]) => ({ at: "2030-01-03T00:00:00Z", trunk: "main", prs, unknown: [], limits: [] }) as unknown as CardFacts;
+    await t.s.settle();
+    const task = t.s.task("TST-FX001") as Task;
+    dashboard.prs.unread.set("TST-FX001", t.run.run_id);
+    t.run.activity = "stopped";
+
+    // A blocked report that only quotes a PR/MR, with nothing read of it.
+    writeGoneSettings(dashboard, { mode: "on" });
+    task.progress_note = "blocked: see #7 open and #7 merged";
+    facts = read();
+    assert.deepEqual(warned(), { kind: "gone", why: warned().why, warned: false });
+    assert.match(warned().why, /#7 open and #7 merged/);
+    // The same report beside work the tracker did see.
+    facts = undefined;
+    see("open");
+    assert.equal(warned().warned, true, warned().why);
+    // Read again: gone, whatever it shows.
+    dashboard.prs.unread.delete("TST-FX001");
+    assert.equal(warned().warned, false);
+    dashboard.prs.unread.set("TST-FX001", t.run.run_id);
+    task.progress_note = undefined;
+
+    // With gone steps on: the report beside an open PR/MR of the reading, then two merges with no report.
+    dashboard.prs.seen.delete("TST-FX001");
+    task.progress_note = "blocked: no key";
+    facts = read({ ...landed(7), state: "open", mergedAt: "", ways: ["run"] } as PrFact);
+    assert.deepEqual([warned().kind, warned().warned], ["gone", true], warned().why);
+    assert.match(warned().why, /#7 is still open/);
+    task.progress_note = undefined;
+    facts = read(landed(7), landed(8));
+    assert.deepEqual([warned().kind, warned().warned], ["gone", true], warned().why);
+    assert.match(warned().why, /#[78], #[78] merged/);
+
+    // Several merges in one line, the run's own not first or alone.
+    writeGoneSettings(dashboard, { mode: "shadow" });
+    dashboard.prs.seen.delete("TST-FX001");
+    facts = read(landed(7), landed(8));
+    assert.deepEqual([warned().kind, warned().warned], ["merged", true]);
+    assert.match(warned().why, /#[78], #[78] merged into main/);
+
+    // QA's wait names the same merges after its Trello card.
+    assert.equal(t.s.task("TST-FX001"), task, "the plan was not reloaded under the test");
+    task.delivery = { stage_sha: "5ba9e1d", trello: "https://trello.com/c/AbCd1234", trello_state: "Ready for test", variants: [], builds: [], flags: [] } as unknown as Task["delivery"];
+    task.qa_cards = [{ url: "https://trello.com/c/AbCd1234", checked: "2030-01-03T00:00:00Z", state: "open" }] as Task["qa_cards"];
+    facts = { ...read(landed(7), landed(8)), gone: { stop: "", stage: { sha: "5ba9e1d", holds: "yes" }, pushed: [], unknown: [], apks: [] } } as unknown as CardFacts;
+    assert.deepEqual([warned().kind, warned().warned], ["qa", true], warned().why);
+    assert.match(warned().why, /^Trello .*#[78], #[78] merged/);
+    task.delivery = undefined;
+    task.qa_cards = undefined;
+
+    // A partial merge: one landed, another still open.
+    facts = read(landed(8), { ...landed(7), state: "open", mergedAt: "", ways: ["run"] } as PrFact);
+    assert.deepEqual([warned().kind, warned().warned], ["partial", true], warned().why);
+    facts = read(landed(7), landed(8));
+
+    dashboard.chats.of = () => ({ id: "agent-1", state: "closed", sub_agents: [{ id: "sub-1234567", state: "working", directory: "/w/x" }] }) as never;
+    assert.deepEqual([warned().kind, warned().warned], ["subagent", true]);
+    assert.match(warned().why, /#[78], #[78] merged/);
+    facts = read();
+    assert.deepEqual([warned().kind, warned().warned], ["subagent", false], "no forge fact in the line");
+  } finally {
+    t.stop();
+  }
 });

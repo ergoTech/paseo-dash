@@ -33,6 +33,8 @@ export interface Need {
   next: string;
   /** Since when it waits, ISO time, where known; else "". */
   since: string;
+  /** Set where `why` shows a fact read from the forge: an agent's words, Trello and git are none. */
+  forge?: boolean;
   /** A `qa` wait's cards and the merged work behind it, or a partly merged card's PR/MRs, as links. */
   links?: { label: string; url: string }[];
   /** A hold whose agent is gone, read by its evidence (server/gone.ts), with this Mac's switch on. */
@@ -278,39 +280,39 @@ export function needOf(dashboard: Dashboard, task: Task, host = localHost(), now
   if (open && run?.activity === "stopped" && chat && openSubAgents(chat).length) {
     const merged = gone?.landed.length ? `; ${gone.landed.map((pr) => pr.label).join(", ")} merged` : "";
     const next = gone?.next ?? (chat.state === "closed" ? NEXT.subClosed : NEXT.sub);
-    return { ...need("subagent", flat(`${subAgentWhy(chat)}${merged}`), next, run.activityAt), chatId: openSubAgents(chat)[0]!.id };
+    return { ...need("subagent", flat(`${subAgentWhy(chat)}${merged}`), next, run.activityAt), forge: Boolean(merged), chatId: openSubAgents(chat)[0]!.id };
   }
   // With this Mac's switch on, a hold whose agent is gone takes its step from its evidence (server/gone.ts):
   // the owner's in Needs you («Agent gone»), QA's and a deploy's in the queue as before.
   const step = mode === "on" ? goneStep(dashboard, task, host, now) : undefined;
   if (step) {
     const kind: NeedsKind = step.by === "QA" ? "qa" : step.by === "deploy" ? "merged" : "gone";
-    return { ...need(kind, step.why, step.next, step.since), by: step.by, gone: { evidence: step.evidence, record: step.record }, ...(step.links.length ? { links: step.links } : {}) };
+    return { ...need(kind, step.why, step.next, step.since), forge: step.forge, by: step.by, gone: { evidence: step.evidence, record: step.record }, ...(step.links.length ? { links: step.links } : {}) };
   }
   // Part of its work merged and part still open: that is said, whatever else the merged part waits for.
   const reading = dashboard.cardPrsOf(task);
   const partial = isPartial(reading) ? reading : undefined;
   const by = gone ? actorOf(gone.next_by) : "owner";
-  if (gone?.partial) return { ...need("partial", flat(gone.why), gone.next, run?.activityAt ?? ""), by, links: gone.sources };
+  if (gone?.partial) return { ...need("partial", flat(gone.why), gone.next, run?.activityAt ?? ""), forge: true, by, links: gone.sources };
   if (gone?.qa) {
     const links = gone.qa.map(({ card }) => ({ label: cardLabel(card), url: card.url }));
-    return { ...need("qa", flat(`Trello ${gone.qa.map(openCard).join("; ")}; ${gone.why}`), gone.next, run?.activityAt ?? ""), by, links: [...links, ...gone.sources] };
+    return { ...need("qa", flat(`Trello ${gone.qa.map(openCard).join("; ")}; ${gone.why}`), gone.next, run?.activityAt ?? ""), forge: true, by, links: [...links, ...gone.sources] };
   }
-  if (gone?.landed.length) return { ...need("merged", flat(gone.why), gone.next, run?.activityAt ?? ""), by };
+  if (gone?.landed.length) return { ...need("merged", flat(gone.why), gone.next, run?.activityAt ?? ""), forge: true, by };
   // Nothing merged, but work of it standing: the agent is gone all the same, and the step is that work.
   // A review whose run's own PR/MR is known waits for its merge as before.
-  if (gone?.pending.length && (open || (!own && !task.run_pr))) return need("stopped", flat(gone.why), gone.next, run?.activityAt ?? "");
+  if (gone?.pending.length && (open || (!own && !task.run_pr))) return { ...need("stopped", flat(gone.why), gone.next, run?.activityAt ?? ""), forge: true };
   // An agent that asks, or waits on its sub-agents or checks, is heard first; one at work needs nobody yet.
   const asks = run?.waitingOn?.kind === "user" || /^blocked: /.test(task.progress_note ?? "");
   if (partial && !busy && !(open && run?.activity === "waiting" && (asks || idleWait(dashboard, run, now)))) {
-    return { ...need("partial", flat(partialText(partial)), partialNext(partial), run?.activityAt ?? ""), links: prLinks(partial) };
+    return { ...need("partial", flat(partialText(partial)), partialNext(partial), run?.activityAt ?? ""), forge: true, links: prLinks(partial) };
   }
   if (own?.state === "merged") {
     const left =
       task.status === "review"
         ? `accept the work if it is finished; otherwise ${sendBackStep(task, run, "with what is left", host, chat?.state)}`
         : `release it to done if the work is finished; otherwise tell the agent ${talk(task, run)} what is left`;
-    return need("merged", flat(`${own.label} ${own.note ?? "merged"}`), left);
+    return { ...need("merged", flat(`${own.label} ${own.note ?? "merged"}`), left), forge: true };
   }
   if (open && run?.activity === "waiting") {
     // Idle is not by itself a question to the user: sub-agents at work, running checks or a wait the
@@ -329,7 +331,7 @@ export function needOf(dashboard: Dashboard, task: Task, host = localHost(), now
     return partial ? { ...answer, links: prLinks(partial) } : answer;
   }
   if (own?.state === "closed" && !busy) {
-    return need("closed", flat(`${own.label} ${own.note ?? "closed without a merge"}`), `reopen it or tell the agent ${talk(task, run)}; or release the task (to todo to start it again, or to canceled)`);
+    return { ...need("closed", flat(`${own.label} ${own.note ?? "closed without a merge"}`), `reopen it or tell the agent ${talk(task, run)}; or release the task (to todo to start it again, or to canceled)`), forge: true };
   }
   if (open && run?.activity === "stopped") {
     // A tracked workspace may never have had an agent the dashboard knows.
@@ -339,10 +341,11 @@ export function needOf(dashboard: Dashboard, task: Task, host = localHost(), now
       return need("checkout", flat(`${none ? "tracked without an agent" : `${chatSaid(chat?.state)}, a tracked checkout's normal end`}; ${landedText(run)}`), next, run.activityAt);
     }
     const next = none || chat?.state === "archived" || chat?.state === "gone" ? NEXT.stopped : chat ? NEXT.stoppedClosed : NEXT.stoppedUnread;
-    return need("stopped", flat(`${none ? "tracked on this Mac without an agent in its workspace" : CHAT_WHY[chat?.state ?? "unread"]}${closedSubAgents(chat)}; ${leftBehind(dashboard, task)}`), next, run.activityAt);
+    // leftBehind quotes the PR/MR as the tracker saw it; else only what the plan records.
+    return { ...need("stopped", flat(`${none ? "tracked on this Mac without an agent in its workspace" : CHAT_WHY[chat?.state ?? "unread"]}${closedSubAgents(chat)}; ${leftBehind(dashboard, task)}`), next, run.activityAt), forge: Boolean(own) };
   }
   // Not a run that ended: this Mac lost the record of its agent (runs.json moved aside, another Paseo home).
-  if (open && !run && task.run_host === host && !claiming(dashboard, task)) return need("stopped", flat(`started on this Mac, but this Mac has no record of its agent (not an ended run); ${leftBehind(dashboard, task)}`), NEXT.stopped);
+  if (open && !run && task.run_host === host && !claiming(dashboard, task)) return { ...need("stopped", flat(`started on this Mac, but this Mac has no record of its agent (not an ended run); ${leftBehind(dashboard, task)}`), NEXT.stopped), forge: Boolean(own) };
   if (task.status === "review" && !own && !task.run_pr) {
     // A PR/MR the agent named is checked by the tracker; until it answers (or with no gh/glab
     // here) its state is unknown, which is said rather than "without a PR/MR".
