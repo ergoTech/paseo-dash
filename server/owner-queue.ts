@@ -67,6 +67,8 @@ export function parseOwnerQueue(source: string, bytes = Buffer.byteLength(source
       state,
       why: text(r.why, QUEUE_FIELD_MAX.why),
       task: text(r.task, QUEUE_FIELD_MAX.task),
+      // Compared, never shown: one over its limit is dropped, not cut into another run's id.
+      run: typeof r.run === "string" && r.run.length <= QUEUE_FIELD_MAX.run ? text(r.run, QUEUE_FIELD_MAX.run).trim() : "",
       command: text(r.command, QUEUE_FIELD_MAX.command),
       ready_when: text(r.ready_when, QUEUE_FIELD_MAX.ready_when),
       ready_at: text(r.ready_at, QUEUE_FIELD_MAX.ready_at),

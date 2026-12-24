@@ -11,22 +11,24 @@ import { z } from "zod";
 export const QUEUE_MAX_BYTES = 256 * 1024;
 export const QUEUE_MAX_ITEMS = 200;
 /** Longest accepted text per field; a longer one is cut, not refused. */
-export const QUEUE_FIELD_MAX = { id: 128, title: 300, why: 2000, task: 64, command: 2000, ready_when: 500, ready_at: 64 } as const;
+export const QUEUE_FIELD_MAX = { id: 128, title: 300, why: 2000, task: 64, run: 64, command: 2000, ready_when: 500, ready_at: 64 } as const;
 /** How often the daemon reads the file, whether or not the file watcher fires. */
 export const QUEUE_POLL_MS = 30_000;
 
-const item = z.object({
+export const queueItem = z.object({
   id: z.string(),
   title: z.string(),
   why: z.string(),
   task: z.string(),
+  /** The task's run it is about, when the writer names one; "" otherwise. */
+  run: z.string(),
   command: z.string(),
   ready_when: z.string(),
   ready_at: z.string(),
   /** Marked as looked at: this id with this ready_at. */
   seen: z.boolean(),
 });
-export type QueueItem = z.infer<typeof item>;
+export type QueueItem = z.infer<typeof queueItem>;
 
 export const ownerQueueReadRpc = defineRpc({
   name: "owner_queue.read",
@@ -34,8 +36,8 @@ export const ownerQueueReadRpc = defineRpc({
   output: z.object({
     /** Whether a queue file is set in Settings. */
     enabled: z.boolean(),
-    ready: z.array(item),
-    waiting: z.array(item),
+    ready: z.array(queueItem),
+    waiting: z.array(queueItem),
     /** Ready items not marked as seen: the bell's badge. */
     unseen: z.number(),
     /** Why the file cannot be read now, with the last good snapshot still shown; empty when it reads. */

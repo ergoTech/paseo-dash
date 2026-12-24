@@ -112,7 +112,7 @@ export function Button({ label, onPress, styles, ghost, disabled, accessibilityL
 }
 
 /** Underlined tabs: navigation reads differently from filter chips, toggles and status badges. */
-export function Tabs<T extends string>({ tabs, value, onChange, styles, theme }: { tabs: { id: T; label: string }[]; value: T; onChange: (id: T) => void; styles: Styles; theme: Theme }) {
+export function Tabs<T extends string>({ tabs, value, onChange, styles, theme, small }: { tabs: { id: T; label: string }[]; value: T; onChange: (id: T) => void; styles: Styles; theme: Theme; small?: boolean }) {
   return (
     <View accessibilityRole="tablist" style={{ flexDirection: "row", flexWrap: "wrap", borderBottomWidth: 1, borderBottomColor: theme.colors.border }}>
       {tabs.map((tab) => {
@@ -123,9 +123,9 @@ export function Tabs<T extends string>({ tabs, value, onChange, styles, theme }:
             accessibilityRole="tab"
             accessibilityState={{ selected: active }}
             onPress={() => onChange(tab.id)}
-            style={{ paddingVertical: 8, paddingHorizontal: 12, marginBottom: -1, borderBottomWidth: 2, borderBottomColor: active ? theme.colors.accent : "transparent" }}
+            style={{ paddingVertical: small ? 4 : 8, paddingHorizontal: small ? 8 : 12, marginBottom: -1, borderBottomWidth: 2, borderBottomColor: active ? theme.colors.accent : "transparent" }}
           >
-            <Text style={[styles.text, { color: active ? theme.colors.foreground : theme.colors.foregroundMuted, fontWeight: active ? "600" : "400" }]}>{tab.label}</Text>
+            <Text style={[small ? styles.muted : styles.text, { color: active ? theme.colors.foreground : theme.colors.foregroundMuted, fontWeight: active ? "600" : "400" }]}>{tab.label}</Text>
           </Pressable>
         );
       })}
@@ -176,15 +176,16 @@ export function LineBadge({ project, color, theme, size = "normal" }: { project:
 
 /**
  * Needs you, working, review and inbox counts of a space as status badges, not buttons: a zero is
- * muted, "needs you" turns red when something waits. Each opens the Live tab or the inbox.
+ * muted, "needs you" turns red when something waits. Each opens the Live tab or the inbox; with the
+ * grouped navigation "needs you" opens the decisions.
  */
-export function LiveStrip({ space, theme, onOpen }: { space: string; theme: Theme; onOpen: (tab: "live" | "inbox") => void }) {
+export function LiveStrip({ space, theme, onOpen, needsTab = "live" }: { space: string; theme: Theme; onOpen: (tab: "live" | "inbox" | "decisions") => void; needsTab?: "live" | "decisions" }) {
   const read = useRpc(overviewRpc);
   const overview = useQuery({ queryKey: ["dashboard", "overview", space], queryFn: () => read({ space }), refetchInterval: REFRESH_MS });
   const state = liveState(overview, useReachable());
   const counts = state.data?.counts;
-  const badges: { label: string; glyph?: Glyph; value: number | undefined; tab: "live" | "inbox"; alarm?: boolean }[] = [
-    { label: "needs you", glyph: "needs_you", value: counts?.needs_you, tab: "live", alarm: true },
+  const badges: { label: string; glyph?: Glyph; value: number | undefined; tab: "live" | "inbox" | "decisions"; alarm?: boolean }[] = [
+    { label: "needs you", glyph: "needs_you", value: counts?.needs_you, tab: needsTab, alarm: true },
     { label: "working", glyph: "working", value: counts?.running, tab: "live" },
     { label: "review", glyph: "review", value: counts?.review, tab: "live" },
     { label: "inbox", value: counts?.inbox, tab: "inbox" },

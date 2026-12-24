@@ -173,6 +173,7 @@ export function SpacesSettings({ theme, layout }: PluginSurfaceProps) {
       </SettingsSection>
       <RunSettings />
       {(data?.spaces.length ?? 0) > 1 ? <SidebarSettings onSaved={refresh} /> : null}
+      <NavigationSettings onSaved={refresh} />
       <LaconoteSettings onSaved={refresh} />
       <PlanToolsSettings />
       <DelegationSettings />
@@ -479,6 +480,29 @@ function SidebarSettings({ onSaved }: { onSaved: () => void }) {
           label="A row per space"
           hint={`Besides the ${PLUGIN_NAME} row, which shows every space`}
           value={saving.isPending ? Boolean(saving.variables) : saving.data?.ok ? saving.data.space_rows : prefs.data?.space_rows === true}
+          disabled={!prefs.data || saving.isPending}
+          onValueChange={(value) => saving.mutate(value)}
+          error={error || null}
+        />
+      </SettingsCard>
+    </SettingsSection>
+  );
+}
+
+/** The pilot grouping of the space screen's tabs (shared/nav-groups.ts): this machine's choice, off unless turned on here. */
+function NavigationSettings({ onSaved }: { onSaved: () => void }) {
+  const read = useRpc(uiPrefsRpc);
+  const write = useRpc(uiPrefsSetRpc);
+  const prefs = useQuery({ queryKey: ["dashboard", "prefs"], queryFn: () => read({}) });
+  const saving = useMutation({ mutationFn: (grouped_nav: boolean) => write({ grouped_nav }), onSettled: onSaved });
+  const error = prefs.data?.error || (saving.data && !saving.data.ok ? saving.data.error : "") || (saving.isError ? String(saving.error) : "");
+  return (
+    <SettingsSection title="Navigation (pilot)">
+      <SettingsCard>
+        <SettingsSwitch
+          label="Group tabs as Decisions, Execution, Plan and Releases"
+          hint="Adds a list of what waits for you and one place for what starts work by itself. Every screen and link stays; turn it off to get the classic tabs back."
+          value={saving.isPending ? Boolean(saving.variables) : prefs.data?.grouped_nav === true}
           disabled={!prefs.data || saving.isPending}
           onValueChange={(value) => saving.mutate(value)}
           error={error || null}

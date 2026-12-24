@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+### One place for decisions and automatic starts (JOBBY-7BGRF, pilot)
+
+- Settings → Paseo Dash → Navigation groups the space screen's tabs as Decisions, Execution, Plan and
+  Releases. Off by default; "Classic tabs" turns it off again. Screen links, `‹ Back` and sidebar
+  rows keep working in both layouts.
+- Decisions → To decide: one card per waiting item with who acts, why, since when, one button and the
+  evidence. QA, CI, deploy and agent work are listed apart.
+- Execution → Starts: task switches, the new-task setting, line switches and the managed queue in the
+  order they are checked. Pausing holds later starts only.
+- The owner's queue file takes an optional `run` per item. An item is merged with a Needs you row only
+  when task, run and a non-empty reason all match.
+- Fixed: opening the space screen for all spaces from a link, before the spaces were read, failed with
+  React error #310.
+- New screen RPC `decisions.read`, not described to God Mode.
+
 ### Run health on the task screen (JOBBY-T9BD5)
 
 - A "Health" section says what this Mac can tell about a task's run: working, a long call running, a

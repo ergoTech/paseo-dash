@@ -2,22 +2,26 @@ import type { RpcOutput } from "@getpaseo/plugin";
 import type { PluginScreenProps } from "@getpaseo/plugin/client";
 import { useRpc } from "@getpaseo/plugin/client";
 import { Markdown, useToast } from "@getpaseo/plugin/client/ui";
-import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { spaceOfId } from "../shared/across.ts";
 import { inboxListRpc, tasksListRpc, TASK_FILTERS } from "../shared/api.ts";
 import { spacesListRpc } from "../shared/spaces.ts";
-import { type Glyph, mapRpc, type MetroMap } from "../shared/map.ts";
-import { tasksSendBackRpc, uiRoadmapRpc } from "../shared/ui.ts";
-import { type NeedsKind, overviewRpc, workingMark } from "../shared/overview.ts";
+import { mapRpc, type MetroMap } from "../shared/map.ts";
+import { uiPrefsRpc, uiPrefsSetRpc, uiRoadmapRpc } from "../shared/ui.ts";
+import { GROUP_LABELS, groupOf, groupTarget, groupViews, NAV_GROUPS, type NavGroup, resolveView, type SpaceTab, TAB_LABELS, viewsOf } from "../shared/nav-groups.ts";
+import { overviewRpc, workingMark } from "../shared/overview.ts";
 import { useChanges, useReachable } from "./changes.ts";
 import { liveState, syncedAt, syncProblems } from "./live-state.ts";
 import { Button, Chip, FoldSection, ItemRow, LineBadge, LiveStrip, Mark, REFRESH_MS, Section, SpaceTag, type Styles, Tabs, Toggle, useStyles } from "./common.tsx";
 import { GLYPH_CHAR } from "./glyphs.ts";
 import { glyphStrip, MetroLegend, MetroView } from "./metro.tsx";
 import { MergeDialog, StatusDialog } from "./actions.tsx";
-import { FeatureForm, ReleaseForm, TaskForm, TaskFormFor, useRefresh } from "./forms.tsx";
+import { FeatureForm, ReleaseForm, TaskForm, TaskFormFor } from "./forms.tsx";
+import { ago, ChatLinks, type NeedsItem, NEEDS_GLYPH, needLabel, ReplyInput, useReply } from "./needs.tsx";
+import { DecisionsView } from "./decisions.tsx";
+import { ExecutionView } from "./execution.tsx";
 import type { ScreenLocation } from "./history.ts";
 import { Here, type Inspector as InspectorContext, PeekHere, useArrival, useInspector, useOpen, useShow } from "./nav.ts";
 import { CLOSED, current as onView, decode, encode, open, type Peek, type PeekState } from "./peek.ts";
@@ -53,7 +57,7 @@ import type { RecentItem } from "../shared/ui.ts";
  * and a filter for the space; writes go to one space, the forms ask which.
  */
 
-type Tab = "board" | "map" | "lines" | "features" | "live" | "tasks" | "inbox" | "roadmap" | "projects" | "team";
+type Tab = SpaceTab;
 type Theme = PluginScreenProps["theme"];
 
 export function SpaceScreen({ theme, layout, params, navigation }: PluginScreenProps) {
@@ -63,39 +67,37 @@ export function SpaceScreen({ theme, layout, params, navigation }: PluginScreenP
   const all = useQuery({ queryKey: ["dashboard", "overview", ""], queryFn: () => readOverview({}), refetchInterval: REFRESH_MS });
   const spaces = all.data?.spaces ?? [];
   const space = params.space ?? (spaces.length === 1 ? spaces[0]!.key : "");
-  const wide: { id: Tab; label: string }[] = [
-    { id: "board", label: "Board" },
-    { id: "map", label: "Map" },
-    { id: "live", label: "Live" },
-    { id: "tasks", label: "Tasks" },
-    { id: "inbox", label: "Inbox" },
-    { id: "roadmap", label: "Roadmap" },
-    { id: "projects", label: "Projects" },
-    { id: "team", label: "People & labels" },
-  ];
-  const compact: { id: Tab; label: string }[] = [
-    { id: "lines", label: "Lines" },
-    { id: "board", label: "Board" },
-    { id: "features", label: "Features" },
-    { id: "map", label: "Map" },
-    { id: "live", label: "Live" },
-    { id: "tasks", label: "Tasks" },
-    { id: "inbox", label: "Inbox" },
-    { id: "roadmap", label: "Roadmap" },
-    { id: "projects", label: "Projects" },
-    { id: "team", label: "People & labels" },
-  ];
   // Several spaces and none asked for: all of them. A project to add needs one space: it is picked first.
   const allSpaces = !space && spaces.length > 1 && !params.add;
-  const perSpace = new Set<Tab>(["projects", "team"]);
-  const tabs = (layout.compact ? compact : wide).filter((t) => !allSpaces || !perSpace.has(t.id));
+  // This machine's choice to group the tabs (shared/nav-groups.ts); undefined until it is read.
+  const readPrefs = useRpc(uiPrefsRpc);
+  const prefs = useQuery({ queryKey: ["dashboard", "prefs"], queryFn: () => readPrefs({}), refetchInterval: REFRESH_MS });
+  const grouped = prefs.data?.grouped_nav;
+  const writePrefs = useRpc(uiPrefsSetRpc);
+  const queryClient = useQueryClient();
+  const toast = useToast();
+  const classicTabs = async () => {
+    try {
+      const answer = await writePrefs({ grouped_nav: false });
+      if (!answer.ok) toast.error(answer.error);
+    } catch (failure) {
+      toast.error(`Unknown whether it changed: ${String((failure as Error)?.message ?? failure)}`);
+    } finally {
+      void queryClient.invalidateQueries({ queryKey: ["dashboard", "prefs"] });
+    }
+  };
+  const nav = { compact: layout.compact, allSpaces, grouped };
+  const tabs = viewsOf(nav).map((id) => ({ id, label: TAB_LABELS[id] }));
   const [chosen, setTab] = useState<Tab | undefined>(params.tab as Tab | undefined);
   // Also when the host reuses a mounted screen with new params (Command Center's "Add this project").
   useEffect(() => {
     if (params.tab) setTab(params.tab as Tab);
   }, [params.tab, params.add]);
-  // A tab from the params, or kept across a wide/compact switch, counts only if this layout has it.
-  const tab: Tab = chosen && tabs.some((t) => t.id === chosen) ? chosen : layout.compact ? "lines" : "board";
+  // A view from the params, or kept across a wide/compact switch, counts only if this layout has it.
+  const tab: Tab = resolveView(chosen, nav);
+  // Where each group's tab leads back to: the view of it seen last on this screen.
+  const lastViews = useRef<Partial<Record<NavGroup, Tab>>>({});
+  lastViews.current[groupOf(tab)] = tab;
   // Command Center's "New task" opens the space with `new: "task"`.
   const [creating, setCreating] = useState<"task" | "feature" | "release" | undefined>();
   // Also when the host reuses a mounted screen with new params.
@@ -143,6 +145,9 @@ export function SpaceScreen({ theme, layout, params, navigation }: PluginScreenP
   );
   const openScreen = useOpen(space || allSpaces ? here : { screenId: "space", params: {}, title: PLUGIN_NAME });
 
+  // Counts "Show all" presses; declared before the early return, as every hook must be.
+  const [tasksKey, setTasksKey] = useState(0);
+
   if (!space && !allSpaces) {
     // What the caller asked for (a new task, a project to add) goes on with the space picked.
     const { notice: _notice, ...rest } = params;
@@ -180,7 +185,6 @@ export function SpaceScreen({ theme, layout, params, navigation }: PluginScreenP
   // "Show all" from the search: this screen's Tasks tab when it is the space searched, else that space's.
   // The Tasks tab is opened afresh, its status, Mine, label and space filters cleared, so it lists
   // what "Show all" counted (until those filters move into the location too: the audit's Phase 4).
-  const [tasksKey, setTasksKey] = useState(0);
   const showAll = (target: string, words: string) => {
     if (target === space) {
       setQ(words);
@@ -213,7 +217,7 @@ export function SpaceScreen({ theme, layout, params, navigation }: PluginScreenP
                     </Pressable>
                   ))}
                 </View>
-                <LiveStrip space={space} theme={theme} onOpen={setTab} />
+                <LiveStrip space={space} theme={theme} onOpen={setTab} needsTab={grouped ? "decisions" : "live"} />
               </View>
               <View style={[styles.row, { flexWrap: "wrap" }]}>
                 <SyncControl space={space} request={params.sync} styles={styles} theme={theme} />
@@ -222,7 +226,29 @@ export function SpaceScreen({ theme, layout, params, navigation }: PluginScreenP
                 <Button label="+ Release" ghost onPress={() => setCreating("release")} styles={styles} />
               </View>
             </View>
-            <Tabs tabs={tabs} value={tab} onChange={setTab} styles={styles} theme={theme} />
+            {grouped ? (
+              <View style={{ gap: 4 }}>
+                <Tabs
+                  tabs={NAV_GROUPS.map((id) => ({ id, label: GROUP_LABELS[id] }))}
+                  value={groupOf(tab)}
+                  onChange={(group) => setTab(groupTarget(group, lastViews.current[group], nav))}
+                  styles={styles}
+                  theme={theme}
+                />
+                <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+                  <View style={{ flexShrink: 1 }}>
+                    {groupViews(groupOf(tab), nav).length > 1 ? (
+                      <Tabs small tabs={groupViews(groupOf(tab), nav).map((id) => ({ id, label: TAB_LABELS[id] }))} value={tab} onChange={setTab} styles={styles} theme={theme} />
+                    ) : null}
+                  </View>
+                  <Pressable accessibilityRole="button" accessibilityLabel="Switch back to the classic tabs" onPress={() => void classicTabs()} hitSlop={6}>
+                    <Text style={[styles.muted, { textDecorationLine: "underline" }]}>Classic tabs</Text>
+                  </Pressable>
+                </View>
+              </View>
+            ) : (
+              <Tabs tabs={tabs} value={tab} onChange={setTab} styles={styles} theme={theme} />
+            )}
           </View>
           {/* Wide: the inspector beside the tab; phones: over the whole screen (the last child, below). */}
           <View style={{ flex: 1, flexDirection: "row" }}>
@@ -233,6 +259,10 @@ export function SpaceScreen({ theme, layout, params, navigation }: PluginScreenP
                 <MapTabs space={space} tab={tab} theme={theme} styles={styles} compact={layout.compact} onProjects={() => setTab("projects")} filters={filters} setFilters={setFilters} navigation={navigation} />
               ) : tab === "board" ? (
                 <BoardTab space={space} spaces={choices} theme={theme} styles={styles} compact={layout.compact} onNew={() => setCreating("task")} query={q} onQuery={setQ} />
+              ) : tab === "decisions" ? (
+                <DecisionsView space={current?.key ?? space} spaces={choices} theme={theme} styles={styles} navigation={navigation} onView={setTab} />
+              ) : tab === "execution" ? (
+                <ExecutionView space={current?.key ?? space} spaces={choices} theme={theme} styles={styles} onView={setTab} />
               ) : tab === "live" ? (
                 <LiveTab space={space} spaces={choices} theme={theme} styles={styles} navigation={navigation} />
               ) : tab === "tasks" ? (
@@ -467,50 +497,6 @@ function Depot({ map, theme, styles }: { map: MetroMap; theme: Theme; styles: St
 
 type Choices = { key: string; name: string }[] | undefined;
 
-/** What each kind of "needs you" item asks for, before its reason. */
-const NEEDS_LABEL: Record<NeedsKind, string> = {
-  permission: "asks permission",
-  question: "asks you",
-  failed: "agent failed",
-  sync: "not pushed",
-  answer: "agent waits",
-  subagent: "sub-agent open",
-  gone: "agent gone",
-  stopped: "agent stopped",
-  checkout: "mark done once landed",
-  closed: "PR/MR closed",
-  partial: "partly merged",
-  merged: "merged, not done",
-  accept: "accept or send back",
-  qa: "QA card not settled",
-  merge: "merge in this order",
-  reconcile: "left to you",
-  ci: "waiting for CI",
-};
-
-const NEEDS_GLYPH: Record<NeedsKind, Glyph> = {
-  permission: "needs_you",
-  question: "needs_you",
-  failed: "failed",
-  sync: "failed",
-  answer: "needs_you",
-  subagent: "needs_you",
-  // An agent gone with the step the owner's: no failure, the map's `!` (server/gone.ts).
-  gone: "needs_you",
-  // A stopped agent is no failure either: the map draws it `!` too (server/map/read.ts).
-  stopped: "needs_you",
-  // A tracked trunk checkout's end is no failure: the map's mark for it too.
-  checkout: "elsewhere",
-  closed: "review",
-  partial: "review",
-  merged: "review",
-  accept: "review",
-  qa: "needs_you",
-  merge: "review",
-  reconcile: "needs_you",
-  ci: "working",
-};
-
 function LiveTab({ space, spaces, theme, styles, navigation }: { space: string; spaces: Choices; theme: Theme; styles: Styles; navigation: PluginScreenProps["navigation"] }) {
   const show = useShow();
   const read = useRpc(overviewRpc);
@@ -689,34 +675,8 @@ const STATE_WORDS: Record<string, string> = {
   elsewhere: "on another machine",
 };
 
-/** The longest answer tasks.send-back takes. */
-const REPLY_MAX = 4000;
-
 /** How many of each list the Live tab shows (the overview answers at most 200). */
 const BOARD_LIMIT = 200;
-
-/** How long ago, as a person glances at it: "5m", "3h", "2d"; "" when unknown. */
-function ago(iso: string): string {
-  const at = Date.parse(iso);
-  if (!Number.isFinite(at)) return "";
-  const minutes = Math.max(0, Math.round((Date.now() - at) / 60_000));
-  if (minutes < 60) return `${minutes}m`;
-  const hours = Math.round(minutes / 60);
-  return hours < 48 ? `${hours}h` : `${Math.round(hours / 24)}d`;
-}
-
-type NeedsItem = NonNullable<RpcOutput<typeof overviewRpc>["needs_you"]>[number];
-
-/** A stopped run says what became of its chat, once read. */
-const CHAT_LABEL = { closed: "chat closed", archived: "chat archived", gone: "agent gone" } as const;
-/** A hold whose agent is gone says where its run stopped: this Mac, with or without its record. */
-const goneWhere = (gone: NonNullable<NeedsItem["gone"]>) => (gone.record ? "stopped · this Mac" : "no record · this Mac");
-const needLabel = (item: NeedsItem) =>
-  item.gone
-    ? `${item.kind === "gone" ? NEEDS_LABEL.gone : `agent gone · ${NEEDS_LABEL[item.kind]}`} · ${goneWhere(item.gone)}`
-    : item.kind === "stopped" && item.chat
-      ? CHAT_LABEL[item.chat.state]
-      : NEEDS_LABEL[item.kind];
 
 /**
  * One thing waiting for the person, with what can be done about it in place: open the agent's chat,
@@ -737,28 +697,8 @@ function NeedsRow({ item, who, mark, spaces, active, onOpen, onOpenCard, navigat
   theme: Theme;
   styles: Styles;
 }) {
-  const send = useRpc(tasksSendBackRpc);
-  const toast = useToast();
-  const refresh = useRefresh();
   const [replying, setReplying] = useState(false);
-  const [text, setText] = useState("");
-  const [busy, setBusy] = useState(false);
-  const reply = async () => {
-    setBusy(true);
-    try {
-      const answer = await send({ task: item.task, comment: text, reply: true });
-      if (answer.ok) {
-        toast.show(`Sent to the agent of ${item.task}`, { variant: "success" });
-        setText("");
-        setReplying(false);
-      } else toast.error(answer.error);
-      refresh();
-    } catch (failure) {
-      toast.error(`Unknown whether it was sent: ${String((failure as Error)?.message ?? failure)}`);
-    } finally {
-      setBusy(false);
-    }
-  };
+  const answer = useReply(item.task, () => setReplying(false));
   return (
     <View style={{ gap: 4 }}>
       <View style={styles.row}>
@@ -788,35 +728,7 @@ function NeedsRow({ item, who, mark, spaces, active, onOpen, onOpenCard, navigat
       </View>
       {item.chat && navigation ? <ChatLinks chat={item.chat} shown={item.chat_id} navigation={navigation} styles={styles} /> : null}
       {item.cards?.length ? <NeedCards item={item} onOpen={(task, title) => onOpenCard?.(task, title)} theme={theme} styles={styles} /> : null}
-      {replying ? (
-        <View style={[styles.row, { gap: 6 }]}>
-          <TextInput
-            value={text}
-            onChangeText={setText}
-            placeholder="Your answer, sent to the agent as written"
-            placeholderTextColor={theme.colors.foregroundMuted}
-            accessibilityLabel={`Answer the agent of ${item.title}`}
-            multiline
-            style={[styles.text, { flex: 1, borderWidth: 1, borderColor: theme.colors.border, borderRadius: 8, padding: 8 }]}
-          />
-          <Button label={busy ? "Sending…" : "Send"} disabled={busy || !text.trim() || text.length > REPLY_MAX} onPress={() => void reply()} styles={styles} />
-        </View>
-      ) : null}
-    </View>
-  );
-}
-
-/** The chats of a stopped run besides the row's own button: the run's closed or archived one, and every unarchived sub-agent. */
-function ChatLinks({ chat, shown, navigation, styles }: { chat: NonNullable<NeedsItem["chat"]>; shown: string; navigation: NonNullable<PluginScreenProps["navigation"]>; styles: Styles }) {
-  const subs = chat.sub_agents.filter((sub) => sub.id !== shown);
-  const own = chat.state !== "gone" && chat.id !== shown;
-  if (!own && !subs.length) return null;
-  return (
-    <View style={[styles.row, { flexWrap: "wrap", gap: 6 }]}>
-      {own ? <Button label={`Open the run's ${chat.state} chat`} ghost onPress={() => navigation.openAgent({ agentId: chat.id })} styles={styles} /> : null}
-      {subs.map((sub) => (
-        <Button key={sub.id} label={`Open sub-agent ${sub.id.slice(0, 8)} (${sub.state.replace("_", " ")})`} ghost onPress={() => navigation.openAgent({ agentId: sub.id })} styles={styles} />
-      ))}
+      {replying ? <ReplyInput answer={answer} title={item.title} theme={theme} styles={styles} /> : null}
     </View>
   );
 }

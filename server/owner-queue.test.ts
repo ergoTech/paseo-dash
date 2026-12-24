@@ -38,7 +38,7 @@ test("done, dropped and unknown states are not shown; items without id, title or
 test("a missing or mistyped optional field reads as empty", () => {
   const parsed = parseOwnerQueue(file([{ id: "a", title: "t", state: "ready", why: 5, command: ["x"] }]));
   assert.ok(parsed.ok);
-  assert.deepEqual({ ...parsed.items[0] }, { id: "a", title: "t", state: "ready", why: "", task: "", command: "", ready_when: "", ready_at: "" });
+  assert.deepEqual({ ...parsed.items[0] }, { id: "a", title: "t", state: "ready", why: "", task: "", run: "", command: "", ready_when: "", ready_at: "" });
 });
 
 test("a broken, partial or wrongly shaped file is refused with a reason", () => {

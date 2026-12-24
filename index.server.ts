@@ -83,6 +83,8 @@ import { projectsCreateCheckRpc, projectsCreateRpc } from "./shared/new-project.
 import { createCheck, createProject } from "./server/spaces/create.ts";
 import { SPACE_KEY_PATTERN } from "./shared/model.ts";
 import { helloRpc, overviewRpc } from "./shared/overview.ts";
+import { decisionsReadRpc } from "./shared/decisions.ts";
+import { readDecisions } from "./server/decisions.ts";
 import {
   acceptCheckRpc,
   featuresCreateRpc,
@@ -332,6 +334,14 @@ export default function contribute(server: PluginServerContext) {
     dashboard.attach(paseo);
     await dashboard.start();
     return readOwnerQueue(ownerQueue, dashboard, paseo);
+  });
+  // The Decisions view (shared/decisions.ts): the overview's needs with the queue file's, only on the dashboard's screens.
+  server.handle(decisionsReadRpc, async (input: { space?: string }, { paseo }: { paseo: PaseoApi }) => {
+    dashboard.attach(paseo);
+    await dashboard.start();
+    dashboard.peekPrs();
+    await dashboard.chats.ready();
+    return readDecisions(dashboard, ownerQueue, input);
   });
   server.handle(ownerQueueSeenRpc, started((input) => markOwnerQueueSeen(ownerQueue, dashboard, input)));
   server.handle(ownerQueueSettingsRpc, started(() => readOwnerQueueSettings(ownerQueue, dashboard)));
