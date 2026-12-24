@@ -97,39 +97,6 @@ export interface AgentSettings {
 
 export type ProfileChoice = { ok: true; settings: AgentSettings } | { ok: false; error: string };
 
-/** Whether `provider` is `base` or a provider named after it (`opencode-work`), as Paseo names custom providers. */
-const isProviderOf = (provider: string, base: string) => provider === base || provider.startsWith(`${base}-`);
-
-/**
- * Model routes a start never takes, whoever names them (the owner's rule, 2026-12-19): OpenCode's
- * `google/*` models reach Google through a Gemini API key read from the environment, which is the
- * paid API and not a subscription. They are dropped from the models a start offers, a profile or a
- * pick that names one is refused, and a provider whose default model is one is refused too: no
- * other model is chosen in its place. Google AI Pro is judged separately, through Antigravity.
- */
-export const BLOCKED_ROUTES: readonly { provider: string; prefix: string; why: string }[] = [
-  { provider: "opencode", prefix: "google/", why: "OpenCode's google/* models are billed to a Gemini API key (the paid API), not to a subscription" },
-];
-
-/** Why a start never takes `model` of `provider`; undefined when it may. */
-export function blockedRoute(provider: string, model: string): string | undefined {
-  return BLOCKED_ROUTES.find((route) => isProviderOf(provider, route.provider) && model.startsWith(route.prefix))?.why;
-}
-
-/**
- * What a person should know of a model's limits and data before it starts, said beside the model in
- * the confirmation and start_check. Nothing here reads a quota: where it cannot be read it says so.
- */
-export function routeNote(provider: string, model: string): string {
-  if (isProviderOf(provider, "opencode") && model.startsWith("opencode-go/")) {
-    return "; quota unknown here (Go models share one allowance, see opencode.ai/console/go)";
-  }
-  if (isProviderOf(provider, "opencode") && model.startsWith("opencode/")) {
-    return "; free route: public or synthetic material only";
-  }
-  return "";
-}
-
 const CACHE_MS = 60_000;
 /** This Mac's default mode (Settings → Autopilot): a mode id of one provider. */
 export interface MacMode {
@@ -350,14 +317,10 @@ export class Profiles {
     wanted: { asked?: string; policy?: PolicyPick },
   ): Promise<{ id: string; text: string; options: ModelOption[]; models: ModelEntry[] | { error: string }; effort?: { id: string; where: string } } | { error: string }> {
     const named = wanted.asked ?? profile.model;
-    const refused = (id: string, why: string) => ({ error: `${profile.provider}/${id} is not used: ${why}. Nothing was started; no other model was used instead.` });
-    const namedWhy = named ? blockedRoute(profile.provider, named) : undefined;
-    if (named && namedWhy) return refused(named, namedWhy);
     const models: ModelEntry[] | { error: string } = named
       ? await this.listModels(paseo, profile.provider).catch((error) => ({ error: String((error as Error)?.message ?? error) }))
       : await this.listModels(paseo, profile.provider);
-    const everything = Array.isArray(models) ? models : [];
-    const listed = everything.filter((m) => !blockedRoute(profile.provider, m.id));
+    const listed = Array.isArray(models) ? models : [];
     const usable = listed.filter((m) => m.isSelectable !== false);
     const listedAs = (id: string) => listed.find((m) => m.id === id || m.aliases?.includes(id));
     const entryOf = (id: string) => usable.find((m) => m.id === id || m.aliases?.includes(id));
@@ -365,7 +328,7 @@ export class Profiles {
     const fallback = listed.find((m) => m.isDefault) ?? usable[0];
     const spoken = (id: string, where: string) => {
       const label = listedAs(id)?.label;
-      return `${label && label !== id ? `${label} (${id}, ${where})` : `${id} (${where})`}${routeNote(profile.provider, id)}`;
+      return label && label !== id ? `${label} (${id}, ${where})` : `${id} (${where})`;
     };
     // Few chips, not the provider's whole catalogue: what the policy picks from, the default and the chosen one.
     const options = (chosen: string): ModelOption[] => {
@@ -381,15 +344,11 @@ export class Profiles {
       if (Array.isArray(models) && !entryOf(wanted.asked)) {
         return { error: `${profile.provider} offers no model «${wanted.asked}» on this Mac; its models: ${usable.map((m) => m.id).join(", ")}.` };
       }
-      return answer(wanted.asked, Array.isArray(models) ? spoken(wanted.asked, "picked") : `${wanted.asked} (picked; the models could not be read: ${models.error})${routeNote(profile.provider, wanted.asked)}`);
+      return answer(wanted.asked, Array.isArray(models) ? spoken(wanted.asked, "picked") : `${wanted.asked} (picked; the models could not be read: ${models.error})`);
     }
     if (profile.model) {
-      return answer(profile.model, Array.isArray(models) ? spoken(profile.model, "the profile's") : `${profile.model} (the profile's)${routeNote(profile.provider, profile.model)}`);
+      return answer(profile.model, Array.isArray(models) ? spoken(profile.model, "the profile's") : `${profile.model} (the profile's)`);
     }
-    // The declared default is never swapped for the next model of the list when it is a blocked route.
-    const declared = everything.find((m) => m.isDefault) ?? everything.find((m) => m.isSelectable !== false);
-    const declaredWhy = declared ? blockedRoute(profile.provider, declared.id) : undefined;
-    if (declared && declaredWhy) return refused(declared.id, `${declaredWhy}; it is the provider's default, so name a model or a profile`);
     if (!fallback) return { error: `The provider ${profile.provider} offers no model on this Mac.` };
     const policy = wanted.policy;
     if (policy) {

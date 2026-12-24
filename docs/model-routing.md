@@ -1,215 +1,115 @@
-# Model routing: who picks the model, and the OpenCode Go pilot
+# Model routing: where it lives, what the OpenCode Go trial found, and Haiku
 
-Status of 2026-12-19. What is checked is marked as such; what is a hypothesis or not yet checked says so.
-Section 10 is the short summary of the first real benchmark: read it first.
+Status of 2026-12-24. The OpenCode Go trial is over and OpenCode was removed from Paseo Dash, on the
+owner's own order (2026-12-24, PR #26): Haiku 5.5 came out at least as good, so the working models are
+Haiku and Sonnet, with Opus 5.6 for heavy or research tasks. Nothing in this repository routes to OpenCode
+any more. The trial is written down here so it is not repeated by mistake. What was measured is marked as
+such; what is a hypothesis says so. Every comparison below is one run per model and case: a signal, not a
+verdict.
 
 ## 1. Where each rule lives
 
-Nothing here adds a second provider or a second policy: OpenCode is Paseo's own provider, and a start
-reads its models the way it reads Claude's.
-
-| Rule | Lives in | Code change |
+| Rule | Lives in | Notes |
 |---|---|---|
-| Claude pick per task: clear → Sonnet 5.5 medium, harder local → Sonnet 5.5 high, architecture / uncertain diagnosis / several repositories / migration / security / **authentication** → Opus 5.5 high | `server/runner/model-policy.ts` (the code wins over any table) | Only the authentication words are new (`authenticat`, `oauth`, `автентифікац…`); authorization and passkeys are not, so a passkey localization stays Sonnet medium. |
-| A choice a person confirms | the start confirmation (model, effort, profile): beats everything below | none |
-| A task's or space's profile, OpenCode candidates | Paseo's agent profiles (`agentProfiles`), named in the task's `agent_profile` or the space's `defaults.agent_profile` | none: a profile names provider, model, effort and mode, and the start passes them as they are |
-| Opus advice at one decision | `consult: manual` on a Sonnet start (README, "Asking for advice on one task"): the agent writes Problem / Evidence / Attempts / Options / Question and waits; you take it to an Opus chat | none |
-| Automatic pick for OpenCode models | not built, on purpose | none until the pilot has results (section 8) |
+| Claude pick per task: clear → Sonnet medium; localized (more lines or a longer brief, nothing risky) → Sonnet high; complex → Opus high: no acceptance lines, an open question in the brief, many acceptance lines, or a risky word in the title or labels (architecture, more than one repository, migration, security, **authentication**, research, audit, rewrite, concurrency) | `server/runner/model-policy.ts` (the code wins over any table, including the model versions) | The authentication words (`authenticat`, `oauth`, `автентифікац…`) are the owner's rule of 2026-12-19; authorization and passkeys are not matched, so a passkey localization stays Sonnet medium. |
+| A choice a person confirms | the start confirmation (model, effort, profile) | beats everything below |
+| A task's or space's profile | Paseo's agent profiles (`agentProfiles`), named in the task's `agent_profile` or the space's `defaults.agent_profile` | a profile names provider, model, effort and mode, and the start passes them as they are |
+| Opus advice at one decision | `consult: manual` on a Sonnet start (README, "Asking for advice on one task") | the agent writes Problem / Evidence / Attempts / Options / Question and waits |
 
 A profile always beats the Claude pick: the pick applies only where no profile applies and this Mac's
-first provider is Claude. So the Claude auto-pick is unchanged during the pilot, and an OpenCode model
-runs only when a profile or a person names it.
+first provider is Claude.
 
-## 2. What the code now guarantees (the start, `start_check`, the confirmation)
+What the start gained with the OpenCode work (the one change that stayed): a profile on a provider that is
+off or unavailable is refused with the reason and the way to fix it (Paseo's Settings → Providers).
+Nothing starts and no other provider or model is used instead. Before, such a start read as fine and
+failed later. If Paseo lists no providers at all, nothing is judged and the start goes on as before.
+How a start reads and passes the model and the effort is otherwise unchanged and is described by
+`server/runner/profiles.ts`, not by this document.
 
-- The model, provider and effort shown are the ones passed to `agents.create`. Where a model lists
-  no effort, the line says "the provider's own".
-- A profile on a provider that is off or unavailable is refused with the reason and the way to fix
-  it (Paseo's Settings → Providers). Nothing starts and no other provider or model is used instead.
-  Before this change such a start read as fine and failed later.
-- A model that Paseo does not offer is refused, naming the models it does offer. A model is never swapped.
-- The `google/*` route of OpenCode (see section 5) is dropped from what a start offers, refused when a
-  profile or a pick names it, and refused when it is the provider's declared default.
-- OpenCode Go models say "quota unknown here (Go models share one allowance, see
-  opencode.ai/console/go)"; free `opencode/*` models say "public or synthetic material only".
-- When a run meets the limit, the autopilot's hold says that Paseo's usage report has no OpenCode and
-  where the windows are (the Console). With no reset time known it waits a bounded, growing backoff and
-  starts the **same** task on the **same** profile again; it never changes the model and cannot touch
-  "Use balance".
+## 2. The OpenCode Go trial (2026-12-19/20), and why it ended
 
-## 3. Profiles to create (Paseo has no CLI for it: create them in its profile settings)
+OpenCode v2 was run through Paseo's own `opencode` provider and, for the measurements, directly with
+`opencode run`, in fresh copies of the repository without the history of the solution and with the
+reference tests laid over the result afterwards. Only `opencode-go/*` models were used.
 
-The ids are the ones `opencode models` lists on this Mac today (checked 2026-12-19). Paseo's own
-spelling of them is read only after the provider is on (`paseo provider models opencode`); fix a
-profile to that spelling if it differs. Mode: Build. Effort: whatever Paseo lists for the model; where
-none, the line says so. Every row is a hypothesis to test, not a ranking, and none raises trust by itself.
-
-| Profile | provider / model | For | Why this candidate |
-|---|---|---|---|
-| `go-flash` | `opencode` / `opencode-go/glm-5.3-flash` | localization, small edits, tests with a clear check | the cheapest Go candidate asked for; a clear check makes a wrong result visible |
-| `go-glm` | `opencode` / `opencode-go/glm-5.3` | ordinary local bug fixes | the same family one step up |
-| `go-qwen` | `opencode` / `opencode-go/qwen3.8-max` | the same category, as the alternative | a different vendor on the same tasks, to compare |
-| wave 2, after the baseline: `go-kimi` | `opencode-go/kimi-k3` | harder analysis | asked for as the second wave |
-| wave 2: `go-deepseek` | `opencode-go/deepseek-v4-pro` | harder analysis | the same |
-
-The rest of the catalogue (MiniMax M3, GPT-5.6 Luna, Grok, free models …) stays for hand experiments
-with an explicit pick. Do not read one model's result as a policy for all of Go.
-
-Claude needs no profile: the policy covers it. Sonnet 5.5 is the control in every comparison.
-
-## 4. LM Studio (local), a separate experiment
-
-OpenCode lists two LM Studio models on this Mac: `lmstudio/gemma-4-26b-a4b-it-qat-mlx` and
-`lmstudio/qwen/qwen4-35b-a3b`. **Qwen3-Coder 30B MLX 4-bit is not among them: unavailable here.**
-LM Studio is in use by the Laconote 11-18 measurement, so nothing local was loaded, listed through
-inference or started. Start only after that task is confirmed finished and `opencode models` (or
-`paseo provider models opencode`) shows the model; then one narrow task at a time, never next to
-another local inference.
-
-## 5. Google, and the one route this pilot does not use
-
-- On this Mac `google/*` appeared in OpenCode because `GEMINI_API_KEY` is exported in `~/.zshrc`
-  (`opencode auth list` read it as an environment credential). That is the paid Gemini API, not the
-  Google AI Pro subscription. It is excluded from profiles and from the smoke, and the code refuses it.
-- **Isolating OpenCode's service from the key without touching `~/.zshrc`.** Done today: the shared
-  service was restarted with `env -u GEMINI_API_KEY opencode service restart`; afterwards no `google/*`
-  model and no environment credential are offered. The Paseo daemon's own environment has no such key
-  either (checked by counting matches only; no value was read or printed). What can bring it back is a
-  shell that starts `opencode` and so (re)starts the service. To close that, add under the export in
-  `~/.zshrc` (your edit, not made here): `opencode() { env -u GEMINI_API_KEY command opencode "$@"; }`.
-  Verify after every restart or reboot, with nothing secret in the output:
-  `node scripts/opencode-preflight.ts` (exits 1 when a credential comes from the environment or any
-  `google/*` model is offered).
-- **Google AI Pro is judged apart.** Google's FAQ (https://antigravity.google/docs/faq/) forbids using
-  Antigravity credentials or OAuth tokens inside third-party tools, and a raw model proxy for another
-  agent loop; it permits driving the unmodified harness through `agy -p`, `agy acp`, or as a tool or
-  subagent. OpenCode's own Google sign-in is for Ultra only, not Pro. So Pro is not reachable through
-  OpenCode. The supported route is Paseo's own `antigravity` provider (`agy acp`), which uses the
-  Antigravity plan's quota. `agy` is **not installed** on this Mac (`paseo provider diagnostic
-  antigravity`), so this is not evaluated further; the Pro plan's AI credit overage switch should be
-  off before any such trial. Whether Pro's data may be used for training is not found on the pages read.
-- No Antigravity OAuth token is used as raw inference through OpenCode, and none is read here.
-
-## 6. Quotas, data and what is not known
-
-- OpenCode Go (docs: https://opencode.ai/docs/console/go and /docs/go): $10 a month; a five-hour
-  window (20% of the month), a weekly window (50%, resets Monday 00:00 UTC) and the monthly one, **shared
-  by every Go model**. "Use balance" can fall back to pay-as-you-go: it must be off for the pilot, and
-  that setting is read only in the Console (https://opencode.ai/console/go), not here: **not verified**.
-- A usage endpoint exists (`GET https://opencode.ai/inference/go/v1/usage`, bearer key, with the three
-  windows, percent and reset time). It needs the Go API key, which this plugin does not read and which
-  is not taken from OpenCode's store. So quota and reset are shown as unknown, with the Console link. During
-  the pilot, read the three meters in the Console before and after each run and write them in the table.
-- Data: **not verified** where Go models run and how long prompts are kept. Free `opencode/*` models
-  only for public or synthetic material. `ergoTech/paseo-dash` is public; `ergoTech/family_hub-android`
-  is private, so a Go run on it needs your decision on the retention terms first.
-
-## 7. Smoke test: state
-
-**Not run.** Its conditions, in order:
-
-1. Paseo's `opencode` provider on (today `Disabled`, `unavailable`). The single manual step: in the
-   Paseo app, Settings → Providers → OpenCode, switch it on (the config key behind it is
-   `agents.providers.opencode.enabled`, which the app writes). Nothing in `~/.paseo` is edited by hand.
-2. `node scripts/opencode-preflight.ts` ends with `preflight: ok`, and `paseo provider models opencode`
-   lists the profile models.
-3. "Use balance" confirmed off in the Console; the Go meters noted.
-4. The profiles of section 3 exist.
-
-Then one cheap smoke: a throwaway task on `go-flash` in an isolated worktree, whose brief only
-changes a string and runs one test. It checks that the start passes `opencode/opencode-go/glm-5.3-flash`,
-that the chat, tool calls and progress show in Live, that stop and resume work, and that
-`start_check` reads as in section 2. The result is written under this heading.
-
-## 8. Comparison plan (after the smoke, not before)
-
-Cases on a state **before** the fix, the same brief and the same tests for every model; the reference
-diff stays out of the worktree until the run is over:
-
-| Case | Repository (visibility) | Base → head | Brief from | Tests |
+| Case × model | Own suite | Reference tests | Time | Go meters (rolling / weekly / monthly) |
 |---|---|---|---|---|
-| A: archiving a workspace must not replace acceptance | `ergoTech/paseo-dash` PR #19 (public) | `5c5bbdd` → `87b1e0f` | the PR's title and description, no diff | `npm run typecheck` and `npm test` |
-| B: passkey named with Google's word in every language | `ergoTech/family_hub-android` PR #80 (private) | `0523a97` → `6bee673` | the PR's description, no diff | the project's own unit and lint tasks (to be named from its CI before the run) |
+| A (PR #19, behaviour removal) × GLM-5.3 | 887, 0 fail | 25 of 29 | 20.2 min | +36 / +14 / +7 (upper bound: another Go run overlapped) |
+| A × Qwen3.8 Max | not finished | — | stopped by us at 170 s | +15 / +6 / +3 in those 3 min (no other Go run) |
+| A × GLM-5.3 Flash | 888, 0 fail | 25 of 29 | 15.9 min | +3 / +1 / +1 |
+| B (PR #21, small fix) × GLM-5.3 Flash | 891, 0 fail | 36 of 36 | 11.3 min | +8 / +3 / +1 |
+| B × GLM-5.3 | 891, 0 fail | 36 of 36 | 16.0 min | +14 / +6 / +3 |
 
-Order: A on `go-glm`, `go-qwen` and the Sonnet 5.5 control; B on `go-flash`, `go-glm` and the control
-(case B only after the retention decision in section 6). A third Go model only where the first two
-differ in a way that needs it. Per run record: result against the reference (does it do the same
-work), tests and typecheck, human fix-ups needed before it would merge, questions it asked (how
-independent), wall time, tokens or Go meter movement, and any error, quota or auth failure. One run per
-model and case is a signal, not a verdict: say that in the table.
+On A every run, Go or Claude, fails the same 4 reference assertions: they wait for a message suffix the
+brief never gave; without it all pass 29 of 29. Section 3 has the Haiku rows and the detail.
 
-## 9. Automatic distribution later
+**What the trial showed**
 
-Only as an option, off by default, and only for a task class where a Go model matched the control on
-several cases. It would be a second tier in `model-policy.ts` with its own reasons, never a silent
-replacement of the Claude pick, never a fallback when a quota is out. Not built.
+- The Go models reached the same correctness as Haiku 5.5 on the same cases, but spread over more
+  files (GLM-5.3 and Flash touched 12 on case B, where the reference touched 7) and, for GLM-5.3,
+  took longer on A (20.2 against 14.0 min for Haiku medium).
+- Qwen3.8 Max burned the five-hour window at about 5% a minute in this agent loop (an extrapolation from
+  3 minutes: a 20-minute run is more than the whole window). Not usable for a long run.
+- Kimi K3.1 Pro, in the owner's string task in a private Android app: 18.5 min and 475 tests green, and it stopped to
+  ask when the instructions left no way out; two of its wording changes were rejected in review. That
+  comparison with Sonnet was not isolated (both agents worked in one directory), so nothing is
+  attributed from it.
+- All Go sessions of one account share the same windows, so a second session's run changes the first
+  one's numbers: never attribute a meter delta to a model when another Go run overlapped it. Each window
+  has its own `resetsAt` in `opencode api experimental.usage.limits`. The meters can be read through
+  OpenCode itself, without any key; "Use balance" is not shown by that API, so the guard was to start
+  only below 60% on every window and stop at 85%.
+- The decision: Haiku 5.5 on the owner's Claude account matched the Go models on correctness, stayed
+  closer to the reference's scope and cost about $0.3 to $0.5 per task at API prices, without a second
+  shared quota to read. So OpenCode is not worth carrying in the product.
 
-## 10. Summary of the first benchmark (2026-12-19) and what to do with it
+**Facts worth keeping if anyone looks at OpenCode again**
 
-One run per model and case, on closed tasks of public Paseo Dash (base `5c5bbdd`, same brief, no git
-history of the solution, reference tests laid over the result afterwards), plus the owner's Pocket
-Router string task. Raw numbers: the benchmark report in the chat of that day; the table is here.
+- OpenCode listed `google/*` models on this Mac because a Gemini API key was exported in the shell
+  profile (the paid Gemini API, not a Google AI Pro subscription); it was removed from OpenCode's service by
+  restarting it with `env -u GEMINI_API_KEY opencode service restart`. Google's FAQ
+  (https://antigravity.google/docs/faq/) forbids Antigravity credentials in third-party tools, and
+  OpenCode's own Google sign-in is for Ultra only, so Pro is not reachable through OpenCode; Paseo's own
+  `antigravity` provider (`agy acp`) is the supported route (`agy` was not installed here).
+- OpenCode Go, as its documentation says (read, not measured here): $10 a month, a five-hour window
+  (20% of the month), a weekly one (50%, Monday 00:00 UTC) and the monthly one, shared by all Go models; "Use balance" pays only past the limits and is
+  switched only in https://opencode.ai/console/go.
+- Where Go models run and how long prompts are kept was not verified; a private repository was never
+  given to a Go model.
+- LM Studio (Qwen3-Coder 30B MLX, Gemma 4 26B A4B) was not measured: the machine's local inference was
+  in use by another task and Qwen3-Coder was not in the catalogue.
 
-| Case × model | Own tests | Reference tests | Time | Go meters (rolling / weekly / monthly) |
-|---|---|---|---|---|
-| PR #19 (behaviour removal) × GLM-5.3 | 887 tests, 0 failures | 25 of 29; the 4 failures are message wording the brief did not set; 29 of 29 with that suffix left out | 20 min | +36 / +14 / +7 (upper bound: another Go run overlapped) |
-| PR #19 × Qwen3.8 Max | not finished | — | stopped by us at 170 s | +15 / +6 / +3 in those 3 min (no other Go run) |
-| PR #21 (small fix) × GLM-5.3 Flash | 891 tests, 0 failures | 36 of 36 | 11 min | +8 / +3 / +1 |
+**What was removed from the code**
 
-**What we can take into work**
+The routing of OpenCode through the profiles: the refusal of OpenCode's `google/*` route, the Go
+quota hints in `start_check` and in the limit hold, and `scripts/opencode-preflight.ts`. What stayed is
+provider-agnostic: the refusal of a profile on a provider that is off (section 1) and the authentication
+rule of the Claude pick.
 
-- GLM-5.3 Flash for small, clearly specified server fixes with tests, always with a review: it passed
-  every reference test but spread over 12 files where the reference touched 7.
-- GLM-5.3 for medium work where reading the code matters, knowing a run takes about 20 minutes and a
-  visible share of the weekly allowance.
-- Kimi K3.1 Pro as a candidate: it did the Pocket Router task in 18.5 min with 475 tests green, and
-  stopped to ask when the instructions did not allow a way out. Two of its wording changes were
-  rejected in review (see the next list), so it needs the review too. Not enough data for more.
+## 3. Haiku 5.5
 
-**What we cannot take**
+### 3.1 Haiku 5.5 medium on the task Sonnet 5.5 high did (strings of a private Android app, 2026-12-19)
 
-- Qwen3.8 Max as a default or for a long run: it burned the 5-hour window at about 5% a minute in
-  this agent loop (an extrapolation from 3 minutes: a 20-minute run is more than the whole window).
-  Only a short, single task after reading the meters.
-- Any automatic routing to Go models: no cell has more than one run, and none was checked on a task
-  where a model must stop and ask.
-- The Pocket Router head-to-head of Kimi against Sonnet: both agents worked in one directory, so
-  the diff is a mix and nothing can be attributed. Run such a comparison in one `git worktree` per
-  agent, from the same base, builds one after another.
-- Anything that needs "Use balance": the API does not show that switch, so the guard was the Go
-  meters (start only below 60%, stop at 85%). Keep it off in the Console.
-
-**Limits that surprised us (so we do not repeat the mistake)**
-
-- All Go sessions of one account share the same five-hour window, so a second session's run changes
-  the first one's numbers. Read the meters before and after, and never attribute a number to a model
-  when another Go run overlapped it.
-- Each window has its own `resetsAt` in the meters; read it instead of guessing when a window frees up.
-- A model's cost per minute differs several times between models: measure on a short slice first.
-
-**Haiku 5.5 medium on the task Sonnet 5.5 high did (Pocket Router strings, 2026-12-19)**
-
-Same prompt, same base `518208a`, a clean copy with history only up to the base and no remote, no
+Same prompt, the same base commit, a clean copy with history only up to the base and no remote, no
 branch with the solution. The reference is Sonnet's final result after the independent review.
 
-- Result: 45 new `app_` resources and one reused (reference: 44), 22 Kotlin files, 23 files
+- Result: 45 new string resources and one reused (reference: 44), 22 Kotlin files, 23 files
   +97/−51 (reference 23 files +101/−53). 35 of the 45 texts are word for word the reference's, 6 differ
-  in capitalisation or a few words, 4 differ in key name or wording of the NFC line.
-- Checks (re-run by us without Gradle): the converter check and its tests pass, no `pr_` key with an iOS
-  word is used in main except the deliberate `pr_iphone_and_ipad`, no new text matches the iOS words, the
-  Kotlin diff changes only `R.string` lines. The agent reports `assembleDebug check` green with 475 unit
+  in capitalisation or a few words, 4 differ in key name or in wording.
+- Checks (re-run by us without Gradle): the project's own resource converter check and its tests pass,
+  the checks of the task's acceptance lines hold, the code diff changes only resource references. The agent reports `assembleDebug check` green with 475 unit
   tests. We re-ran `./gradlew --no-daemon assembleDebug check` later: it succeeded, with Gradle finding
   almost every task up to date (the agent's own build), and 0 failures in the 1348 test results on disk.
 - Time: 14.5 min including a wait for a free Gradle slot. Sonnet high took about an hour, of which about
   50 min was waiting for the same slot, so the two times are not comparable.
-- Judgment: it left `pr_iphone_and_ipad` alone and asked the owner about the three decisions, but it
-  changed `pr_app_stores` to "App markets", the kind of meaning change the reviewer rejected in the
+- Judgment: it left that resource alone and asked the owner about the three decisions, but it changed
+  one text naming the app stores to "App markets", the kind of meaning change the reviewer rejected in the
   other agents' version. Its closing line used an obscene word: tone must be checked in a report.
 - Reading: for a mechanical, well specified swap Haiku medium comes close to Sonnet high; where a
   string's meaning has to be judged, a reviewer is still needed. One run, one task. The cost was not
-  measured (see the token numbers in the next block).
+  measured (see 3.2 for tokens and API-equivalent prices).
 
-**The two Paseo Dash cases of section 8 on Haiku 5.5 (medium, high, xhigh) and the crossed Go cells (2026-12-19/20)**
+### 3.2 The two Paseo Dash cases on Haiku 5.5 (medium, high, xhigh), next to the Go models (2026-12-19/20)
 
 Cases A (PR #19) and B (PR #21), the same briefs and base `5c5bbdd`, the same checks for every run
 (own typecheck and suite, then the reference tests laid over the result). Haiku 5.5 runs through Paseo,
@@ -242,8 +142,9 @@ are A: 8 files +56/−113, B: 7 files +38/−16. One run per cell is a signal, n
 - More effort bought nothing: high and xhigh give the same test result as medium, and xhigh widens the
   patch on B and costs two to three and a half times the tokens (next table). Medium is the setting to use.
 - Go meters (rolling / weekly / monthly, upper bound: other Go sessions can overlap): GLM-5.3 on B
-  +14 / +6 / +3, Flash on A +3 / +1 / +1. Flash gave the same class of result for roughly a fifth of the
-  rolling window GLM-5.3 spent.
+  +14 / +6 / +3, Flash on A +3 / +1 / +1. On the same case B, Flash spent +8 of the rolling window
+  against GLM-5.3's +14 for the same result; on A no ratio is given, because GLM-5.3's figure is an upper
+  bound.
 
 Tokens, from the Claude session logs (de-duplicated per message). "New text" is fresh input, cache
 write and output; the rest is cache read. Peak context is the largest single request. The price is the
@@ -261,8 +162,8 @@ $2 / $2.50 / $0.10 / $10). A subscription is not billed per token, so this is a 
 | B × Haiku high | 36 | 4.70 M | 96.0% | 3.2% | 0.81% | 190 K | 165 K | 28 | $0.38 |
 | B × Haiku xhigh | 71 | 13.74 M | 97.5% | 1.8% | 0.74% | 350 K | 262 K | 65 | $1.07 |
 
-- The six Haiku runs of this block used 50.7 M tokens, about $3.87 at API prices; the earlier Pocket
-  Router run (medium) 3.1 M tokens, about $0.32. Most Haiku requests cross 100 K tokens of prompt and so
+- The six Haiku runs of this block used 50.7 M tokens, about $3.87 at API prices; the earlier
+  string task (medium) 3.1 M tokens, about $0.32. Most Haiku requests cross 100 K tokens of prompt and so
   pay the higher tier, which is part of why xhigh costs 2.3 to 3.8 times medium.
 - Go sessions (OpenCode's accounting: input, output and reasoning; cache read): GLM-5.3 on A 247 K and
   20.5 M, on B 253 K and 19.6 M; Flash on B 248 K and 8.1 M, on A 373 K and 9.8 M. Cost to the account:
@@ -279,12 +180,37 @@ $2 / $2.50 / $0.10 / $10). A subscription is not billed per token, so this is a 
   quality. "Better than Go" is not shown (it is a tie on correctness); "as good, cleaner and cheap on
   Claude" is.
 
-**The month's decision and the next**
+## 4. Which model for which task (owner's direction, 2026-12-24) and what is not built
 
-- This month the paid OpenCode Go allowance is used for the candidates above, under the guard.
-- Next: the Claude side may need a cheaper tier. Haiku 5.5 is listed with efforts from `off` to
-  `max` (default medium). The idea is a tier below "clear" in `server/runner/model-policy.ts` for
-  tasks that need no thinking (a rename, a copy edit, a string swap with a test), with Sonnet staying
-  the floor for anything the policy calls clear today. It is not built: first the test below, then
-  a decision.
+The direction: Haiku 5.5 and Sonnet for ordinary tasks, Opus 5.6 for heavy or research tasks (architecture,
+research, audit, security, authentication, several repositories, migration: what the policy already calls
+complex). Haiku at medium effort is for tasks that need no thinking (a rename, a copy edit, a string swap
+with a test), Sonnet for the rest. **Not built:** `server/runner/model-policy.ts` still picks Sonnet for
+"clear" and "localized" work and Opus for "complex"; a Haiku tier below "clear" is the next change, and the
+code wins over this text until it is made. What the measurements support and do not:
 
+- Support: on two closed server tasks and one mechanical string task Haiku medium matched the other models
+  on tests, and high and xhigh added cost, not quality.
+- Do not support: any task where the meaning of a text or the wording of a message has to be judged
+  (it changed one string's meaning and put a slogan in code that was only meant to be proposed), or
+  anything without a check that fails when the work is wrong. Such a start keeps a reviewer.
+- Haiku 5.5 is priced per request by prompt length, and most of its requests here crossed 100 K tokens,
+  so a long session costs more than its token count suggests; keep briefs short and the effort at medium.
+- The share of the owner's subscription limits was not measured (Paseo's usage report is off): read the
+  meter before and after a run with no other Claude session working before relying on any saving.
+- Before the tier is trusted: more cases than three, one of them where the model must stop and ask, and a
+  decision on who reviews the result.
+
+## 5. How the measurements were made (to repeat them)
+
+- One fresh copy of the base tree per run, with one commit and no remote, so the solution is not in the
+  history; the same brief and the same preamble; no network or `gh` for the agent; no commits. The
+  reference diff and its tests are kept out until the run is over, then the reference tests are laid over
+  the result and the typecheck is run again with them.
+- Run the evaluations one after another: four parallel suites made `server/changes-poll.test.ts` hang
+  once (not investigated), the same files passed on a rerun.
+- Tokens come from the Claude session logs (`~/.claude/projects/<working directory>/*.jsonl`),
+  de-duplicated per message id; prices from https://platform.claude.com/docs/en/about-claude/pricing.
+- Never stop a process by a name pattern: stop only the process group the run started. Other sessions
+  use the same tools.
+- The scripts were throwaway and are not kept in this repository.
