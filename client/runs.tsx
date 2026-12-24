@@ -3,7 +3,9 @@ import { useRpc } from "@getpaseo/plugin/client";
 import { ExternalLink, Markdown } from "@getpaseo/plugin/client/ui";
 import { useQuery } from "@tanstack/react-query";
 import { Text, View } from "react-native";
+import { type HealthState, taskHealthRpc, type TokenCounts } from "../shared/health.ts";
 import { taskRunsRpc } from "../shared/views.ts";
+import { syncedAt } from "./live-state.ts";
 import { Button, isWebUrl, REFRESH_MS, Section, type Styles } from "./common.tsx";
 
 /**
@@ -87,6 +89,70 @@ export function EarlierRuns({
           )}
         </View>
       ))}
+    </Section>
+  );
+}
+
+const HEALTH_LABEL: Record<HealthState, string> = {
+  elsewhere: "On another machine",
+  unverified: "Not verified",
+  stale: "Stale: not read",
+  launching: "Starting",
+  failed: "Failed",
+  gone: "Agent gone",
+  permission: "Waits for a permission",
+  question: "Asks a question",
+  child: "Sub-agent at work",
+  check: "Checks running",
+  running_call: "Long call running",
+  quiet: "Quiet",
+  working: "Working",
+  waiting: "Waiting",
+};
+
+const TOKEN_LABEL: [keyof TokenCounts, string][] = [
+  ["input", "input"],
+  ["cached", "cached"],
+  ["output", "output"],
+  ["contextUsed", "context used"],
+  ["contextMax", "context size"],
+  ["costUsd", "USD"],
+];
+
+/**
+ * The run's health in a few lines (server/health.ts), or why the managed queue has not started the
+ * card. A read only: nothing here starts or stops anything.
+ */
+export function RunHealthView({ task, styles }: { task: string; styles: Styles }) {
+  const read = useRpc(taskHealthRpc);
+  const query = useQuery({ queryKey: ["dashboard", "task-health", task], queryFn: () => read({ task }), refetchInterval: REFRESH_MS, enabled: Boolean(task) });
+  const answer = query.data;
+  const run = answer?.run;
+  const error = query.isError ? `Could not read the run's health: ${String(query.error)}` : (answer?.error ?? "");
+  if (!run && !answer?.queue && !error) return null;
+  const when = (iso: string) => syncedAt(iso) || "not known";
+  const tokens = run?.tokens;
+  return (
+    <Section title="Health" styles={styles}>
+      {error ? <Text style={styles.error}>{error}</Text> : null}
+      {/* A failed refresh keeps the last answer: it is said to be old. */}
+      {query.isError && answer ? <Text style={styles.muted}>{`Shown as of ${when(new Date(query.dataUpdatedAt).toISOString())}`}</Text> : null}
+      {answer?.queue ? <Text style={styles.text}>{`Queue: ${answer.queue}`}</Text> : null}
+      {run ? (
+        <View style={{ gap: 2 }}>
+          <Text style={styles.text}>{`${HEALTH_LABEL[run.state]}: ${run.note}`}</Text>
+          <Text style={styles.muted}>{`Last update ${when(run.lastUpdate)}${run.lastUpdateFrom ? ` (${run.lastUpdateFrom})` : ""} · Paseo last answered ${when(run.checkedAt)} · next check ${run.nextCheck ? when(run.nextCheck) : "not scheduled"}`}</Text>
+          <Text style={styles.muted}>{[run.host, run.run, run.attempt ? `attempt ${run.attempt}` : "", run.agentId ? `agent ${run.agentId.slice(0, 8)}` : ""].filter(Boolean).join(" · ")}</Text>
+          {tokens ? <Text style={styles.muted}>{`Reported usage: ${TOKEN_LABEL.filter(([key]) => tokens[key] !== undefined).map(([key, label]) => `${label} ${tokens[key]!.toLocaleString()}`).join(" · ")}`}</Text> : null}
+          {run.monitorError ? <Text style={styles.text}>{`Reading its agent fails: ${run.monitorError}. Nothing is stopped or restarted because of it.`}</Text> : null}
+          {run.recovery.map((line) => (
+            <Text key={line} style={styles.text}>{`Pending: ${line}`}</Text>
+          ))}
+          {run.events.map((event, i) => (
+            <Text key={`${i}:${event.at}`} style={styles.muted} numberOfLines={2}>{`${when(event.at)} ${event.text}`}</Text>
+          ))}
+        </View>
+      ) : null}
     </Section>
   );
 }

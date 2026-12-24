@@ -51,7 +51,7 @@ function goneNext(dashboard: Dashboard, task: Task): { next: string } | undefine
   return step ? { next: step.next } : undefined;
 }
 
-function locate(dashboard: Dashboard, id: string) {
+export function locate(dashboard: Dashboard, id: string) {
   for (const entry of dashboard.spaces.values()) {
     const loaded = entry.sync.plan.entities.get(id.trim().toUpperCase());
     if (loaded) return { entry, loaded };

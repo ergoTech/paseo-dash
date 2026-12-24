@@ -1,8 +1,10 @@
 import type { PaseoApi } from "../paseo.ts";
 import type { PluginLifecycleRegistration } from "@getpaseo/plugin/server";
 import { onHook } from "../hooks.ts";
+import { redactSecrets } from "../agent-tools/redact.ts";
 import type { Activity, RunRecord, RunStore, WaitingKind } from "../runner/runs.ts";
 import { stopUnresolved } from "../runner/stop.ts";
+import type { TokenCounts } from "../../shared/health.ts";
 
 /**
  * What this machine's task agents are doing (05-architecture.md, Tracking progress: 1. Paseo
@@ -43,6 +45,40 @@ export interface TrackerOptions {
 }
 
 const LAST_MESSAGE_CHARS = 600;
+const RECONCILE_MS = 180_000;
+/** Changes kept per run for the health read, the newest. */
+export const RUN_EVENTS = 8;
+
+/** What this Mac last heard about a run's agent. In memory only: after a reload nothing is known until read. */
+export interface RunSignal {
+  /** When Paseo last answered about the agent, by a snapshot or a hook (ms). */
+  okAt?: number;
+  /** When its last hook arrived (ms). */
+  hookAt?: number;
+  /** Why the reads fail now; absent once one succeeds. */
+  error?: string;
+  /** The usage counters the latest snapshot reported; absent when it reported none. */
+  tokens?: TokenCounts;
+}
+
+/** Only the counters Paseo reported, each a plain count: a missing one is not zero. */
+export function tokensOf(usage: unknown): TokenCounts | undefined {
+  const source = (usage ?? {}) as Record<string, unknown>;
+  const names = [
+    ["input", "inputTokens"],
+    ["cached", "cachedInputTokens"],
+    ["output", "outputTokens"],
+    ["contextUsed", "contextWindowUsedTokens"],
+    ["contextMax", "contextWindowMaxTokens"],
+    ["costUsd", "totalCostUsd"],
+  ] as const;
+  const found: TokenCounts = {};
+  for (const [name, key] of names) {
+    const value = source[key];
+    if (typeof value === "number" && Number.isFinite(value) && value >= 0) found[name] = value;
+  }
+  return Object.keys(found).length ? found : undefined;
+}
 const WAITING_FOR_CHARS = 200;
 
 type PermissionRequest = {
@@ -91,7 +127,8 @@ export function describeRequest(request: PermissionRequest): string {
     [request.name, said].filter(Boolean).join(": ") ||
     [request.kind, request.name].filter(Boolean).join(" ") ||
     "a permission";
-  const flat = text.replace(/\s+/g, " ").trim();
+  // Redacted before the cut, so no half of a token is left for a later reader's redaction to miss.
+  const flat = redactSecrets(text).text.replace(/\s+/g, " ").trim();
   return flat.length <= WAITING_FOR_CHARS ? flat : `${flat.slice(0, WAITING_FOR_CHARS - 1)}…`;
 }
 
@@ -153,6 +190,10 @@ export class Tracker {
   private reconciling = false;
   /** Hook events per run, so a reconcile pass never writes an older snapshot over a newer hook. */
   private readonly hookCount = new Map<string, number>();
+  readonly signals = new Map<string, RunSignal>();
+  private readonly events = new Map<string, { at: number; text: string }[]>();
+  /** When the timer last ran a pass; 0 while it is not running. */
+  private tickAt = 0;
 
   constructor(options: TrackerOptions) {
     this.options = options;
@@ -167,12 +208,50 @@ export class Tracker {
   }
 
   private set(run: RunRecord, activity: Activity, extra: Extra = {}): void {
+    if (run.activity !== activity) this.note(run.run_id, `${run.activity} → ${activity}`);
     this.options.runs()?.setActivity(run, activity, this.stamp(), extra);
+  }
+
+  private time(): number {
+    return (this.options.now ?? (() => new Date()))().getTime();
+  }
+
+  private note(runId: string, text: string): void {
+    const events = [...(this.events.get(runId) ?? []), { at: this.time(), text }];
+    this.events.set(runId, events.slice(-RUN_EVENTS));
+  }
+
+  eventsOf(runId: string): { at: number; text: string }[] {
+    return this.events.get(runId) ?? [];
+  }
+
+  /** Paseo answered about the run's agent. */
+  private heard(runId: string, more: Partial<RunSignal> = {}): void {
+    const { error, ...known } = this.signals.get(runId) ?? {};
+    if (error) this.note(runId, "its agent is read again");
+    this.signals.set(runId, { ...known, ...more, okAt: this.time() });
+  }
+
+  /** A read failed: recorded and no more. Nothing is stopped, started or changed on it. */
+  private unheard(runId: string, error: string): void {
+    const known = this.signals.get(runId) ?? {};
+    if (!known.error) this.note(runId, `reading its agent failed: ${error}`);
+    this.signals.set(runId, { ...known, error });
+  }
+
+  /** When the next pass reads this run's agent; undefined when none is planned. */
+  nextCheckAt(run: RunRecord, now = this.time()): number | undefined {
+    if (!this.tickAt || !run.agentId) return undefined;
+    const read = run.activity !== "stopped" && run.activity !== "launching" && this.options.isLive?.(run) !== false;
+    const next = this.tickAt + (this.options.reconcileEveryMs ?? RECONCILE_MS);
+    // A time already past means a pass is stuck: none is promised.
+    return (read || stopUnresolved(run)) && next >= now ? next : undefined;
   }
 
   /** A hook's change: counted, so a reconcile pass that read before it does not undo it. */
   private hooked(run: RunRecord, activity: Activity, extra: Extra = {}): void {
     this.hookCount.set(run.run_id, (this.hookCount.get(run.run_id) ?? 0) + 1);
+    this.heard(run.run_id, { hookAt: this.time() });
     this.set(run, activity, extra);
   }
 
@@ -263,6 +342,7 @@ export class Tracker {
     const seen = this.hookCount.get(run.run_id) ?? 0;
     const refreshed = await paseo.agents.ref(run.agentId).refresh();
     if (!refreshed || (this.hookCount.get(run.run_id) ?? 0) !== seen || run.activity !== "stopped") return;
+    this.heard(run.run_id);
     const next = activityOf(refreshed.agent as AgentSnapshot);
     if (next.activity === "stopped") return;
     this.set(run, next.activity, { waitingFor: next.waitingFor, waitingKind: next.waitingKind, ...(next.error ? { error: next.error } : {}) });
@@ -336,8 +416,16 @@ export class Tracker {
         }
         const seen = this.hookCount.get(run.run_id) ?? 0;
         try {
-          const refreshed = await paseo.agents.ref(run.agentId).refresh();
+          // try/catch, not .catch(): the pass must not take another tick to apply a snapshot.
+          let refreshed;
+          try {
+            refreshed = await paseo.agents.ref(run.agentId).refresh();
+          } catch (error) {
+            this.unheard(run.run_id, (error as Error).message);
+            throw error;
+          }
           if ((this.hookCount.get(run.run_id) ?? 0) !== seen) continue;
+          this.heard(run.run_id, { tokens: tokensOf((refreshed?.agent as { lastUsage?: unknown } | undefined)?.lastUsage) });
           if (!refreshed) {
             this.set(run, "stopped");
             continue;
@@ -356,6 +444,11 @@ export class Tracker {
         } catch (error) {
           this.log(`reconcile ${run.run_id}: ${(error as Error).message}`);
         }
+      }
+      for (const runId of [...this.signals.keys(), ...this.events.keys()]) {
+        if (store.runs.has(runId)) continue;
+        this.signals.delete(runId);
+        this.events.delete(runId);
       }
       this.options.onReconciled?.();
     } finally {
@@ -376,12 +469,18 @@ export class Tracker {
   start(): void {
     if (this.timer) return;
     void this.reconcile().catch(() => undefined);
-    this.timer = setInterval(() => void this.reconcile().catch(() => undefined), this.options.reconcileEveryMs ?? 180_000);
+    this.tickAt = this.time();
+    this.timer = setInterval(() => {
+      // A tick during a pass that still runs reads nothing.
+      if (!this.reconciling) this.tickAt = this.time();
+      void this.reconcile().catch(() => undefined);
+    }, this.options.reconcileEveryMs ?? RECONCILE_MS);
     this.timer.unref?.();
   }
 
   stop(): void {
     if (this.timer) clearInterval(this.timer);
     this.timer = undefined;
+    this.tickAt = 0;
   }
 }

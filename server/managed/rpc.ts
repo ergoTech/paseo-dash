@@ -5,6 +5,7 @@ import { loadProfiles, nextStart } from "../api/batch.ts";
 import { planStart } from "../api/reads.ts";
 import type { WriteContext } from "../api/writes.ts";
 import type { Dashboard } from "../dashboard.ts";
+import type { SpaceEntry } from "../api/resolve.ts";
 import { type Planned, planQueue, startable } from "./plan.ts";
 
 /**
@@ -60,6 +61,25 @@ function holdOf(dashboard: Dashboard, space: string, project: string, used: numb
   if (autopilot.running >= autopilot.max_running) return `all ${autopilot.max_running} places of this Mac are at work (Settings → Autopilot); the next start waits for one`;
   if (used >= max) return `the limit of ${max} starts in ${QUEUE_WINDOW_HOURS} hours is reached; the next is free ${nextFree}`;
   return "";
+}
+
+/**
+ * Why the managed queue has not started a card that has no run: what holds its project's queue, else
+ * what it would do with the card. "" when the queue is off or the card is none of its open ones.
+ */
+export function queueReason(ctx: WriteContext, space: SpaceEntry, task: Task): string {
+  const { dashboard } = ctx;
+  const key = space.record.key;
+  const policy = task.project && dashboard.queue ? dashboard.queue.store.policy(key, task.project) : undefined;
+  if (!policy?.enabled) return "";
+  const card = planQueue(ctx, space, { project: task.project!, labels: policy.labels }, dashboard.queue!.notesOf(key)).find((c) => c.id === task.id);
+  if (!card) return "";
+  const used = dashboard.queue!.store.used(key, task.project!);
+  const oldest = used.at(-1)?.at;
+  const nextFree = oldest ? `at ${new Date(Date.parse(oldest) + QUEUE_WINDOW_HOURS * 3_600_000).toISOString()}` : "";
+  // The usage floor of the default provider, only while its last reading is fresh.
+  const hold = holdOf(dashboard, key, task.project!, used.length, policy.max_starts, nextFree) || (dashboard.autopilot?.freshFloorHold() ?? "");
+  return [hold, `${card.action.replace(/_/g, " ")}: ${card.reason}`].filter(Boolean).join("; ");
 }
 
 const GROUP: Record<QueueAction, number> = { next: 0, queued: 0, read_first: 0, after_dependency: 1, needs_owner: 2, duplicate: 2 };

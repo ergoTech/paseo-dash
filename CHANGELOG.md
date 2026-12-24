@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Run health on the task screen (JOBBY-T9BD5)
+
+- A "Health" section says what this Mac can tell about a task's run: working, a long call running, a
+  sub-agent at work, checks running, a permission or a question, quiet, stale, agent gone, failed,
+  another machine's run, or not verified yet after a reload.
+- With it: the last update, when Paseo last answered, the next planned read, the run and attempt, what
+  is still pending, the usage counters Paseo reported, and the last 8 changes seen since the plugin
+  started. Diagnostic text is redacted.
+- For a card without a run on a project whose managed queue is on, it says why the queue waits.
+- It only reads: a failing read is shown and stops or restarts nothing. New screen RPC `task.health`,
+  not described to God Mode.
+
 ### A release warns about agents this Mac could not identify (JOBBY-2D793)
 
 - `release_task` and its confirmation no longer promise that the agent stops. An agent this Mac knows is
