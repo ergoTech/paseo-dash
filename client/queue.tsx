@@ -1,8 +1,9 @@
+import type { RpcInput } from "@getpaseo/plugin";
 import type { PluginScreenProps } from "@getpaseo/plugin/client";
 import { useRpc } from "@getpaseo/plugin/client";
 import { Modal, useToast } from "@getpaseo/plugin/client/ui";
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Text, View } from "react-native";
 import { autopilotReadRpc, autopilotSetRpc, tasksNextRpc, tasksStartReadyRpc, uiTasksManualRpc } from "../shared/ui.ts";
 import { CANDIDATE_GROUPS, startCandidatesRpc } from "../shared/api.ts";
@@ -18,32 +19,83 @@ type Theme = PluginScreenProps["theme"];
  * tasks" of a feature, and the cautious autopilot of one task or one project (server/autopilot.ts).
  */
 
-/** "Start next": the first task ready to start from this Mac, through the ordinary start confirmation. */
-export function StartNextButton({ space, styles, theme }: { space?: string; styles: Styles; theme: Theme }) {
+/** The Tasks tab's filters as "Start next" sends them, and the status its list shows. */
+export interface StartSelection {
+  status?: RpcInput<typeof tasksNextRpc>["status"];
+  /** The status in effect: the picked one, else the server's default. */
+  shownStatus: string;
+  mine: boolean;
+  label: string;
+  query: string;
+}
+
+/** Statuses whose list can hold a task ready to start: only a todo task is. */
+const STARTABLE_STATUSES = new Set(["open", "todo", "all"]);
+
+/**
+ * "Start next": the first task ready to start from this Mac, through the ordinary start confirmation.
+ * With a `selection`, the first of the tasks it lists. An answer asked for other filters is dropped.
+ */
+export function StartNextButton({ space, selection, styles, theme }: { space?: string; selection?: StartSelection; styles: Styles; theme: Theme }) {
   const next = useRpc(tasksNextRpc);
   const toast = useToast();
   const show = useShow();
-  const [task, setTask] = useState("");
+  const input: RpcInput<typeof tasksNextRpc> = {
+    space: space || undefined,
+    status: selection?.status,
+    mine: selection?.mine || undefined,
+    label: selection?.label || undefined,
+    query: selection?.query.trim() || undefined,
+  };
+  const key = JSON.stringify(input);
+  const scope = selection
+    ? [space || "all spaces", `status ${selection.shownStatus.replace("_", " ")}`, selection.mine ? "Mine" : "", selection.label ? `label ${selection.label}` : "", input.query ? `matching «${input.query}»` : ""].filter(Boolean).join(" · ")
+    : "";
+  const blocked = selection && !STARTABLE_STATUSES.has(selection.shownStatus) ? `Start next takes only todo tasks, and this list shows ${selection.shownStatus.replace("_", " ")}. Pick open, todo or all.` : "";
+  const [picked, setPicked] = useState<{ task: string; title: string; key: string }>();
   const [busy, setBusy] = useState(false);
+  // Counts the filters' changes: an answer counts only if none happened since it was asked, also when
+  // they were changed back.
+  const generation = useRef(0);
+  useEffect(() => {
+    generation.current += 1;
+    setPicked(undefined);
+    setBusy(false);
+  }, [key]);
   const ask = async () => {
+    const asked = generation.current;
     setBusy(true);
     try {
-      const answer = await next({ space: space || undefined });
+      const answer = await next(input);
+      if (asked !== generation.current) return;
       if (answer.error) toast.show(answer.error);
       else {
         if (answer.passed_over) toast.show(answer.passed_over);
-        setTask(answer.task);
+        setPicked({ task: answer.task, title: answer.title, key });
       }
     } catch (failure) {
-      toast.error(`Could not read the next task: ${String((failure as Error)?.message ?? failure)}`);
+      if (asked === generation.current) toast.error(`Could not read the next task: ${String((failure as Error)?.message ?? failure)}`);
     } finally {
-      setBusy(false);
+      if (asked === generation.current) setBusy(false);
     }
   };
+  const current = picked?.key === key ? picked : undefined;
   return (
     <>
-      <Button label={busy ? "Finding…" : "Start next"} disabled={busy} onPress={() => void ask()} styles={styles} />
-      {task ? <StartDialog task={task} open onClose={() => setTask("")} onOpenTask={(id) => show.task(id, { title: id })} styles={styles} theme={theme} /> : null}
+      <Button label={busy ? "Finding…" : "Start next"} disabled={busy || Boolean(blocked)} onPress={() => void ask()} styles={styles} />
+      {blocked ? <Text style={[styles.muted, { flex: 1 }]}>{blocked}</Text> : null}
+      {current ? (
+        <StartDialog
+          task={current.task}
+          title={current.title}
+          note={scope ? `Start next picked ${current.task} from: ${scope}` : undefined}
+          open
+          onClose={() => setPicked(undefined)}
+          onOpenTask={(id) => show.task(id, { title: id })}
+          styles={styles}
+          theme={theme}
+        />
+      ) : null}
     </>
   );
 }

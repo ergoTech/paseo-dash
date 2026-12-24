@@ -94,7 +94,7 @@ test("every automatic path leaves a manual-only task and says why", async () => 
     assert.equal(flagged.ok, false);
     assert.match(flagged.error, /kept manual only.*turn Manual only off/i);
 
-    const next = nextTask(s.ctx, { space: "TST" });
+    const next = await nextTask(s.ctx, { space: "TST" });
     assert.notEqual(next.task, made.id);
     assert.match(next.passed_over + next.error, new RegExp(`${made.id}.*kept manual only`));
 

@@ -103,7 +103,7 @@ test("Start next is the first task ready from this Mac; Start ready tasks starts
   const s = await setup({ profiles: [PROFILE] });
   try {
     // TST-ST001 is in site, which this Mac does not map; TST-FX001 is first by its release's due day.
-    assert.deepEqual(nextTask(s.ctx, {}), { task: "TST-FX001", title: "Fix flaky login test", space: "TST", passed_over: "", error: "" });
+    assert.deepEqual(await nextTask(s.ctx, {}), { task: "TST-FX001", title: "Fix flaky login test", space: "TST", passed_over: "", error: "" });
     // Only the tasks the confirmation named, and only with instructions seen as they are now.
     await see(s, "TST-TASK1");
     const answer = await startReady(s.ctx, { feature: "TST-FEAT0", tasks: ["TST-TASK1", "TST-TASK2"] });
