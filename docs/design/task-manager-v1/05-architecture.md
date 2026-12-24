@@ -658,7 +658,8 @@ agent ends as stopped, not failed.
   picked one and the profile's and above this Mac's default. A policy model Paseo does not list here
   leaves the provider's default model and the efforts below the policy, and the model text says so.
   The confirmation shows the model with why it was picked and offers chips for the policy's models,
-  the provider's default and this Mac's agent profiles; a pick asks the daemon again (efforts are the
+  Haiku 5.5 (`OFFERED_MODELS`: a model a person may pick for work that needs no thinking, never picked
+  by the policy, shown only where Paseo lists it), the provider's default and this Mac's agent profiles; a pick asks the daemon again (efforts are the
   model's own) and the start sends only the profile and model picked, so its `profile` fact (which
   now ends with `; model …` for God Mode's read-back) must match the one shown. Settings → Autopilot
   turns the policy off (`start.auto_model`, on when absent). Paseo's usage report names windows by

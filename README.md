@@ -197,6 +197,9 @@ For one hard local task you can ask ChatGPT to start it with `consult: manual`: 
   pull request; it changes nothing in `~/.paseo`, Claude Code's settings or any profile. A started
   pilot run is an ordinary run: `release_task` stops it.
 
+Where each model rule lives, and the measurements behind the model choice (the OpenCode Go trial that was
+dropped, and Haiku 5.5 on closed tasks), are in [docs/model-routing.md](docs/model-routing.md).
+
 ChatGPT is told to file project work, asked by voice too, as a task with a short brief and concrete
 acceptance lines unless you ask for a chat. A profile you name goes with the task; otherwise the
 task's or the space's profile applies, else this Mac's model pick or defaults. A separate chat gets no

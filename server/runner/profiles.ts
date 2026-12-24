@@ -1,5 +1,5 @@
 import type { PaseoApi } from "../paseo.ts";
-import { POLICY_PROVIDER, type PolicyPick, TIER_SETTINGS } from "./model-policy.ts";
+import { OFFERED_MODELS, POLICY_PROVIDER, type PolicyPick, TIER_SETTINGS } from "./model-policy.ts";
 
 /**
  * Agent settings for a start (05-architecture.md, What a start sends): the task's profile, else the
@@ -108,7 +108,7 @@ export interface MacMode {
 const MAC_DEFAULT = "this Mac's default";
 
 export class Profiles {
-  private cached: { at: number; profiles: AgentProfile[]; firstProvider: string | undefined } | undefined;
+  private cached: { at: number; profiles: AgentProfile[]; firstProvider: string | undefined; providers: Map<string, string | null> | undefined } | undefined;
   private readonly now: () => number;
   private readonly models = new Map<string, { at: number; models: ModelEntry[] }>();
   private snapshot: { at: number; entries: { provider: string; status: string; defaultModeId?: string | null; modes?: { id: string; label: string; colorTier?: string }[] }[] } | undefined;
@@ -124,7 +124,7 @@ export class Profiles {
     this.snapshot = undefined;
   }
 
-  async load(paseo: PaseoApi): Promise<{ profiles: AgentProfile[]; firstProvider: string | undefined }> {
+  async load(paseo: PaseoApi): Promise<{ profiles: AgentProfile[]; firstProvider: string | undefined; providers: Map<string, string | null> | undefined }> {
     if (this.cached && this.now() - this.cached.at < CACHE_MS) return this.cached;
     const { config } = await paseo.config.get();
     const raw = (config as { agentProfiles?: unknown }).agentProfiles;
@@ -147,7 +147,9 @@ export class Profiles {
     }
     const available = await paseo.providers.listAvailable();
     const firstProvider = available.providers?.find((p) => p.available)?.provider;
-    this.cached = { at: this.now(), profiles, firstProvider };
+    // Provider → null when available, else why not; undefined when Paseo listed none (nothing is judged then).
+    const providers = available.providers?.length ? new Map(available.providers.map((p) => [p.provider, p.available ? null : (p.error ?? "unavailable")] as const)) : undefined;
+    this.cached = { at: this.now(), profiles, firstProvider, providers };
     return this.cached;
   }
 
@@ -234,6 +236,21 @@ export class Profiles {
     };
   }
 
+  /**
+   * Why a profile's provider cannot start an agent here, or undefined when it can: Paseo lists it as
+   * unavailable, or does not list it at all (a disabled provider is not listed). Said before any
+   * model is read, so a profile on a provider that is off never reads as a start that will work, and
+   * never falls back to another provider or model.
+   */
+  private async unavailable(paseo: PaseoApi, provider: string): Promise<string | undefined> {
+    const { providers } = await this.load(paseo);
+    if (!providers) return undefined;
+    const why = providers.get(provider);
+    if (why === null) return undefined;
+    const reason = why === undefined ? "Paseo does not list it among the enabled providers" : `Paseo lists it as unavailable: ${why}`;
+    return `The provider «${provider}» is not available on this Mac (${reason}). Enable or fix it in Paseo's Settings → Providers. Nothing was started; no other provider or model was used instead.`;
+  }
+
   /** The provider's models, read again after a minute. */
   private async listModels(paseo: PaseoApi, provider: string): Promise<ModelEntry[]> {
     const cached = this.models.get(provider);
@@ -258,6 +275,8 @@ export class Profiles {
     modelWanted: { asked?: string; policy?: PolicyPick } = {},
     profiles: string[] = [],
   ): Promise<ProfileChoice> {
+    const gone = await this.unavailable(paseo, profile.provider);
+    if (gone) return { ok: false, error: gone };
     const picked = await this.model(paseo, profile, modelWanted);
     if ("error" in picked) return { ok: false, error: picked.error };
     const { id: model, models } = picked;
@@ -311,9 +330,11 @@ export class Profiles {
       const label = listedAs(id)?.label;
       return label && label !== id ? `${label} (${id}, ${where})` : `${id} (${where})`;
     };
-    // Few chips, not the provider's whole catalogue: what the policy picks from, the default and the chosen one.
+    // Few chips, not the provider's whole catalogue: what the policy picks from, the models offered as a
+    // choice beside it (Haiku), the default and the chosen one.
     const options = (chosen: string): ModelOption[] => {
-      const ids = [...new Set([chosen, ...(profile.provider === POLICY_PROVIDER ? Object.values(TIER_SETTINGS).map((tier) => tier.model) : []), fallback?.id])];
+      const policyModels = profile.provider === POLICY_PROVIDER ? [...Object.values(TIER_SETTINGS).map((tier) => tier.model), ...OFFERED_MODELS] : [];
+      const ids = [...new Set([chosen, ...policyModels, fallback?.id])];
       return ids.flatMap((id) => {
         const entry = id ? (id === chosen || id === fallback?.id ? listedAs(id) : entryOf(id)) : undefined;
         return entry ? [{ id: entry.id, label: entry.label || entry.id }] : [];

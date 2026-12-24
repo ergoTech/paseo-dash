@@ -42,6 +42,19 @@
 - A machine with an older Paseo Dash does not read the field and may still start the task; it keeps the
   line when it edits the card.
 
+### A start on a provider that is off, the authentication rule, and Haiku as a choice
+
+- A start on a profile whose provider is off or unavailable in Paseo is refused with the reason and
+  "Settings → Providers"; before, `start_check` read as fine and the start failed later. No other
+  provider or model is used instead. (If Paseo lists no providers at all, nothing is judged.)
+- The Claude pick treats a title or label naming authentication as a complex task (Opus, high effort).
+  Authorization and passkeys are not matched.
+- The start confirmation offers Haiku 5.5 as a model chip beside Sonnet and Opus, where Paseo lists it, so a
+  person can pick it for work that needs no thinking. The task's pick is unchanged: the policy still
+  never chooses Haiku, and a picked model takes the effort by the usual rule.
+- New `docs/model-routing.md`: where each model rule lives, and the measurements of the OpenCode Go trial
+  (dropped, nothing of it is in the code) and of Haiku 5.5 on closed tasks.
+
 ### The model pick moves to Claude 5.6
 
 - Where no profile, model or effort says otherwise, a start now picks `claude-sonnet-5-6` (medium or

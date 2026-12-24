@@ -8,12 +8,15 @@ import { openQuestion } from "../auto-start.ts";
  * - localized: more lines or a longer brief, nothing uncertain or risky → Sonnet 5.6, effort high;
  * - complex: no acceptance criteria, an open question in the brief, many acceptance lines, or a title
  *   or label naming uncertain or risky work (architecture, more than one repository, migration,
- *   security, research or a spike, audit, rewrite, concurrency) → Opus 5.6, effort high.
+ *   security, authentication, research or a spike, audit, rewrite, concurrency) → Opus 5.6, effort high.
  *
  * Risk words count only in the title and labels: briefs cite their sources ("per the research of
  * ERG-X", `05-architecture.md`, "no DB migrations"), which a word search cannot tell from the work
  * itself (on the real plans it was tried on, words in briefs sent most tasks to Opus).
  * A long, detailed brief is a clearer task, not a riskier one.
+ *
+ * Haiku is never picked by the policy: it is offered beside these as a choice (OFFERED_MODELS), for
+ * work that needs no thinking, because a person or a profile may start on it.
  *
  * It reads only what every task already has (title, brief, acceptance, labels), so tasks written
  * before it get a choice without any new field. It is deterministic and says why it chose, in words
@@ -33,6 +36,16 @@ export const TIER_SETTINGS: Record<Tier, { model: string; effort: string }> = {
   localized: { model: "claude-sonnet-5-6", effort: "high" },
   complex: { model: "claude-opus-5-6", effort: "high" },
 };
+
+/**
+ * Models a start offers as a choice beside the policy's (the model chips of the dashboard's start confirmation),
+ * which the policy itself never picks (the owner's direction of 2026-12-24, docs/model-routing.md):
+ * Haiku 5.5 for work that needs no thinking (a rename, a copy edit, a string swap with a test). Picked,
+ * it takes the effort by the usual rule (the person's, the profile's, this Mac's default, else the
+ * model's own default: medium); the measurements say medium is enough. A chip is shown only when Paseo
+ * lists the model for the provider here.
+ */
+export const OFFERED_MODELS: readonly string[] = ["claude-haiku-5-5"];
 
 /** What a task says of itself; all of it is in every task file, old or new. */
 export interface TaskSignals {
@@ -67,6 +80,8 @@ const RISKY: [RegExp, string][] = [
   [/migrat|міграц|миграц/i, "a migration"],
   [/security|vulnerab|безпек|вразлив|безопасн|уязвим/i, "security"],
   [/research|investigat|\bspike|дослід|исследов|спайк/i, "research"],
+  // Authentication work (the owner's rule, 2026-12-19). Not "authorization": it also names file and API access.
+  [/authenticat|\boauth\b|автентифікац|аутентифікац|аутентификац/i, "authentication"],
   [/audit|аудит/i, "an audit"],
   [/\brewrite|redesign|переписа|перепроєкт|перепроект/i, "a rewrite"],
   [/race condition|concurren|deadlock|конкурентн/i, "concurrency"],
