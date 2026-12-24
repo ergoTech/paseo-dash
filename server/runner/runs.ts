@@ -141,6 +141,13 @@ const runSchema = z.object({
    * decide whether it still holds (server/needs.ts).
    */
   waitingOn: z.object({ kind: z.enum(["ci", "review", "subagent", "user"]), note: z.string().optional(), at: z.string() }).optional(),
+  /**
+   * The acceptance lines this run's agent reported done, each with the commit its checkout was at
+   * (absent when unknown or with uncommitted changes): the agent's assertion, not a check.
+   */
+  claims: z.array(z.object({ line: z.string(), at: z.string(), sha: z.string().optional() })).optional().catch(undefined),
+  /** The commit the run's checkout was at when its agent left the handoff with this time. */
+  handoffSha: z.object({ at: z.string(), sha: z.string() }).optional().catch(undefined),
   /** The checkouts the run's sub-agents worked in, kept past their agents: their PR/MRs are the card's (tracker/card-prs.ts). */
   subCheckouts: z.array(subCheckoutSchema).optional(),
   /** The run had more sub-agents than are followed. */

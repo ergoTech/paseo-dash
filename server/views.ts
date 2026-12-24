@@ -201,7 +201,15 @@ export function taskView(dashboard: Dashboard, input: RpcInput<typeof taskViewRp
         }
       : null,
     pr: pr ? { text: pr, url: prUrl, note: ownSeen?.note ?? "" } : null,
-    handoff: loaded.handoff ? { run: loaded.handoff.run_id, at: loaded.handoff.at, text: loaded.handoff.text } : null,
+    handoff: loaded.handoff
+      ? {
+          run: loaded.handoff.run_id,
+          at: loaded.handoff.at,
+          text: loaded.handoff.text,
+          ...(run?.run_id === loaded.handoff.run_id && run.handoffSha?.at === loaded.handoff.at ? { revision: run.handoffSha.sha } : {}),
+        }
+      : null,
+    ...(run?.claims?.length ? { claims: run.claims.map((claim) => ({ line: claim.line, at: claim.at, sha: claim.sha ?? "" })) } : {}),
     clarifications: loaded.clarifications ?? "",
     instructions_hash: hashText(taskInstructions(loaded.brief, loaded.acceptance.map((a) => a.text), loaded.handoff?.text, loaded.clarifications)),
     merged: dashboard.owner ? dashboard.merged.peekTask({ sync: entry.sync, mapping: entry.record.mapping }, task) : [],

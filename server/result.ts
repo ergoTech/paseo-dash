@@ -11,6 +11,7 @@ import { type CommandRunner, forgeOf, systemCommand } from "./tracker/forge.ts";
 import { prDetails } from "./tracker/details.ts";
 import { stoppedReading } from "./reconcile/stopped.ts";
 import { cardPrsView, partialText } from "./tracker/card-prs.ts";
+import { trelloCard } from "./reconcile/steps.ts";
 
 /**
  * Reviewing a task's result from the task screen (04-ux.md, Review and close): what its PR/MR holds
@@ -62,11 +63,30 @@ async function readResult(ctx: WriteContext, asked: string, run: CommandRunner):
   if (!found.ok) return { result: answer({ error: found.error }) };
   const { entity: task, space } = found.value;
   const spreading = ctx.dashboard.cards.within(space, task, SPREAD_WAIT_MS);
+  let own: NonNullable<TaskResult["revisions"]>[number] | undefined;
   /** The card's PR/MRs of every repository go with every answer about the task, its own unread or not. */
   const all = async (fields: Partial<TaskResult>) => {
     await spreading;
-    const prs = cardPrsView(ctx.dashboard.cards.latest(space, task));
-    return answer({ ...fields, ...(prs ? { prs } : {}) });
+    const reading = ctx.dashboard.cards.latest(space, task);
+    // Past the wait `latest` is an older reading, and one the forge did not fully answer (`unread`)
+    // keeps entries from earlier ones: shown, never as current. `blind` gaps are permanent and said by
+    // `unread` below, not by this.
+    const stale = ctx.dashboard.cards.wants(space, task) && (!ctx.dashboard.cards.fresh(space, task) || Boolean(reading?.unread.length));
+    const prs = cardPrsView(reading);
+    const revisions = new Map<string, NonNullable<TaskResult["revisions"]>[number]>(
+      (reading?.prs ?? []).map((pr) => [pr.url, { pr: pr.name, url: pr.url, sha: pr.headSha, state: pr.state, checks: pr.checks?.state ?? "", review: pr.review, merged_at: pr.mergedAt }]),
+    );
+    // The PR/MR just read is newer than the card's cached reading of it.
+    if (own) revisions.set(own.url, own);
+    return answer({
+      ...fields,
+      ...(prs ? { prs } : {}),
+      ...(revisions.size ? { revisions: [...revisions.values()] } : {}),
+      stale,
+      unread: !ctx.dashboard.cards.wants(space, task) ? "" : !reading ? "the card's PR/MRs in the space's repositories are not read yet" : (reading.unread[0] ?? reading.blind[0] ?? ""),
+      no_checks_ok: Boolean(ctx.dashboard.reconciler.rule(space, task)?.no_checks_ok),
+      qa: { expected: Boolean(task.delivery || task.qa_cards || trelloCard(task)), at: task.delivery?.qa_at ?? "" },
+    });
   };
   // A card whose agent is gone may not have been read yet: ask before saying there is no PR/MR.
   if (!resultUrl(ctx, task) && ctx.dashboard.reconciler.stoppedHold(space, task, ctx.host ?? localHost())) await ctx.dashboard.reconciler.readNow(space, task, GONE_WAIT_MS);
@@ -81,6 +101,8 @@ async function readResult(ctx: WriteContext, asked: string, run: CommandRunner):
   try {
     const details = await prDetails(root, project.remote, url, run);
     const { changes, checks, review, merge: _merge, merged_at: _at, merge_sha: _sha, head_sha: _head, created_at: _created, fork: _fork, verified: _verified, ...pr } = details;
+    const state = checks ? (checks.state === "passing" && !_verified ? "none" : checks.state) : "";
+    own = { pr: pr.label, url: pr.url, sha: _head, state: pr.state, checks: state, review, merged_at: _at };
     return { task, forge, result: await all({ pr, changes, checks, review }) };
   } catch (error) {
     return { task, forge, result: await all({ pr: link, error: String((error as Error)?.message ?? error) }) };
@@ -178,10 +200,11 @@ export async function acceptCheck(ctx: WriteContext, input: RpcInput<typeof acce
  * collaborator with push access can edit. An agent of a tracked workspace (`adopted`) may work in a
  * person's own checkout and has no report tool, so it hears neither "worktree" nor "report".
  */
-export function feedbackText(task: Task, comment: string, branch: string, hasPr: boolean, adopted = false): string {
+export function feedbackText(task: Task, comment: string, branch: string, hasPr: boolean, adopted = false, revision = ""): string {
   const push = hasPr ? " and push to the same branch, so the open PR/MR is updated rather than replaced" : "";
   return [
     `Review feedback from the user on ${task.id} «${task.title}»:`,
+    ...(revision ? [`Reviewed revision: ${revision}.`] : []),
     "",
     comment.trim(),
     "",
@@ -212,7 +235,7 @@ export async function sendBack(ctx: WriteContext, paseo: PaseoApi, input: RpcInp
     await agent.send(input.comment.trim());
     return sent(task.status);
   }
-  await agent.send(feedbackText(task, input.comment, run.branch, Boolean(runUrl(ctx, task)), Boolean(run.adopted)));
+  await agent.send(feedbackText(task, input.comment, run.branch, Boolean(runUrl(ctx, task)), Boolean(run.adopted), input.revision));
   // A tracked workspace's agent cannot report the work done again, and the tracker moves a run to
   // review only on a PR/MR it has not recorded yet: back in progress, the task would stay there until
   // the merge. So it stays in review, where its open PR/MR is (05-architecture.md, Tracking a Paseo

@@ -1,7 +1,6 @@
 import type { RpcOutput } from "@getpaseo/plugin";
 import type { PluginScreenProps } from "@getpaseo/plugin/client";
 import { useRpc } from "@getpaseo/plugin/client";
-import { AcceptanceBrief } from "./acceptance.tsx";
 import { DeliverySection } from "./delivery.tsx";
 import { ExternalLink, Markdown, useToast } from "@getpaseo/plugin/client/ui";
 import { useQuery } from "@tanstack/react-query";
@@ -147,7 +146,6 @@ export function TaskDetail({
           </View>
           <Chats view={t} navigation={navigation} styles={styles} />
           <TaskActions view={t} action={action} onCover={setCovered} onOpenTask={(task) => show.task(task)} navigation={navigation} styles={styles} theme={theme} />
-          {t.status === "review" ? <AcceptanceBrief view={t} styles={styles} theme={theme} /> : null}
           {t.run ? (
             <Section title="Run" styles={styles}>
               <Text style={styles.text}>{t.run.activity || `held by ${t.run.by} on ${t.run.host}`}</Text>
@@ -446,7 +444,8 @@ function TaskActions({
         {a.continue ? <Button label="Continue work" disabled={busy} onPress={() => void continueWork()} styles={styles} /> : null}
         {a.release ? (
           <>
-            <Button label={a.landed_done ? "Landed: mark done…" : "Mark done…"} ghost={!a.landed_done} onPress={() => setDialog({ kind: "release", to: "done" })} styles={styles} />
+            {/* In review, accepting is the Decision section's one button. */}
+            {t.status === "review" ? null : <Button label={a.landed_done ? "Landed: mark done…" : "Mark done…"} ghost={!a.landed_done} onPress={() => setDialog({ kind: "release", to: "done" })} styles={styles} />}
             <Button label="Back to todo…" ghost onPress={() => setDialog({ kind: "release", to: "todo" })} styles={styles} />
             <Button label="Cancel…" ghost onPress={() => setDialog({ kind: "release", to: "canceled" })} styles={styles} />
           </>
