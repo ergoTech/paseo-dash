@@ -503,8 +503,10 @@ export class Dashboard {
   private async verifyStop(run: RunRecord): Promise<void> {
     const unsettled = () => this.owner && !this.stopping.has(run.run_id) && stopUnresolved(run) && this.runs?.byAgent(run.agentId!) === run;
     if (!this.paseo || !run.agentId || !unsettled()) return;
+    const seen = this.tracker.hooksSeen(run.run_id);
     const refreshed = await this.paseo.agents.ref(run.agentId).refresh();
-    if (!unsettled()) return;
+    // A hook during the read is newer than its snapshot, even when the activity reads the same: a later pass reads again.
+    if (!unsettled() || this.tracker.hooksSeen(run.run_id) !== seen) return;
     const activity = refreshed ? activityOf(refreshed.agent as Parameters<typeof activityOf>[0]).activity : "stopped";
     if (activity === "working" || activity === "needs_input" || activity === "launching") return;
     run.stop = { at: run.stop!.at, state: "confirmed" };

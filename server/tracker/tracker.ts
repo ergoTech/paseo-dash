@@ -176,6 +176,11 @@ export class Tracker {
     this.set(run, activity, extra);
   }
 
+  /** How many hook changes the run has had: a snapshot read across a change of this number is stale. */
+  hooksSeen(runId: string): number {
+    return this.hookCount.get(runId) ?? 0;
+  }
+
   /** Registers the lifecycle hooks; each returns its unsubscribe, collected for cleanup. */
   register(server: PluginLifecycleRegistration): (() => void)[] {
     const hook =

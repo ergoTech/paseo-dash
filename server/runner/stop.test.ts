@@ -5,7 +5,7 @@ import { getTask } from "../api/reads.ts";
 import { setup } from "../api/testing.ts";
 import { archiveWorkspace, releaseTask, startTask } from "../api/writes.ts";
 import { taskView } from "../views.ts";
-import { settled } from "./testing.ts";
+import { FakeHooks, settled } from "./testing.ts";
 import { RunStore } from "./runs.ts";
 import { cliStopper, stopProblem } from "./stop.ts";
 
@@ -124,9 +124,39 @@ test("a stop with no answer stays unresolved over a reload, is never sent again,
     await s.dashboard.tracker.reconcile();
     assert.equal(run.stop?.state, "unknown", "the agent is still at work");
 
-    s.fake.agents.get(run.agentId!)!.status = "idle";
+    // A turn that starts while the idle snapshot is on its way: the older read confirms nothing.
+    const hooks = new FakeHooks(s.fake.api());
+    s.dashboard.tracker.register(hooks as never);
+    const agent = s.fake.agents.get(run.agentId!)!;
+    const api = s.dashboard.paseo!.agents;
+    const ref = api.ref.bind(api);
+    agent.status = "idle";
+    let raced = false;
+    api.ref = ((id: string) => {
+      const handle = ref(id);
+      const refresh = handle.refresh.bind(handle);
+      handle.refresh = async () => {
+        const snapshot = structuredClone(await refresh());
+        if (!raced && id === run.agentId) {
+          raced = true;
+          agent.status = "running";
+          await hooks.fire("agent.turn_started", { agent: { id } });
+        }
+        return snapshot;
+      };
+      return handle;
+    }) as typeof api.ref;
     await s.dashboard.tracker.reconcile();
-    assert.equal(run.stop?.state, "confirmed");
+    api.ref = ref as typeof api.ref;
+    assert.ok(raced);
+    assert.deepEqual([run.activity, run.stop?.state, run.stoppedAt], ["working", "unknown", undefined]);
+    assert.match(taskView(s.dashboard, { task: "TST-FX001" }).stop_warning ?? "", /not confirmed/);
+    assert.match(getTask(s.ctx, { task: "TST-FX001" }).stop_warning ?? "", /not confirmed/);
+    assert.deepEqual(stopped, [run.agentId]);
+
+    agent.status = "idle";
+    await s.dashboard.tracker.reconcile();
+    assert.deepEqual([run.activity, run.stop?.state], ["waiting", "confirmed"]);
     assert.ok(run.stoppedAt);
     assert.equal(taskView(s.dashboard, { task: "TST-FX001" }).stop_warning, undefined);
     assert.deepEqual(stopped, [run.agentId], "one command in all");
@@ -169,7 +199,7 @@ test("a failed stop stays unresolved while the agent asks, is left to a newer ru
 
     s.fake.agents.delete(run.agentId!);
     await s.dashboard.tracker.reconcile();
-    assert.equal(run.stop?.state, "confirmed");
+    assert.deepEqual([run.activity, run.stop?.state], ["stopped", "confirmed"]);
     assert.deepEqual(stopped, [run.agentId]);
   } finally {
     s.stop();
