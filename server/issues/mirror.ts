@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { z } from "zod";
 import { findPerson } from "../../shared/labels.ts";
-import { issueKey } from "../../shared/issues.ts";
+import { issueKey, MIRROR_WRITES, parseIssueUrl, visibilityWords } from "../../shared/issues.ts";
 import type { Task, TaskStatus } from "../../shared/model.ts";
 import { readJsonFile, writeJsonFile } from "../json-file.ts";
 import { opaqueId } from "../plan/ids.ts";
@@ -30,6 +30,10 @@ import { type ProjectRepo, projectRepo } from "./link.ts";
  *   person's forge login from `people`) and state (done closes as completed, canceled as not planned,
  *   reopening the task reopens it) are written whole whenever the task's mirrored content changes, so
  *   edits made on the forge are overwritten by the task's next change. Comments are left alone.
+ * - Closing a left-over issue is not held by what was confirmed: it takes the brief out.
+ * - Turning it on confirms the destinations and their visibility shown then. A repository added to
+ *   the space later, or one that has become more visible, gets nothing until it is confirmed again
+ *   (a switch turned on before this was recorded has no list and writes as before).
  * - Writes are queued in the sense that a pass retries whatever is not written yet: a failure waits
  *   (1, 2, 4 … 60 minutes) and is shown in Settings; the forge's rate limit pauses the host.
  */
@@ -94,7 +98,8 @@ export type MirrorRecord = z.output<typeof recordSchema>;
 const fileSchema = z.object({
   version: z.literal(1),
   /** The switch per space key: on only on the one machine that writes. */
-  spaces: z.record(z.string(), z.object({ on: z.boolean(), at: z.string() })),
+  /** `destinations`: the repositories confirmed when turned on (lower case `host/repo`), with their visibility then. */
+  spaces: z.record(z.string(), z.object({ on: z.boolean(), at: z.string(), destinations: z.record(z.string(), z.string()).optional() })),
   issues: z.array(recordSchema),
 });
 
@@ -120,10 +125,14 @@ export class MirrorStore {
   }
 
   /** Memory changes only after the file is written. */
-  setOn(space: string, on: boolean, at: string): void {
-    const next = { ...this.data, spaces: { ...this.data.spaces, [space]: { on, at } } };
+  setOn(space: string, on: boolean, at: string, destinations?: Record<string, string>): void {
+    const next = { ...this.data, spaces: { ...this.data.spaces, [space]: { on, at, ...(destinations ? { destinations } : {}) } } };
     writeJsonFile(this.path, next);
     this.data = next;
+  }
+
+  destinations(space: string): Record<string, string> | undefined {
+    return this.data.spaces[space]?.destinations;
   }
 
   records(space: string): MirrorRecord[] {
@@ -227,6 +236,56 @@ export interface MirrorStatus {
   paused: string[];
   /** Repositories (`host/repo`) this login may not write to: their tasks get no issue. */
   read_only: string[];
+  /** Repositories not in the confirmed scope, or more visible than confirmed: nothing is written there. */
+  held: string[];
+  /** Tasks whose issue from this mirror was left over because the task carries another one. */
+  collisions: string[];
+}
+
+/** What a machine knows of one destination. `visibility` is `unknown` when the forge did not say. */
+export interface Destination {
+  visibility: string;
+  write: boolean;
+  note: string;
+}
+
+/** Confirmed as a repository nothing is written to. */
+const READ_ONLY = "read-only";
+
+/** A visibility read for a preview is used again this long. */
+const PREVIEW_FRESH_MS = 10 * 60_000;
+
+const repoKey = (repo: Pick<ProjectRepo, "host" | "repo">) => `${repo.host}/${repo.repo}`.toLowerCase();
+
+/** How far a repository's content reaches; anything the forge did not say counts as public. */
+const reach = (visibility: string) => (visibility === "private" ? 0 : visibility === "internal" ? 1 : 2);
+
+/**
+ * Where a space's mirror would write: each project's repository, and the repository of every issue it
+ * still keeps (a project may have left space.yaml since).
+ */
+export function destinationsOf(plan: Pick<Plan, "space">, records: MirrorRecord[]): { repo: ProjectRepo; projects: string[] }[] {
+  const found = new Map<string, { repo: ProjectRepo; projects: string[] }>();
+  const add = (repo: ProjectRepo, project?: string) => {
+    const key = repoKey(repo);
+    const entry = found.get(key) ?? { repo, projects: [] };
+    if (project) entry.projects.push(project);
+    found.set(key, entry);
+  };
+  for (const [key, project] of Object.entries(plan.space?.projects ?? {})) {
+    const repo = projectRepo(project);
+    if (repo) add(repo, key);
+  }
+  for (const r of records) if (r.state === "creating" || r.state === "created" || r.state === "linked") add({ forge: r.forge, host: r.host, repo: r.repo });
+  return [...found.values()].sort((a, b) => repoKey(a.repo).localeCompare(repoKey(b.repo)));
+}
+
+/** What a person confirms: the destinations, their visibility and whether this login writes there. */
+export function scopeOf(destinations: { repo: ProjectRepo; known: Destination }[]): { revision: string; approved: Record<string, string> } {
+  const lines = destinations.map(({ repo, known }) => [repoKey(repo), known.visibility, known.write]);
+  // A repository known to be read-only is kept as that: should this login get to write there, ask again.
+  const approved = destinations.map(({ repo, known }) => [repoKey(repo), known.write || known.visibility === "unknown" ? known.visibility : READ_ONLY]);
+  return { revision: createHash("sha256").update(JSON.stringify(lines)).digest("hex").slice(0, 16), approved: Object.fromEntries(approved) };
 }
 
 export class IssueMirror {
@@ -241,7 +300,9 @@ export class IssueMirror {
   /** Hosts a call failed on in this pass: offline, the rest would fail the same way. */
   private readonly failedHosts = new Set<string>();
   /** Whether this machine's forge login may write to a repository (`host/repo`), and when that was read. */
-  private readonly access = new Map<string, { at: number; write: boolean }>();
+  private readonly access = new Map<string, { at: number; write: boolean; visibility: string }>();
+  /** Destinations a preview could not read, with why. */
+  private readonly unread = new Map<string, { at: number; note: string }>();
   /** When Settings last failed to read a repository's access: not asked again for ACCESS_RETRY_MS. */
   private readonly accessFailed = new Map<string, number>();
 
@@ -435,8 +496,45 @@ export class IssueMirror {
       this.failedHosts.add(repo.host);
       return read;
     }
-    this.access.set(key, { at: this.now(), write: read.value.write });
+    this.learned(key, read.value);
     return { ok: true, value: read.value.write };
+  }
+
+  private learned(key: string, read: { visibility: string; write: boolean }): void {
+    this.access.set(key, { at: this.now(), write: read.write, visibility: read.visibility || "unknown" });
+    this.unread.delete(key);
+  }
+
+  /** A destination as a preview shows it: read from the forge (reads only) unless read in the last ten minutes. */
+  async destination(repo: ProjectRepo): Promise<Destination> {
+    const key = `${repo.host}/${repo.repo}`;
+    const known = this.known(repo);
+    if (known) return known;
+    const read = await this.options.writer.access(repo);
+    if (read.ok) this.learned(key, read.value);
+    else this.unread.set(key, { at: this.now(), note: read.error });
+    return this.known(repo)!;
+  }
+
+  /** What a preview read in the last ten minutes, without asking the forge. */
+  known(repo: ProjectRepo): Destination | undefined {
+    const key = `${repo.host}/${repo.repo}`;
+    const failed = this.unread.get(key);
+    if (failed && this.now() - failed.at < PREVIEW_FRESH_MS) return { visibility: "unknown", write: false, note: failed.note };
+    const read = this.access.get(key);
+    if (!read || this.now() - read.at >= PREVIEW_FRESH_MS) return undefined;
+    return { visibility: read.visibility, write: read.write, note: read.visibility === "unknown" ? "the forge did not say whether the repository is public" : "" };
+  }
+
+  /** Not among what was confirmed for the space, or more visible now than it was then. */
+  private unconfirmed(space: string, repo: Pick<ProjectRepo, "host" | "repo">): boolean {
+    const approved = this.options.store()?.destinations(space);
+    if (!approved) return false;
+    const then = approved[repoKey(repo)];
+    if (then === undefined) return true;
+    const now = this.access.get(`${repo.host}/${repo.repo}`);
+    if (!now) return false;
+    return then === READ_ONLY ? now.write : reach(now.visibility) > reach(then);
   }
 
   /**
@@ -461,7 +559,7 @@ export class IssueMirror {
       [...repos].map(async ([key, repo]) => {
         const read = await this.options.writer.access(repo);
         if (read.ok) {
-          this.access.set(key, { at: this.now(), write: read.value.write });
+          this.learned(key, read.value);
           this.accessFailed.delete(key);
         } else this.accessFailed.set(key, this.now());
       }),
@@ -491,9 +589,9 @@ export class IssueMirror {
     // A waiting record waits first: its repository's access is read when it is tried again, so an
     // offline pass spends its one failing call on a task not tried yet.
     if (pending && this.waits(pending)) return undefined;
-    if (!this.mayWrite(repo.host)) return undefined;
+    if (!this.mayWrite(repo.host) || this.unconfirmed(space.key, repo)) return undefined;
     const access = await this.writable(repo);
-    if (access.ok && !access.value) return undefined;
+    if (access.ok && (!access.value || this.unconfirmed(space.key, repo))) return undefined;
     const marker = mirrorMarker(space.key, task.id);
     if (!access.ok) {
       // The forge did not answer: shown on the task and tried again later, as a failed create is.
@@ -590,7 +688,9 @@ export class IssueMirror {
       ? `The plan's task ${record.task} stands for ${task.issue}, so this issue was left over; the issue mirror closed it.`
       : `The plan no longer has task ${record.task}, so this issue was left over; the issue mirror closed it.`;
     await this.spend(record.host);
-    const closed = await this.options.writer.close(record.url, why);
+    // Still marked, so a preview shows that another writer was here; not the marker a lost create is found by.
+    const left = mirrorMarker(record.space, record.task).replace(" -->", " left-over -->");
+    const closed = await this.options.writer.close(record.url, `${why}\n\n${left}`);
     if (!closed.ok) return this.failed(store, record, record.host, closed);
     record.closed = true;
     this.succeeded(record);
@@ -613,7 +713,8 @@ export class IssueMirror {
       return;
     }
     if (this.waits(record) || !this.mayWrite(record.host)) return;
-    if (!(await this.mayWriteTo(store, record))) return;
+    if (this.unconfirmed(record.space, repo)) return;
+    if (!(await this.mayWriteTo(store, record)) || this.unconfirmed(record.space, repo)) return;
     const written = await this.write(record.host, (bare) => this.options.writer.update(record.url!, content, bare));
     if (!written.ok) return this.failed(store, record, record.host, written);
     record.hash = hash;
@@ -630,6 +731,8 @@ export class IssueMirror {
     let waiting = 0;
     // A task of a repository this login may not write to gets no issue: not waiting, no problem of its own.
     const skipped = new Set<string>();
+    const held = new Set<string>();
+    const collisions: string[] = [];
     // Not made, made before and no longer written, or left over and no longer closed: what the mirror
     // leaves alone in such a repository.
     const unmade = (record: MirrorRecord) => (record.state === "creating" || record.state === "linked" || record.state === "orphan") && this.readOnly(record);
@@ -638,13 +741,22 @@ export class IssueMirror {
         skipped.add(`${record.host}/${record.repo}`);
         continue;
       }
+      const carried = committed.entities.get(record.task)?.entity;
+      if (record.state === "orphan" && record.url && carried?.type === "task" && carried.issue) collisions.push(record.task);
+      if (record.state === "creating" && this.unconfirmed(space.key, record)) {
+        held.add(`${record.host}/${record.repo}`);
+        continue;
+      }
       if (record.state === "creating" || record.state === "created") waiting += 1;
       if (record.state !== "linked") continue;
       mirrored += 1;
       const task = committed.entities.get(record.task);
       if (task?.entity.type === "task" && task.entity.status !== "inbox") {
         const content = issueContent(committed, task.entity, task.brief, { forge: record.forge, host: record.host, repo: record.repo });
-        if (contentHash(content) !== record.hash) waiting += 1;
+        if (contentHash(content) !== record.hash) {
+          if (this.unconfirmed(space.key, record)) held.add(`${record.host}/${record.repo}`);
+          else waiting += 1;
+        }
       }
     }
     for (const loaded of committed.entities.values()) {
@@ -653,6 +765,7 @@ export class IssueMirror {
       const repo = projectRepoOf(committed, entity.project!);
       if (!repo || store?.any(space.key, entity.id)) continue;
       if (this.readOnly(repo)) skipped.add(`${repo.host}/${repo.repo}`);
+      else if (this.unconfirmed(space.key, repo)) held.add(`${repo.host}/${repo.repo}`);
       else waiting += 1;
     }
     const now = this.now();
@@ -661,8 +774,42 @@ export class IssueMirror {
       waiting,
       problems: records.flatMap((r) => (r.error && !unmade(r) ? [{ task: r.task, error: r.error }] : [])),
       read_only: [...skipped].sort(),
+      held: [...held].sort(),
+      collisions: collisions.sort(),
       paused: [...this.pausedUntil.entries()].filter(([, until]) => until > now).map(([host, until]) => `${host} until ${new Date(until).toISOString()}`),
     };
+  }
+
+  /**
+   * What the mirror of this machine does with a task and with later edits of it, for the answers God
+   * Mode reads; empty when nothing of the task is ever published from here. It names the repository
+   * and the fields, never their content, and reads nothing from the forge.
+   */
+  note(space: MirrorSpace, id: string): string {
+    const store = this.options.store();
+    if (!store?.on(space.key)) return "";
+    const plan = space.sync.plan;
+    const loaded = plan.entities.get(id);
+    const task = loaded?.entity;
+    if (!loaded || task?.type !== "task") return "";
+    const record = store.current(space.key, id);
+    // Taken off by hand: the next pass leaves the issue to the person.
+    if (record?.state === "linked" && !task.issue) return "Not mirrored: the mirror no longer writes an issue of this task.";
+    if (task.issue && (!record?.url || issueKey(record.url) !== issueKey(task.issue))) {
+      return parseIssueUrl(task.issue) ? "Not mirrored: the mirror never writes this task's linked issue." : "";
+    }
+    if (!record && store.any(space.key, id)) return "Not mirrored: the mirror no longer writes an issue of this task.";
+    const draft = task.status === "inbox";
+    if (!record && !(task.project && (draft || wantsIssue(task)))) return "";
+    const repo: ProjectRepo | undefined = record ? { forge: record.forge, host: record.host, repo: record.repo } : projectRepoOf(plan, task.project!);
+    if (!repo) return "";
+    const name = `${repo.host}/${repo.repo}`;
+    if (this.readOnly(repo)) return `Not mirrored: this Mac may not push to ${name}.`;
+    if (this.unconfirmed(space.key, repo)) return `Mirror held: nothing is written to ${name} until the user confirms it in Settings.`;
+    const where = `${name} (${visibilityWords(this.access.get(name)?.visibility ?? "unknown")})`;
+    if (draft) return record?.url ? `Mirror: a draft again, so its issue in ${where} stays as it is.` : `Mirror: nothing is published while a draft. Once accepted it becomes an issue in ${where} with ${MIRROR_WRITES}.`;
+    const pending = !record?.url ? "The issue is not made yet." : contentHash(issueContent(plan, task, loaded.brief, repo)) !== record.hash ? "A write is pending." : "Up to date.";
+    return `Mirror: published one way to ${where}: ${MIRROR_WRITES}. Later edits of these are published too, usually within a minute; done or canceled closes the issue. ${pending}`;
   }
 }
 

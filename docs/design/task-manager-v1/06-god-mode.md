@@ -464,9 +464,13 @@ chose, and a later plan edit corrects the issue. So `low` means "sends nothing t
 and ChatGPT's plan edits stay without a read-back (D10).
 
 Not chosen: describing `create_task` and `update_task` as `outward` (always, which reverses D10, or
-only while a space on this machine has the switch on, which this machine cannot always tell), and
-answers that say "will be mirrored to <repository>" (it needs the switch visible beyond one machine,
-for example in `space.yaml`). Either can be revisited if mirrored issues from ChatGPT surprise people.
+only while a space on this machine has the switch on, which this machine cannot always tell). It can
+be revisited if mirrored issues from ChatGPT surprise people.
+
+Added later (JOBBY-SN2C9): on the machine whose switch is on, the task read and the answers of
+create, update, release and accept carry `mirror` — the repository and its visibility, the fields
+published and whether a write is pending, never their content. Elsewhere the field is absent, which
+does not mean that no machine mirrors the space.
 
 ### Accepting and sending back
 

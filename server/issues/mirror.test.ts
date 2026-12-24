@@ -5,13 +5,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Task } from "../../shared/model.ts";
 import { NOW, setup } from "../api/testing.ts";
-import { addToInbox, updateTask, type WriteContext } from "../api/writes.ts";
+import { getTask } from "../api/reads.ts";
+import { addToInbox, createTask, updateTask, type WriteContext } from "../api/writes.ts";
 import { Dashboard } from "../dashboard.ts";
 import { FakePaseo } from "../runner/testing.ts";
 import { type CommandRunner, ForgeCli } from "../tracker/forge.ts";
 import { putPerson } from "../api/team.ts";
 import { readMirror, setMirror } from "./mirror-rpc.ts";
-import { issueContent, mirrorMarker } from "./mirror.ts";
+import { IssueMirror, issueContent, mirrorMarker } from "./mirror.ts";
 import { importIssues } from "./import.ts";
 import { IssueWriter } from "./forge-write.ts";
 
@@ -47,6 +48,7 @@ function fakeGithub() {
     mode: "ok" as "ok" | "offline" | "lost" | "rate",
     /** Repositories the login may only read: the forge still lets it open issues in a public one. */
     readOnly: new Set<string>(),
+    public: new Set<string>(["acme/site"]),
     writes: () => calls.filter((c) => c.method !== "GET"),
     reset: () => calls.splice(0),
   };
@@ -84,6 +86,7 @@ function fakeGithub() {
       const issue = issues.find((i) => i.repo === edit[1] && i.number === Number(edit[2]));
       if (!issue) return { code: 1, stdout: "", stderr: "gh: Not Found (HTTP 404)" };
       Object.assign(issue, body);
+      if (forge.mode === "lost") return { code: 1, stdout: "", stderr: "context deadline exceeded" };
       return { code: 0, stdout: JSON.stringify({ number: issue.number }) };
     }
     const list = /^repos\/([^/]+\/[^/]+)\/issues\?/.exec(endpoint);
@@ -94,7 +97,7 @@ function fakeGithub() {
     const repo = /^repos\/([^/]+\/[^/]+)$/.exec(endpoint);
     if (repo && method === "GET") {
       const push = !forge.readOnly.has(repo[1]!);
-      return { code: 0, stdout: JSON.stringify({ visibility: repo[1] === "acme/site" ? "public" : "private", private: repo[1] !== "acme/site", permissions: { admin: false, maintain: false, push, triage: false, pull: true } }) };
+      return { code: 0, stdout: JSON.stringify({ visibility: forge.public.has(repo[1]!) ? "public" : "private", private: !forge.public.has(repo[1]!), permissions: { admin: false, maintain: false, push, triage: false, pull: true } }) };
     }
     return { code: 1, stdout: "", stderr: "gh: Not Found (HTTP 404)" };
   };
@@ -102,6 +105,12 @@ function fakeGithub() {
 }
 
 const MIRROR = { everyMs: 3_600_000, spacingMs: 0 };
+
+/** Previews the space's destinations and turns its mirror on, as Settings does. */
+async function enable(ctx: WriteContext) {
+  const preview = (await readMirror(ctx, { space: "TST", visibility: true })).revision;
+  return setMirror(ctx, { space: "TST", on: true, confirmed: true, preview });
+}
 
 /** Another machine on the same plan repository, with its own clone, data and forge CLI. */
 async function machine(remote: string, cli: ForgeCli): Promise<{ dashboard: Dashboard; ctx: WriteContext }> {
@@ -137,7 +146,7 @@ test("turning the mirror on needs a confirmation and names the public repositori
         ["github.com/acme/site", "public", true],
       ],
     );
-    assert.equal(setMirror(a.ctx, { space: "TST", on: true, confirmed: true }).ok, true);
+    assert.equal((await enable(a.ctx)).ok, true);
     assert.equal((await readMirror(a.ctx, { space: "TST" })).on, true);
   } finally {
     a.stop();
@@ -153,7 +162,7 @@ test("a task moved to todo gets one issue, with its link written back; a machine
     const draft = (await addToInbox(a.ctx, { items: [{ title: "Dark mode", project: "core" }] })).created[0]!.id;
     await putPerson(a.ctx, { space: "TST", key: "anna", name: "Anna", github: "anna-gh", emails: [], gitlab: [] });
     await updateTask(a.ctx, { task: draft, assignee: "anna", add_labels: ["ui"] });
-    assert.equal(setMirror(a.ctx, { space: "TST", on: true, confirmed: true }).ok, true);
+    assert.equal((await enable(a.ctx)).ok, true);
     await round(a.dashboard);
     const first = created(forge).length;
     assert.ok(first > 0, "the open tasks got issues");
@@ -202,7 +211,7 @@ test("done and canceled close a mirrored issue and a reopened task reopens it; f
   const { forge, cli } = fakeGithub();
   const a = await setup(undefined, { forge: cli, mirror: MIRROR });
   try {
-    setMirror(a.ctx, { space: "TST", on: true, confirmed: true });
+    (await enable(a.ctx));
     await round(a.dashboard);
     const url = a.task("TST-TASK1")!.issue!;
     const issue = forge.issues.find((i) => url.endsWith(`/issues/${i.number}`) && i.repo === "acme/core")!;
@@ -243,7 +252,7 @@ test("a linked or imported issue is never written by the mirror", async () => {
     forge.issues.push({ repo: "acme/core", number: 1, title: "theirs", body: "their words", labels: [], assignees: [], state: "open" });
     const linked = "https://github.com/acme/core/issues/1";
     await updateTask(a.ctx, { task: "TST-TASK2", issue: linked });
-    setMirror(a.ctx, { space: "TST", on: true, confirmed: true });
+    (await enable(a.ctx));
     await round(a.dashboard);
     assert.equal(a.task("TST-TASK2")!.issue, linked, "keeps its own link");
     // Another one, imported into the inbox through Inbox → Import and then accepted.
@@ -286,7 +295,7 @@ test("without the forge nothing is written and the issue is made once it answers
   const a = await setup(undefined, { forge: cli, mirror: { ...MIRROR, now: () => new Date(now.t) } });
   try {
     forge.mode = "offline";
-    setMirror(a.ctx, { space: "TST", on: true, confirmed: true });
+    (await enable(a.ctx));
     await round(a.dashboard);
     assert.equal(forge.issues.length, 0);
     assert.equal(a.task("TST-TASK1")!.issue, undefined);
@@ -331,7 +340,7 @@ test("the forge's rate limit pauses writes to that host", async () => {
   const { forge, cli } = fakeGithub();
   const a = await setup(undefined, { forge: cli, mirror: MIRROR });
   try {
-    setMirror(a.ctx, { space: "TST", on: true, confirmed: true });
+    (await enable(a.ctx));
     forge.mode = "rate";
     await round(a.dashboard);
     assert.equal(forge.writes().length, 1, "the first refusal stops the pass for github.com");
@@ -350,8 +359,8 @@ test("two machines with the switch on: the issue the task did not take is closed
   const a = await setup(undefined, { forge: cli, mirror: MIRROR });
   const b = await machine(a.f.remote, cli);
   try {
-    setMirror(a.ctx, { space: "TST", on: true, confirmed: true });
-    setMirror(b.ctx, { space: "TST", on: true, confirmed: true });
+    (await enable(a.ctx));
+    (await enable(b.ctx));
     // Both mirror before either saw the other's links.
     await a.dashboard.mirror.pass();
     await b.dashboard.mirror.pass();
@@ -377,7 +386,7 @@ test("a task file that briefly does not read keeps its mirrored issue", async ()
   const { forge, cli } = fakeGithub();
   const a = await setup(undefined, { forge: cli, mirror: MIRROR });
   try {
-    setMirror(a.ctx, { space: "TST", on: true, confirmed: true });
+    (await enable(a.ctx));
     await round(a.dashboard);
     await round(a.dashboard);
     const url = a.task("TST-TASK1")!.issue!;
@@ -408,7 +417,7 @@ test("a create whose answer was lost, for a task done meanwhile: the issue found
   const a = await setup(undefined, { forge: cli, mirror: { ...MIRROR, now: () => new Date(now.t) } });
   try {
     forge.mode = "lost";
-    setMirror(a.ctx, { space: "TST", on: true, confirmed: true });
+    (await enable(a.ctx));
     await round(a.dashboard);
     // One lost create per pass (turning on runs one, the round another).
     assert.ok(forge.issues.length >= 1);
@@ -440,7 +449,7 @@ test("a repository this login may not push to gets no issue, though the forge wo
   forge.readOnly.add("acme/site");
   const a = await setup(undefined, { forge: cli, mirror: MIRROR });
   try {
-    assert.equal(setMirror(a.ctx, { space: "TST", on: true, confirmed: true }).ok, true);
+    assert.equal((await enable(a.ctx)).ok, true);
     await round(a.dashboard);
     assert.ok(created(forge).length > 0, "the core tasks got issues");
     assert.ok(!created(forge).some((c) => c.endpoint.startsWith("repos/acme/site/")), "nothing was opened in someone else's public repository");
@@ -490,7 +499,7 @@ test("tasks that failed before their repository was found read-only stop showing
   try {
     // As on the machine that showed it: tasks of acme/site failed (here, offline).
     forge.mode = "offline";
-    setMirror(a.ctx, { space: "TST", on: true, confirmed: true });
+    (await enable(a.ctx));
     for (let i = 0; i < 4; i++) await round(a.dashboard);
     assert.ok((await readMirror(a.ctx, { space: "TST" })).problems.some((p) => p.task === "TST-ST001"), "the site task failed first");
     forge.mode = "ok";
@@ -518,7 +527,7 @@ test("an issue made before its repository was found read-only is no longer writt
   const now = { t: NOW.getTime() };
   const a = await setup(undefined, { forge: cli, mirror: { ...MIRROR, now: () => new Date(now.t) } });
   try {
-    setMirror(a.ctx, { space: "TST", on: true, confirmed: true });
+    (await enable(a.ctx));
     await round(a.dashboard);
     const site = forge.issues.find((i) => i.repo === "acme/site");
     assert.ok(site, "the site task got an issue while the login could push");
@@ -544,7 +553,7 @@ test("Settings learn a repository is read-only at once, though its failed record
   try {
     // As on the machine that showed it: the site task failed, and waits before it is tried again.
     forge.mode = "offline";
-    setMirror(a.ctx, { space: "TST", on: true, confirmed: true });
+    (await enable(a.ctx));
     for (let i = 0; i < 6; i++) await round(a.dashboard);
     assert.ok((await readMirror(a.ctx, { space: "TST" })).problems.length > 0);
     forge.mode = "ok";
@@ -572,7 +581,7 @@ test("Settings do not ask again for five minutes about a repository whose access
   const a = await setup(undefined, { forge: cli, mirror: { ...MIRROR, now: () => new Date(now.t) } });
   try {
     forge.mode = "offline";
-    setMirror(a.ctx, { space: "TST", on: true, confirmed: true });
+    (await enable(a.ctx));
     for (let i = 0; i < 3; i++) await round(a.dashboard);
     await readMirror(a.ctx, { space: "TST" });
     forge.reset();
@@ -581,6 +590,193 @@ test("Settings do not ask again for five minutes about a repository whose access
     now.t += 5 * 60_000;
     await readMirror(a.ctx, { space: "TST" });
     assert.ok(forge.calls.length > 0, "asked again after five minutes");
+  } finally {
+    a.stop();
+  }
+});
+
+test("the preview names the destinations and writes nothing; only a previewed scope turns the mirror on", async () => {
+  const { forge, cli } = fakeGithub();
+  const a = await setup(undefined, { forge: cli, mirror: MIRROR });
+  try {
+    const head = a.sync().committed;
+    const preview = await readMirror(a.ctx, { space: "TST", visibility: true });
+    assert.deepEqual(forge.writes(), [], "reads only");
+    assert.equal(a.sync().committed, head, "the plan is untouched");
+    assert.equal(a.sync().state.pending, 0);
+    assert.ok(preview.revision);
+    for (const attempt of [undefined, "0000000000000000"]) {
+      const refused = setMirror(a.ctx, { space: "TST", on: true, confirmed: true, preview: attempt });
+      assert.equal(refused.ok, false);
+      assert.match(refused.error, /preview the repositories/);
+    }
+    assert.equal((await readMirror(a.ctx, { space: "TST" })).on, false);
+    assert.equal(setMirror(a.ctx, { space: "TST", on: true, confirmed: true, preview: preview.revision }).ok, true);
+  } finally {
+    a.stop();
+  }
+});
+
+test("a destination that cannot be read is flagged unknown in the preview", async () => {
+  const { forge, cli } = fakeGithub();
+  forge.mode = "offline";
+  const a = await setup(undefined, { forge: cli, mirror: MIRROR });
+  try {
+    const preview = await readMirror(a.ctx, { space: "TST", visibility: true });
+    assert.deepEqual(preview.repositories.map((r) => [r.visibility, r.others]), [["unknown", undefined], ["unknown", undefined]]);
+    assert.ok(preview.repositories.every((r) => /error connecting/.test(r.note)));
+    assert.deepEqual(forge.writes(), []);
+  } finally {
+    a.stop();
+  }
+});
+
+test("a repository made public after the confirmation gets nothing until it is confirmed again", async () => {
+  const { forge, cli } = fakeGithub();
+  const now = { t: NOW.getTime() };
+  const a = await setup(undefined, { forge: cli, mirror: { ...MIRROR, now: () => new Date(now.t) } });
+  try {
+    await enable(a.ctx);
+    await round(a.dashboard);
+    const issue = forge.issues.find((i) => i.title === "one")!;
+    forge.public.add("acme/core");
+    now.t += 61 * 60_000;
+    const edit = await updateTask(a.ctx, { task: "TST-TASK1", title: "not for everyone" });
+    forge.reset();
+    await round(a.dashboard);
+    assert.deepEqual(forge.writes(), [], "held");
+    assert.equal(issue.title, "one");
+    const status = await readMirror(a.ctx, { space: "TST" });
+    assert.deepEqual(status.held, ["github.com/acme/core"]);
+    assert.match((await updateTask(a.ctx, { task: "TST-TASK1" })).mirror!, /held/);
+    assert.ok(edit.ok);
+
+    await enable(a.ctx);
+    await round(a.dashboard);
+    assert.equal(issue.title, "not for everyone");
+    assert.deepEqual((await readMirror(a.ctx, { space: "TST" })).held, []);
+  } finally {
+    a.stop();
+  }
+});
+
+test("the answers of an edit say what gets published and what is pending, without the task's text", async () => {
+  const { cli } = fakeGithub();
+  const a = await setup(undefined, { forge: cli, mirror: MIRROR });
+  try {
+    assert.equal((await updateTask(a.ctx, { task: "TST-TASK1", title: "Secret plan" })).mirror, undefined, "off: nothing to say");
+    await enable(a.ctx);
+    await round(a.dashboard);
+    assert.match(getTask(a.ctx, { task: "TST-TASK1" }).mirror!, /github\.com\/acme\/core \(private\).*Up to date\./);
+    const edit = await updateTask(a.ctx, { task: "TST-TASK1", title: "Secret plan two" });
+    assert.match(edit.mirror!, /title, brief, labels.*A write is pending\./);
+    assert.ok(!edit.mirror!.includes("Secret"));
+    assert.match(getTask(a.ctx, { task: "TST-ST001" }).mirror!, /acme\/site \(PUBLIC: anyone can read it\)/);
+    const draft = (await addToInbox(a.ctx, { items: [{ title: "Later", project: "core" }] })).created[0]!.id;
+    assert.match(getTask(a.ctx, { task: draft }).mirror!, /nothing is published while a draft/);
+    await updateTask(a.ctx, { task: "TST-TASK1", issue: "https://github.com/acme/core/issues/500" });
+    assert.match(getTask(a.ctx, { task: "TST-TASK1" }).mirror!, /never writes/);
+  } finally {
+    a.stop();
+  }
+});
+
+test("a second writer is visible: in the preview of either machine and in the loser's status", async () => {
+  const { cli } = fakeGithub();
+  const a = await setup(undefined, { forge: cli, mirror: MIRROR });
+  const b = await machine(a.f.remote, cli);
+  try {
+    await enable(a.ctx);
+    await enable(b.ctx);
+    await a.dashboard.mirror.pass();
+    await b.dashboard.mirror.pass();
+    for (let i = 0; i < 2; i++) {
+      await round(a.dashboard);
+      await round(b.dashboard);
+    }
+    const [seenByA, seenByB] = [await readMirror(a.ctx, { space: "TST", visibility: true }), await readMirror(b.ctx, { space: "TST", visibility: true })];
+    for (const seen of [seenByA, seenByB]) assert.ok(seen.repositories.some((r) => r.others! > 0));
+    assert.ok(seenByA.collisions.length + seenByB.collisions.length > 0);
+  } finally {
+    a.stop();
+    b.dashboard.stop();
+  }
+});
+
+test("delivered twice: overlapping passes make one issue, and an edit whose answer was lost is sent again to the same issue", async () => {
+  const { forge, cli } = fakeGithub();
+  const now = { t: NOW.getTime() };
+  const a = await setup(undefined, { forge: cli, mirror: { ...MIRROR, now: () => new Date(now.t) } });
+  try {
+    await enable(a.ctx);
+    await Promise.all([a.dashboard.mirror.pass(), a.dashboard.mirror.pass(), a.dashboard.mirror.pass()]);
+    await round(a.dashboard);
+    const count = forge.issues.length;
+    assert.equal(new Set(forge.issues.map((i) => i.title)).size, count, "one issue per task");
+
+    await updateTask(a.ctx, { task: "TST-TASK1", title: "one, edited" });
+    forge.mode = "lost";
+    await round(a.dashboard);
+    forge.mode = "ok";
+    forge.reset();
+    now.t += 2 * 60_000;
+    await round(a.dashboard);
+    assert.deepEqual(forge.writes().map((c) => c.method), ["PATCH"]);
+    assert.equal(forge.issues.length, count);
+    assert.equal(forge.issues.filter((i) => i.title === "one, edited").length, 1);
+    assert.equal((await readMirror(a.ctx, { space: "TST" })).waiting, 0);
+  } finally {
+    a.stop();
+  }
+});
+
+test("a project added after the confirmation gets nothing until the new destination is confirmed", async () => {
+  const { forge, cli } = fakeGithub();
+  const a = await setup(undefined, { forge: cli, mirror: MIRROR });
+  try {
+    await enable(a.ctx);
+    await round(a.dashboard);
+    a.f.external("anna", (root) => {
+      const path = join(root, "space.yaml");
+      writeFileSync(path, readFileSync(path, "utf8").replace("projects:\n", 'projects:\n  extra: { remote: "git@github.com:acme/extra.git" }\n'));
+    });
+    await a.sync().sync();
+    const added = await createTask(a.ctx, { space: "TST", title: "In the new project", project: "extra", start: false });
+    assert.match(added.mirror!, /held/);
+    forge.reset();
+    await round(a.dashboard);
+    assert.deepEqual(forge.writes(), []);
+    assert.deepEqual((await readMirror(a.ctx, { space: "TST" })).held, ["github.com/acme/extra"]);
+    await enable(a.ctx);
+    await round(a.dashboard);
+    assert.ok(forge.issues.some((i) => i.repo === "acme/extra"));
+  } finally {
+    a.stop();
+  }
+});
+
+test("a switch turned on before destinations were recorded writes as before", async () => {
+  const { forge, cli } = fakeGithub();
+  const a = await setup(undefined, { forge: cli, mirror: MIRROR });
+  try {
+    a.dashboard.mirrorStore!.setOn("TST", true, NOW.toISOString());
+    await round(a.dashboard);
+    assert.ok(created(forge).length > 0);
+    assert.deepEqual((await readMirror(a.ctx, { space: "TST" })).held, []);
+  } finally {
+    a.stop();
+  }
+});
+
+test("a confirmed read-only repository is not shown as unconfirmed after a restart", async () => {
+  const { forge, cli } = fakeGithub();
+  forge.readOnly.add("acme/site");
+  const a = await setup(undefined, { forge: cli, mirror: MIRROR });
+  try {
+    await enable(a.ctx);
+    await round(a.dashboard);
+    const restarted = new IssueMirror({ spaces: () => [], store: () => a.dashboard.mirrorStore, writer: new IssueWriter(cli, mkdtempSync(join(tmpdir(), "dashboard-restart-"))) });
+    assert.deepEqual(restarted.status({ key: "TST", sync: a.sync() }).held, []);
   } finally {
     a.stop();
   }

@@ -154,6 +154,8 @@ export const tasksGetRpc = defineRpc({
     title: z.string(),
     /** When the name was no id or title: where search found the task, "notes: «…»". Early: God Mode cuts a long reply's end. */
     found_by: z.string().optional(),
+    /** What the issue mirror of this Mac publishes of it and of later edits; absent when nothing. */
+    mirror: z.string().optional(),
     /**
      * While its run here changes files another task's run here also changes (a merge conflict in the
      * making): "ERG-X: a.ts, b.ts; ERG-Y: c.ts". Paths come from the agents. Absent otherwise.
@@ -554,6 +556,8 @@ export const tasksCreateRpc = defineRpc({
      */
     start: z.enum(NEW_START_STATES),
     start_note: z.string(),
+    /** What the issue mirror of this Mac publishes of it; absent when nothing. */
+    mirror: z.string().optional(),
   }),
 });
 
@@ -658,7 +662,7 @@ export const tasksUpdateInput = z.object({
 export const tasksUpdateRpc = defineRpc({
   name: "tasks.update",
   input: tasksUpdateInput,
-  output: taskOutput.extend({ changed: z.array(z.string()) }),
+  output: taskOutput.extend({ changed: z.array(z.string()), mirror: z.string().optional() }),
 });
 
 export const tasksStartInput = startCheckInput.extend({
@@ -777,6 +781,7 @@ export const tasksReleaseRpc = defineRpc({
     status: z.string(),
     /** What became of the run's agent: "stopped on this Mac", "stops on <host> once it syncs", or why it could not be stopped. */
     agent: z.string(),
+    mirror: z.string().optional(),
     error: z.string(),
   }),
 });

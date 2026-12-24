@@ -1073,11 +1073,12 @@ write, `server/issues/forge-write.ts` writes it.
 
 - **One machine writes.** Settings → a space → "Mirror issues" is this machine's switch
   (`mirror.json`), off by default; a machine with it off makes no forge call for the mirror at all.
-  Turning it on asks first (`issues.mirror.set` refuses without `confirmed`): briefs become issue
-  text, public in a public repository, and two machines with the switch on would each make an issue
-  for the same task. The confirmation lists each project's repository with the visibility the forge
-  reports (`issues.mirror.read` with `visibility`, cached ten minutes). The check is made only then:
-  a project added later is mirrored without one. Neither RPC is described to God Mode.
+  Turning it on needs `confirmed` and the `revision` of a preview (`issues.mirror.read` with
+  `visibility`, forge reads only, cached ten minutes): briefs become issue text, public in a public
+  repository, and two machines with the switch on would each make an issue for the same task. The
+  confirmed repositories and visibility are kept in `mirror.json`; one added later or made more
+  visible gets nothing until confirmed again
+  ([09-forge-issues.md](09-forge-issues.md#c-two-way-sync)). Neither RPC is described to God Mode.
 - **From committed state.** A pass reads `SpaceSync.committed`, the plan as origin last had it, like
   [`ROADMAP.md`](#derived-files): an edit that never lands on origin never reaches the forge. A pass
   runs every minute and when the switch is turned on; without a change it makes no forge call.

@@ -122,6 +122,18 @@ export const issuesImportRpc = defineRpc({
   }),
 });
 
+/** The task fields the mirror publishes, and what stays in the plan; the preview and God Mode's notes say both. */
+export const MIRROR_WRITES = "the title, brief, labels, assignee's forge login, open/closed state, task id and the space's name";
+export const MIRROR_KEEPS = "acceptance lines, notes, handoffs, clarifications, priority, dependencies and runs";
+
+/** A repository's visibility in words, the public and unknown ones loud. */
+export function visibilityWords(visibility: string): string {
+  if (visibility === "private") return "private";
+  if (visibility === "internal") return "internal: everyone signed in to that server can read it";
+  if (visibility === "public") return "PUBLIC: anyone can read it";
+  return "visibility unknown: treat it as public";
+}
+
 /**
  * The issue mirror of one space on this machine (09-forge-issues.md, the mirror). With `visibility`,
  * each project's repository is asked whether it is public, which reads the forge.
@@ -144,6 +156,10 @@ export const issuesMirrorReadRpc = defineRpc({
      * someone else's repository.
      */
     read_only: z.array(z.string()),
+    /** Repositories not confirmed when the mirror was turned on, or more visible since: nothing is written there. */
+    held: z.array(z.string()),
+    /** Tasks whose issue from this mirror was left over because they carry another: a second writer, or a link by hand. */
+    collisions: z.array(z.string()),
     /** Only with `visibility`: `public`, `private`, `internal`, or `unknown` with the reason in `note`. */
     repositories: z.array(
       z.object({
@@ -153,18 +169,26 @@ export const issuesMirrorReadRpc = defineRpc({
         note: z.string(),
         /** This machine's forge login may push there; false also when that could not be read. The mirror writes only where it may. */
         write: z.boolean(),
+        /**
+         * Issues among the 100 last updated there that carry this space's mirror marker and are not in
+         * this machine's record: another machine mirrors or mirrored the space. Absent: not read.
+         */
+        others: z.number().int().optional(),
       }),
     ),
+    /** Only with `visibility`: what `issues.mirror.set` takes as `preview`. */
+    revision: z.string(),
     error: z.string(),
   }),
 });
 
 /**
- * Turns the mirror of a space on or off on this machine. Turning it on needs `confirmed`: briefs
- * become issue text, public in a public repository, and only one machine should have it on.
+ * Turns the mirror of a space on or off on this machine. Turning it on needs `confirmed` and the
+ * `revision` of a preview: briefs become issue text, public in a public repository, and only one
+ * machine should have it on. While on, the same call confirms a changed scope.
  */
 export const issuesMirrorSetRpc = defineRpc({
   name: "issues.mirror.set",
-  input: z.object({ space, on: z.boolean(), confirmed: z.boolean().optional() }),
+  input: z.object({ space, on: z.boolean(), confirmed: z.boolean().optional(), preview: z.string().optional() }),
   output: z.object({ ok: z.boolean(), on: z.boolean(), error: z.string() }),
 });

@@ -437,7 +437,7 @@ export const OPERATIONS: OperationSpec[] = [
     contract: tasksUpdateRpc,
     title: "Change a task",
     description:
-      "Changes the fields given. status only while no run holds it (else release_task; in_progress with no run: todo, done or canceled); project only before its first start. New labels join the space. Starting is start_task.",
+      "Changes the fields given. status only while no run holds it (else release_task; in_progress with no run: todo, done or canceled); project only before its first start. New labels join the space. Starting is start_task. mirror (task, answers): what gets published; say it.",
     input: tasksUpdateInput,
     risk: "low",
     outcome: ACTION_OUTCOME,
