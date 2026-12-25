@@ -136,6 +136,22 @@ A brief that lists something under an **Open questions** heading or line (also *
 remove it from the brief to let the task go; "none" does not count as a question, and a clarification
 alone does not clear one. A start of that one task still goes and shows the question.
 
+### Retrying an agent that failed on a transient error (pilot)
+
+**Settings → Paseo Dash → Recovery of failed agents** is off until you change it, and is this Mac's own.
+It covers only an agent whose turn failed on a usage limit (5-hour or weekly) or a lost connection.
+
+- **Propose only** shows the retry and its time under the task's Health, and sends nothing.
+- **Send "continue"** writes one message to the same chat, after the limit's reset or after 2, 10 and 30
+  minutes for a lost connection. It never makes an agent, a workspace or a claim.
+- A run gets at most 3 retries, none sent later than 6 hours after its failure. **Cancel automatic
+  retries** on the task screen ends them; a message already on its way still arrives. After that the failed run is yours, as before.
+- Nothing is sent when it is not certain which agent the start made, when the agent or a sub-agent of it
+  works or asks something, when someone wrote to the chat after the failure, when the task is paused,
+  left to a person, changed or no longer held by this run, or when the plan or Paseo cannot be read.
+- Sending needs a Paseo that takes a queued message. An older one refuses it, and the run is yours.
+- Turned off, nothing is sent or shown, and everything else works as without it.
+
 ### Work that only a person can do
 
 Some tasks are not for an agent: signing a contract, a decision only the owner makes. To keep them

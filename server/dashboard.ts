@@ -20,6 +20,7 @@ import { Runner, type RunnerOptions } from "./runner/runner.ts";
 import { type RunRecord, RunStore } from "./runner/runs.ts";
 import { type AgentStopper, stopUnresolved, stopWhy } from "./runner/stop.ts";
 import { Autopilot } from "./autopilot.ts";
+import { Recovery } from "./recovery/recovery.ts";
 import { activityOf, Tracker, type TrackerOptions } from "./tracker/tracker.ts";
 import { RunFollower, type FollowerOptions } from "./tracker/follow.ts";
 import { AgentToolsBridge, sameToken } from "./agent-tools/bridge.ts";
@@ -158,6 +159,8 @@ export class Dashboard {
   private stopsFrom = "";
   /** This machine's autopilot flags and passes; set once this installation owns the data. */
   autopilot: Autopilot | undefined;
+  /** This machine's opt-in retries of a failed agent (server/recovery/); the owner's only. */
+  recovery: Recovery | undefined;
   private readonly options: DashboardOptions;
   private timer: ReturnType<typeof setInterval> | undefined;
   private started: Promise<void> | undefined;
@@ -680,10 +683,13 @@ export class Dashboard {
     this.stopsSince();
     this.autopilot = new Autopilot(this, join(this.dataDir, "autopilot.json"));
     this.queue = new ManagedQueue(this, this.dataDir);
+    this.recovery = new Recovery(this, join(this.dataDir, "recovery.json"));
+    if (this.recovery.movedAside) this.warnings.push(`the recovery pilot's record could not be read and was moved to ${this.recovery.movedAside}; it is off`);
     for (const aside of this.queue.store.movedAside) this.warnings.push(`a managed queue file could not be read and was moved to ${aside}; check the managed queue in Settings`);
     if (this.runs.movedAside) this.warnings.push(`the list of runs could not be read and was moved to ${this.runs.movedAside}`);
     this.runs.onActivity = (run, previous) => {
       noteActivity(this, run, previous);
+      if (run.activity === "working" && previous !== "working") this.recovery?.turnStarted(run.run_id);
       // An agent that stops working may free one of the autopilot's slots: a queued task need not wait
       // for the next sync. The pass itself decides; it does nothing without flags.
       if ((previous === "working" || previous === "needs_input") && (run.activity === "stopped" || run.activity === "failed" || run.activity === "waiting")) {
@@ -778,6 +784,8 @@ export class Dashboard {
       }
       // With the plans fresh: what the autopilot may start now (server/autopilot.ts).
       await this.autopilot?.pass().catch((error: unknown) => console.error(`dashboard: autopilot pass failed: ${String(error)}`));
+      // After the autopilot, whose pass pauses what failed: a paused run is not retried (server/recovery/).
+      await this.recovery?.pass().catch((error: unknown) => console.error(`dashboard: recovery pass failed: ${String(error)}`));
       // Not waited for: it asks the forges, and the next sync must not wait on them.
       void this.reconciler.pass().catch((error: unknown) => console.error(`dashboard: reconcile pass failed: ${String(error)}`));
     } finally {

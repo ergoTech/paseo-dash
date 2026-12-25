@@ -54,6 +54,8 @@ export interface LaunchInput {
   settings: AgentSettings;
   /** The consult pilot this run was started under; kept so the run can say what Paseo reports against it. */
   pilot?: Pilot;
+  /** A hash of the instructions in the prompt (server/recovery/instructions.ts). */
+  instructions?: string;
   started: string;
   /** The agent tools bridge for this run, when available, and the token it carries. */
   tools?: { server: McpServerConfig; policy: ToolPolicy; token: string };
@@ -166,6 +168,7 @@ export class Runner {
       activity: "launching",
       activityAt: this.stamp(),
       ...(input.pilot ? { pilot: input.pilot } : {}),
+      ...(input.instructions ? { instructions: input.instructions } : {}),
       asked: {
         ...(input.settings.modeId ? { modeId: input.settings.modeId } : {}),
         mode: input.settings.mode,

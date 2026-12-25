@@ -36,6 +36,7 @@ import {
   words,
 } from "./resolve.ts";
 import { newToken } from "../agent-tools/bridge.ts";
+import { instructionsHash } from "../recovery/instructions.ts";
 import { agentTitle, buildPrompt } from "../runner/prompt.ts";
 import { pilotReport } from "../runner/pilot.ts";
 import { ambiguousAgents, droppedUnfound } from "../runner/runner.ts";
@@ -940,6 +941,8 @@ export async function startTask(ctx: WriteContext, input: RpcInput<typeof tasksS
     }),
     settings: plan.settings,
     ...(plan.pilot ? { pilot: plan.pilot } : {}),
+    // Of the same loaded file the prompt is built from.
+    instructions: instructionsHash(found.space.sync.root, loaded),
     started: run.run_started,
     tools,
   };
