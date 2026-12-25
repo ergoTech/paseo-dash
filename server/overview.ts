@@ -34,7 +34,7 @@ function syncedText(sync: SpaceSync): string {
  * When a task in review started to wait: its run's move to review, else the run's start. A date from
  * before the run (a claim by an older version that did not clear it) is an earlier run's.
  */
-function reviewSince(task: { run_review_at?: string; run_started?: string }): string {
+export function reviewSince(task: { run_review_at?: string; run_started?: string }): string {
   const started = task.run_started ?? "";
   return task.run_review_at && task.run_review_at >= started ? task.run_review_at : started;
 }

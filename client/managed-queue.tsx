@@ -29,7 +29,7 @@ const STARTS = Array.from({ length: MAX_QUEUE_STARTS }, (_, i) => String(i + 1))
 /** Rows one list of the report shows; the rest are counted. */
 const ROWS = 12;
 
-function useQueue() {
+export function useQueue() {
   const read = useRpc(queueReadRpc);
   return useQuery({ queryKey: ["dashboard", "queue"], queryFn: () => read({}), refetchInterval: REFRESH_MS });
 }

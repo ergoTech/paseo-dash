@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { type QueueItem, seenKey, toastPlan } from "./owner-queue.ts";
 
-const it = (id: string, ready_at = "t1", seen = false): QueueItem => ({ id, title: id, why: "", task: "", command: "", ready_when: "", ready_at, seen });
+const it = (id: string, ready_at = "t1", seen = false): QueueItem => ({ id, title: id, why: "", task: "", run: "", command: "", ready_when: "", ready_at, seen });
 
 test("the first answer toasts once with the unseen total, and not at all when nothing is unseen", () => {
   assert.equal(toastPlan(undefined, [it("a"), it("b"), it("c", "t1", true)]).toast, 2);

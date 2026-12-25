@@ -477,9 +477,10 @@ export const tasksSendBackRpc = defineRpc({
 
 /**
  * This machine's display choices (04-ux.md, Surfaces): `space_rows` adds a sidebar row per space
- * next to the all-spaces "Paseo Dash" row; off unless turned on. Settings screen only.
+ * next to the all-spaces "Paseo Dash" row. `grouped_nav`: the space screen groups its tabs as
+ * Decisions, Execution, Plan and Releases (shared/nav-groups.ts). Both off unless turned on. Screens only.
  */
-const uiPrefs = z.object({ space_rows: z.boolean() });
+const uiPrefs = z.object({ space_rows: z.boolean(), grouped_nav: z.boolean() });
 
 /** How many places the search remembers as recent. */
 export const RECENT_MAX = 10;

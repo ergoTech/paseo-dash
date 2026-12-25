@@ -13,10 +13,12 @@ import { readJsonFile, writeJsonFile } from "./json-file.ts";
 const prefsSchema = z.object({
   version: z.literal(1),
   space_rows: z.boolean(),
+  // A file from before the grouping has none: off.
+  grouped_nav: z.boolean().default(false).catch(false),
   // A file from before the recent places has none; a list that does not read is dropped, not the file.
   recent: z.array(recentItem).max(RECENT_MAX).default([]).catch([]),
 });
-export type UiPrefs = { space_rows: boolean };
+export type UiPrefs = { space_rows: boolean; grouped_nav: boolean };
 
 export class UiPrefsStore {
   private readonly path: string;
@@ -27,13 +29,13 @@ export class UiPrefsStore {
   constructor(dir: string) {
     this.path = join(dir, "ui.json");
     // Off by default: with several spaces the sidebar shows the one all-spaces row.
-    const read = readJsonFile(this.path, prefsSchema, () => ({ version: 1 as const, space_rows: false, recent: [] }));
+    const read = readJsonFile(this.path, prefsSchema, () => ({ version: 1 as const, space_rows: false, grouped_nav: false, recent: [] }));
     this.prefs = read.value;
     this.movedAside = read.movedAside;
   }
 
   get(): UiPrefs {
-    return { space_rows: this.prefs.space_rows };
+    return { space_rows: this.prefs.space_rows, grouped_nav: this.prefs.grouped_nav };
   }
 
   set(change: Partial<UiPrefs>): UiPrefs {
@@ -77,7 +79,7 @@ export function addRecent(dashboard: { prefs: UiPrefsStore | undefined; owner: b
 
 /** The `ui.prefs` read: the defaults when this installation does not own the data. */
 export function readPrefs(dashboard: { prefs: UiPrefsStore | undefined; owner: boolean; ownerReason: string }): UiPrefs & { error: string } {
-  if (!dashboard.prefs) return { space_rows: false, error: dashboard.owner ? "" : dashboard.ownerReason };
+  if (!dashboard.prefs) return { space_rows: false, grouped_nav: false, error: dashboard.owner ? "" : dashboard.ownerReason };
   return { ...dashboard.prefs.get(), error: "" };
 }
 

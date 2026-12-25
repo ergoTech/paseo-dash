@@ -105,7 +105,7 @@ export function useAutopilot() {
   return useQuery({ queryKey: ["dashboard", "autopilot"], queryFn: () => read({}), refetchInterval: REFRESH_MS });
 }
 
-function useSetAutopilot() {
+export function useSetAutopilot() {
   const set = useRpc(autopilotSetRpc);
   const toast = useToast();
   const refresh = useRefresh();
