@@ -1,3 +1,4 @@
+import "../../scripts/test-tmp.mjs";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
