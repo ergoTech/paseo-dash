@@ -1,4 +1,5 @@
-// Preloaded into every test process (`node --test --import ./scripts/test-tmp.mjs`).
+// Preloaded by `npm test`, and imported by every test file and helper that uses os.tmpdir(), so a
+// bare `node --test <file>` cleans up too.
 // Tests create scratch directories through os.tmpdir() and never remove them. This gives each
 // test process its own scratch root, points TMPDIR at it (os.tmpdir() reads TMPDIR on every call,
 // and child processes such as git inherit it), and removes the root when the process ends.
