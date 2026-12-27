@@ -5,7 +5,7 @@ import { openQuestion } from "../auto-start.ts";
  * (JOBBY-1555K). One policy for every start, the dashboard's confirmation, the autopilot and God Mode:
  *
  * - clear: a short brief with a few acceptance lines → Sonnet 5.6, effort medium;
- * - localized: more lines or a longer brief, nothing uncertain or risky → Sonnet 5.6, effort high;
+ * - localized: more lines or a longer brief, nothing uncertain or risky → Sonnet 5.6, effort medium;
  * - complex: no acceptance criteria, an open question in the brief, many acceptance lines, or a title
  *   or label naming uncertain or risky work (architecture, more than one repository, migration,
  *   security, authentication, research or a spike, audit, rewrite, concurrency) → Opus 5.6, effort high.
@@ -33,7 +33,7 @@ export type Tier = (typeof TIERS)[number];
 /** What each tier starts with: a model id and an effort id as Paseo lists them for Claude. */
 export const TIER_SETTINGS: Record<Tier, { model: string; effort: string }> = {
   clear: { model: "claude-sonnet-5-6", effort: "medium" },
-  localized: { model: "claude-sonnet-5-6", effort: "high" },
+  localized: { model: "claude-sonnet-5-6", effort: "medium" },
   complex: { model: "claude-opus-5-6", effort: "high" },
 };
 

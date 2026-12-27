@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Localized tasks start on Sonnet medium
+
+- The model pick for a localized task (4–6 acceptance lines or a longer brief, nothing risky) is now
+  Sonnet 5.6 at medium effort; it was high. Complex tasks stay on Opus 5.6 high.
+
 ### One place for decisions and automatic starts (JOBBY-7BGRF, pilot)
 
 - Settings → Paseo Dash → Navigation groups the space screen's tabs as Decisions, Execution, Plan and

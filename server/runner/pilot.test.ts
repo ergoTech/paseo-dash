@@ -34,7 +34,9 @@ const prompt = (s: Setup) => String([...s.fake.agents.values()][0]!.request.prom
 const config = (s: Setup) => [...s.fake.agents.values()][0]!.request.config as Record<string, unknown>;
 
 test("the pilot's pins are the policy's Sonnet at medium or high", () => {
-  assert.deepEqual([PILOT_PROVIDER, PILOT_MODEL, [...PILOT_EFFORTS]], ["claude", TIER_SETTINGS.clear.model, [TIER_SETTINGS.clear.effort, TIER_SETTINGS.localized.effort]]);
+  assert.deepEqual([PILOT_PROVIDER, PILOT_MODEL, [...PILOT_EFFORTS]], ["claude", TIER_SETTINGS.clear.model, ["medium", "high"]]);
+  assert.equal(TIER_SETTINGS.localized.model, PILOT_MODEL);
+  assert.ok([TIER_SETTINGS.clear, TIER_SETTINGS.localized].every((tier) => PILOT_EFFORTS.includes(tier.effort)), "what the policy picks, the pilot allows");
 });
 
 test("consult manual: the read-back, the start and the agent agree on Claude Sonnet 5.6, and the agent is told to ask and wait", async () => {

@@ -20,13 +20,13 @@ test("risk words count in the title and labels only, not as a path, a code span 
   }
 });
 
-test("the policy: a clear local task gets Sonnet 5.6 medium, a bigger one Sonnet 5.6 high, an uncertain or risky one Opus 5.6 high", () => {
+test("the policy: a clear local task gets Sonnet 5.6 medium, a bigger one Sonnet 5.6 medium, an uncertain or risky one Opus 5.6 high", () => {
   const clear = pickForTask(task({}));
   assert.deepEqual([clear.tier, clear.model, clear.effort], ["clear", "claude-sonnet-5-6", "medium"]);
   assert.equal(clear.reason, "2 acceptance lines, a short brief, nothing uncertain or risky named");
 
   const bigger = pickForTask(task({ acceptance: ["a", "b", "c", "d", "e"] }));
-  assert.deepEqual([bigger.tier, bigger.model, bigger.effort], ["localized", "claude-sonnet-5-6", "high"]);
+  assert.deepEqual([bigger.tier, bigger.model, bigger.effort], ["localized", "claude-sonnet-5-6", "medium"]);
   assert.match(bigger.reason, /^5 acceptance lines/);
   assert.equal(pickForTask(task({ brief: "x".repeat(1200) })).tier, "localized", "a longer brief");
   assert.equal(pickForTask(task({ brief: "y ".repeat(5000) })).tier, "localized", "a long, detailed brief is clearer, not riskier");
@@ -119,9 +119,9 @@ test("the autopilot starts a new ready task with the task's pick", async () => {
   try {
     const created = await createTask(s.ctx, { space: "TST", title: "Tidy the footer", project: "core", brief: "Align the footer links.", acceptance: ["aligned", "no other change", "screenshot", "test", "lint"] }, "dashboard");
     assert.equal(created.start, "queued", created.start_note);
-    assert.match(created.start_note, /starts once on claude-sonnet-5-6 in .*effort High \(high, picked for the task\)/);
+    assert.match(created.start_note, /starts once on claude-sonnet-5-6 in .*effort Medium \(medium, picked for the task\)/);
     await settled(() => s.fake.agents.size === 1);
-    assert.deepEqual([config(s).provider, config(s).thinkingOptionId], ["claude/claude-sonnet-5-6", "high"]);
+    assert.deepEqual([config(s).provider, config(s).thinkingOptionId], ["claude/claude-sonnet-5-6", "medium"]);
   } finally {
     s.stop();
   }
