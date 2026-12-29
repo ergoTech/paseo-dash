@@ -186,7 +186,7 @@ Mode) погоджено з користувачем і лежить у `docs/de
     (`onHook`/`beforeHook`): на 0.15+ вони йдуть через `addHook` з новими назвами, бо `server.on` і
     `server.before` там deprecated і «removed after 2027-04-30»);
   - `npm run typecheck` — `tsc --noEmit` (тести `*.test.ts` теж typecheck-аються);
-  - `npm test` — `node --test --import ./scripts/test-tmp.mjs` (Node 22.18+ з type stripping; на машині Node 25). Preload дає кожному тестовому процесу власний корінь у `$TMPDIR` (`pd-t-*`), виставляє на нього `TMPDIR` і видаляє на виході, бо тести самі свої `mkdtempSync` не чистять. Голий `node --test` без `--import` знову засмічує `$TMPDIR`;
+  - `npm test` — `node --test --import ./scripts/test-tmp.mjs` (Node 22.18+ з type stripping; на машині Node 25). Preload дає кожному тестовому процесу власний корінь у `$TMPDIR` (`pd-t-*`), виставляє на нього `TMPDIR` і видаляє на виході, бо тести самі свої `mkdtempSync` не чистять. Голий `node --test <файл>` прибирає теж: кожен тестовий файл і `testing.ts`, що викликає `tmpdir()`, сам імпортує `scripts/test-tmp.mjs` (це перевіряє `shared/test-tmp.test.ts`);
   - `GODMODE_CHECKOUT=<окремий клон God Mode> npm test` — ще й прогін опису через
     `parseCapabilities` самого God Mode. Клон — не копія під `~/.paseo`
     (`git clone --depth 1 --branch v0.12.1 https://github.com/devXpro/paseo-god-mode-plugin <dir>`);

@@ -1,3 +1,4 @@
+import "../../scripts/test-tmp.mjs";
 import { taskView } from "../views.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";

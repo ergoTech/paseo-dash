@@ -1,3 +1,4 @@
+import "../../scripts/test-tmp.mjs";
 import type { Overview } from "../../shared/overview.ts";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
