@@ -459,7 +459,7 @@ and the model follows the task however it is started.
   | Work | `model` | `thinking` |
   |---|---|---|
   | A clear local fix | `claude-sonnet-5-6` | `medium` |
-  | Harder local work | `claude-sonnet-5-6` | `high` |
+  | Harder local work | `claude-sonnet-5-6` | `medium` |
   | Unclear, architecture, more than one repository, or high risk | `claude-opus-5-6` | `high` |
 
   This is guidance in a description, not a check, with these limits. No handler of this plugin sees a

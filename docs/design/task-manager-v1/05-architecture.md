@@ -654,8 +654,8 @@ agent ends as stopped, not failed.
   only where no profile applies and this Mac's provider is `claude`, the one the task's policy picks
   (`server/runner/model-policy.ts`), then the provider's default model. The policy reads only what every
   task already has (title, brief, acceptance, labels), so old tasks get a pick without a new field:
-  Sonnet 5.6 with effort `medium` for a brief of at most 1000 characters with at most three acceptance
-  lines, Sonnet 5.6 `high` for up to six lines or a longer brief, Opus 5.6 `high` for no acceptance, an
+  Sonnet 5.6 with effort `medium` for up to six acceptance lines, however long the brief (since
+  2026-12-27 the two local tiers differ only in the reason they give), Opus 5.6 `high` for no acceptance, an
   open question in the brief, more than six lines, or a title or label naming uncertain or risky work
   (architecture, more than one repository, migration, security, research or a spike, audit, rewrite,
   concurrency). Risk words in the brief do not count: briefs cite their sources (a research, an

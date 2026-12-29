@@ -27,8 +27,9 @@ export const CONSULT_MODES = ["manual", "native"] as const;
 export type ConsultMode = (typeof CONSULT_MODES)[number];
 
 /**
- * What a pilot may run on: the policy's Sonnet, the executor of local tasks, at medium or high. Written
- * out, not read from model-policy.ts, which this module's importers load first; a test holds them equal.
+ * What a pilot may run on: the policy's Sonnet, the executor of local tasks, at medium (the policy's
+ * effort) or high (a person's pick). Written out, not read from model-policy.ts, which this module's
+ * importers load first; a test holds the model equal and the policy's efforts allowed.
  */
 export const PILOT_PROVIDER = "claude";
 export const PILOT_MODEL = "claude-sonnet-5-6";
