@@ -123,7 +123,7 @@ export function resumeCheck(ctx: WriteContext, input: RpcInput<typeof resumeChec
     title: task.title,
     space,
     paused,
-    then: `Once resumed, this Mac's autopilot may start it on its own, with no further question: at a check of the plans, while fewer than ${max} of this Mac's runs are at work and no usage limit holds starts${floor.min_left ? `, with at least ${floor.min_left}% of the limit left` : ""}.`,
+    then: `Once resumed, this Mac's autopilot may start it on its own, with no further question: at a check of the plans, while fewer than ${max} of this Mac's runs are at work and no usage limit of its provider holds it${floor.min_left ? `, with at least ${floor.min_left}% of the limit left` : ""}.`,
     state: "paused",
     next: "",
     error: "",

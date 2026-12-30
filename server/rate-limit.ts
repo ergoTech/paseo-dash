@@ -201,8 +201,16 @@ export const USAGE_FRESH_MS = 30 * 60_000;
 /** A share of 100 as a person reads it, rounded down: 79.96 left is never said as the 80 it is short of. */
 const pct = (value: number): string => `${Math.floor(value * 10) / 10}%`;
 
+/** How far ahead of this clock a reading may say it was made and still be believed. */
+const CLOCK_SKEW_MS = 5 * 60_000;
+
+/** Where the numbers come from; said with every verdict. */
+const SOURCE = "Paseo's usage report";
+/** Paseo tells a plugin no login of a new agent, so no account in the report can be matched to it. */
+const MATCH = "whether a new agent uses this account is unknown";
+
 /** An account as the text names it: Paseo labels a login by its e-mail, and this text reaches ChatGPT too. */
-const masked = (name: string): string => name.replace(/([^\s(@])[^\s(@]*@/g, "$1…@");
+export const masked = (name: string): string => name.replace(/([^\s(@])[^\s(@]*@/g, "$1…@");
 
 export interface FloorVerdict {
   /** Why an automatic start waits; "" when it may go. */
@@ -225,7 +233,7 @@ export function floorVerdict(usage: ProviderUsage, provider: string, floor: numb
   if (floor <= 0) return { hold: "", left: "" };
   // Paseo's client adds "requestType=… code=…" to a refused request: no help to a person.
   const unknown = (why: string, step: string): FloorVerdict => ({
-    hold: `automatic starts need at least ${floor}% of ${provider}'s usage limit left, and what is left is unknown: ${masked(why).replace(/\s+requestType=.*$/s, "").replace(/\.$/, "")}. ${step}, or turn the usage floor off (Settings → Autopilot)`,
+    hold: `automatic ${provider} starts need at least ${floor}% of its usage limit left, and what is left is unknown: ${masked(why).replace(/\s+requestType=.*$/s, "").replace(/\.$/, "")}. ${step}, or turn the usage floor off (Settings → Autopilot). Source: ${SOURCE}`,
     left: "",
   });
   if ("unavailable" in usage) {
@@ -238,10 +246,11 @@ export function floorVerdict(usage: ProviderUsage, provider: string, floor: numb
   const [account] = usage.accounts;
   if (!account) return unknown("the usage report lists no account", "Check Plan usage in Paseo");
   // Named also when it is the only one labeled: Paseo leaves out a login it cannot read, and the next one is then first.
-  const of = usage.accounts.length > 1 || account.name.includes("(") ? `${masked(account.name)}: ` : "";
+  const of = usage.accounts.length > 1 || account.name.includes("(") ? `${masked(account.name)}${usage.accounts.length > 1 ? `, the first of ${usage.accounts.length} accounts listed` : ""}: ` : "";
   if (account.error) return unknown(`${of}${account.error}`, "Check that login in Paseo's Plan usage");
   const { readAt } = account;
   if (!readAt) return unknown(`${of}the usage report does not say when it was read`, "Press Refresh in Paseo's Plan usage");
+  if (readAt.getTime() - now.getTime() > CLOCK_SKEW_MS) return unknown(`${of}the usage report says it was read at ${readAt.toISOString()}, which is in the future`, "Check this Mac's clock and press Refresh in Paseo's Plan usage");
   if (now.getTime() - readAt.getTime() > USAGE_FRESH_MS) return unknown(`the oldest reading in Paseo's usage report is from ${readAt.toISOString()}, over ${USAGE_FRESH_MS / 60_000} min ago, and Paseo does not say which provider's it is`, "Press Refresh in Paseo's Plan usage");
   if (!account.windows.length) return unknown(`${of}the usage report has no window with a limit`, "Check Plan usage in Paseo");
   const low: string[] = [];
@@ -256,8 +265,9 @@ export function floorVerdict(usage: ProviderUsage, provider: string, floor: numb
     left.push(said);
     if (w.remainingPct < floor) low.push(said);
   }
+  const read = `${SOURCE}, read ${readAt.toISOString()}, ${Math.max(0, Math.floor((now.getTime() - readAt.getTime()) / 60_000))} min old; ${MATCH}`;
   return {
-    hold: low.length ? `${provider} has less of its usage limit left than the ${floor}% automatic starts need (Settings → Autopilot): ${of}${low.join("; ")}` : "",
-    left: `${provider}: ${of}${left.join("; ")}`,
+    hold: low.length ? `${provider} has less of its usage limit left than the ${floor}% automatic starts need (Settings → Autopilot): ${of}${low.join("; ")}. Source: ${read}` : "",
+    left: `${provider}: ${of}${left.join("; ")}. Source: ${read}`,
   };
 }

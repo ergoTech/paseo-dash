@@ -1,3 +1,4 @@
+import { holdsOn, limitText } from "../autopilot.ts";
 import type { RpcInput, RpcOutput } from "@getpaseo/plugin";
 import { DEFAULT_QUEUE_STARTS, QUEUE_CARDS, QUEUE_WINDOW_HOURS, type QueueAction, type queuePreviewRpc, type queueReadRpc, type queueSetRpc } from "../../shared/managed-queue.ts";
 import type { Task } from "../../shared/model.ts";
@@ -57,7 +58,6 @@ function holdOf(dashboard: Dashboard, space: string, project: string, used: numb
   if (!dashboard.spaces.get(space)?.record.mapping[project]) return `project ${project} is not mapped on this Mac: no card of it can start from here (open it in Paseo first)`;
   const autopilot = dashboard.autopilot?.read();
   if (!autopilot) return "Paseo Dash has not started its autopilot on this Mac";
-  if (autopilot.limit.until) return `a usage limit holds every start until ${autopilot.limit.until} (${autopilot.limit.source})`;
   if (autopilot.running >= autopilot.max_running) return `all ${autopilot.max_running} places of this Mac are at work (Settings → Autopilot); the next start waits for one`;
   if (used >= max) return `the limit of ${max} starts in ${QUEUE_WINDOW_HOURS} hours is reached; the next is free ${nextFree}`;
   return "";
@@ -77,8 +77,10 @@ export function queueReason(ctx: WriteContext, space: SpaceEntry, task: Task): s
   const used = dashboard.queue!.store.used(key, task.project!);
   const oldest = used.at(-1)?.at;
   const nextFree = oldest ? `at ${new Date(Date.parse(oldest) + QUEUE_WINDOW_HOURS * 3_600_000).toISOString()}` : "";
-  // The usage floor of the default provider, only while its last reading is fresh.
-  const hold = holdOf(dashboard, key, task.project!, used.length, policy.max_starts, nextFree) || (dashboard.autopilot?.freshFloorHold() ?? "");
+  // A usage limit of the card's provider, as last resolved; the usage floor of the default one, only while its last reading is fresh.
+  const provider = dashboard.autopilot?.knownProvider(key, task);
+  const limited = holdsOn(dashboard.autopilot?.read().limits ?? [], provider).map(limitText).join("; ");
+  const hold = holdOf(dashboard, key, task.project!, used.length, policy.max_starts, nextFree) || limited || (dashboard.autopilot?.freshFloorHold() ?? "");
   return [hold, `${card.action.replace(/_/g, " ")}: ${card.reason}`].filter(Boolean).join("; ");
 }
 
@@ -136,11 +138,12 @@ export async function previewQueue(ctx: WriteContext, input: RpcInput<typeof que
     if (why) return { ...card, action: "needs_owner", needs: "refused", reason: why, step: "a start would be refused: settle that, or start it yourself from its own screen" };
     return card;
   });
-  // The usage floor holds a card by the provider it would run on: the queue goes to the first it does not hold.
+  // A usage limit and the usage floor hold a card by the provider it would run on: the queue goes to the first it does not hold.
   const ready = cards.filter((card) => startable(card) && !card.busy);
-  const floors = await Promise.all(ready.map(async (card) => (await dashboard.autopilot?.floorHold(key, space.sync.plan.entities.get(card.id)!.entity as Task)) ?? ""));
+  const floors = await Promise.all(ready.map(async (card) => (await dashboard.autopilot?.providerHold(key, space.sync.plan.entities.get(card.id)!.entity as Task)) ?? ""));
   const free = floors.indexOf("");
-  const floor = free < 0 ? (floors[0] ?? "") : "";
+  // With no card to judge, every provider's hold is said.
+  const floor = free < 0 ? (floors[0] ?? (autopilot?.limits ?? []).map(limitText).join("; ")) : "";
   const first = ready[Math.max(free, 0)];
   for (const card of ready) if (card !== first && card.action === "next") card.action = "queued";
   if (first) {

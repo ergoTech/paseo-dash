@@ -1,3 +1,4 @@
+import { holdsOn, type LimitHold, limitText } from "../autopilot.ts";
 import type { OutsideChat } from "../../shared/chats.ts";
 import type { EligibilityCode, EligibilityKind, EligibilityReason } from "../../shared/eligibility.ts";
 import { hasLiveRun, type Task, unheld } from "../../shared/model.ts";
@@ -44,17 +45,23 @@ export interface EligibilityFacts {
 
 /** What holds every automatic start on this Mac now: read once, then asked for each task. */
 export interface AutomaticHold {
-  limit: { until: string; source: string };
+  limits: LimitHold[];
+  /** The provider a task's start would use, as last resolved; undefined when not known. */
+  providerOf: (space: string, task: Task) => string | undefined;
   /** The usage floor's recent verdict for this Mac's default provider; "" when it holds nothing or none is recent. */
   floor: string;
 }
 
 /** For a caller that only asks which fact decides: an automatic hold never does. */
-export const NO_HOLD: AutomaticHold = { limit: { until: "", source: "" }, floor: "" };
+export const NO_HOLD: AutomaticHold = { limits: [], providerOf: () => undefined, floor: "" };
 
 export function automaticHold(dashboard: Dashboard): AutomaticHold {
   const autopilot = dashboard.autopilot;
-  return { limit: autopilot?.read().limit ?? NO_HOLD.limit, floor: autopilot?.freshFloorHold() ?? "" };
+  return {
+    limits: autopilot?.read().limits ?? [],
+    providerOf: (space, task) => autopilot?.knownProvider(space, task),
+    floor: autopilot?.freshFloorHold() ?? "",
+  };
 }
 
 /** Todo with no run, or in progress with none: the only tasks that have reasons. */
@@ -99,7 +106,10 @@ export function eligibilityOf(dashboard: Dashboard, plan: Plan, task: Task, fact
   else if (!plan.space?.projects[task.project]) add("unlisted_project", `project ${task.project} is not one of the space's projects`, "add the project to the space, or set another project on the task");
   else if (!facts.mapping[task.project]) add("not_mapped", `project ${task.project} is not mapped on this Mac`, "open the project in Paseo on this Mac");
 
-  if (held.limit.until) add("usage_limit", cut(`a usage limit holds every automatic start until ${held.limit.until} (${held.limit.source})`, 200), "wait until then, or start this one task yourself");
+  // A card whose provider is not known says every hold, each naming its provider.
+  const provider = held.limits.length ? held.providerOf(plan.space?.key ?? "", task) : undefined;
+  const limited = holdsOn(held.limits, provider);
+  if (limited.length) add("usage_limit", cut(limited.map(limitText).join("; "), 200), "wait until then, or start this one task yourself");
   // The floor was read for this Mac's default provider: a task or space that picks a profile may use another one.
   if (held.floor && !task.agent_profile && !plan.space?.defaults.agent_profile) add("usage_floor", cut(held.floor, 200), "wait for the usage window to reset, or start this one task yourself");
   return out;

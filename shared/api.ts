@@ -1185,7 +1185,7 @@ export const startCandidatesRpc = defineRpc({
       stopped: z.number().int(),
       review: z.number().int(),
       free: z.number().int(),
-      /** A usage limit holding every start (until when and why), else the usage floor holding automatic ones; "" when none. */
+      /** The usage limits met, each holding its own provider's automatic starts (until when and why), else the usage floor holding automatic ones; "" when none. */
       hold: z.string(),
     }),
     counts: z.record(z.string(), z.number().int()),

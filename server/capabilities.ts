@@ -385,9 +385,9 @@ export const OPERATIONS: OperationSpec[] = [
     contract: autopilotReadRpc,
     title: "What starts by itself",
     description:
-      "Why a task did not start: this Mac's autopilot; only the user sets it, in Paseo Dash. A paused task: resume_task. running counts agents at work; a stopped or failed one, or review awaiting acceptance, does not. limit, floor: what usage holds starts.",
+      "Why a task did not start: this Mac's autopilot; only the user sets it, in Paseo Dash. A paused task: resume_task. running counts agents at work; a stopped or failed one, or review awaiting acceptance, does not. limits, floor: what usage holds starts.",
     input: z.object({}),
-    fields: ["flags", "running", "max_running", "runs", "limit", "floor", "started"],
+    fields: ["flags", "running", "max_running", "runs", "limits", "floor", "started"],
     outcome: READ_OUTCOME,
     untrusted: true,
   },

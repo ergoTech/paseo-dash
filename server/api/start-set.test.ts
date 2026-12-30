@@ -278,8 +278,8 @@ test("the usage floor holds no task the user asked to start now, also one left t
     assert.equal((await releaseTask(s.ctx, { task: "TST-TASK1", to: "done" })).ok, true);
     await autopilot.passNow(s.ctx);
     assert.equal(s.task("TST-DEP01")?.status, "todo");
-    assert.match(readAutopilot(s.ctx).flags.find((f) => f.task === "TST-DEP01")?.state ?? "", /^waits: automatic starts need at least 80% .* unknown: this Paseo has no usage report/);
-    assert.match(readAutopilot(s.ctx).flags.find((f) => f.task === "TST-FX001")?.state ?? "", /^waits: automatic starts need at least 80%/);
+    assert.match(readAutopilot(s.ctx).flags.find((f) => f.task === "TST-DEP01")?.state ?? "", /^waits: automatic claude starts need at least 80% .* unknown: this Paseo has no usage report/);
+    assert.match(readAutopilot(s.ctx).flags.find((f) => f.task === "TST-FX001")?.state ?? "", /^waits: automatic claude starts need at least 80%/);
   } finally {
     Date.now = clock;
     s.stop();

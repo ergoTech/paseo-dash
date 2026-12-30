@@ -63,7 +63,13 @@ function AutopilotLimit() {
           label={a && !a.error ? `Slots in use: ${a.running} of ${a.max_running}` : "Slots in use"}
           hint="A run holds a slot while its agent is being started, works, asks for a permission, or waits for your reply in a task in progress. A stopped or failed agent holds none, though its task stays held until you release it; nor does a task in review, which waits for your acceptance."
         />
-        {a?.limit.until ? <SettingsRow label="Starts wait for a usage limit" hint={`Until ${new Date(a.limit.until).toLocaleString()}: ${a.limit.source}`} /> : null}
+        {a?.limits.map((l) => (
+          <SettingsRow key={l.provider} label={`${l.provider ? `Automatic ${l.provider} starts` : "All automatic starts"} wait for a usage limit`} hint={`Until ${new Date(l.until).toLocaleString()}: ${l.source}`} />
+        ))}
+        <SettingsRow
+          label="What holds an automatic start"
+          hint="Four separate limits: this Mac's slots (above); one run at a time per project for a project's autopilot; the managed queue's starts in its rolling window; and the agent's provider, by a usage limit it met or the usage floor. A provider's hold covers every automatic start on that provider on this Mac and no other provider's. The Start button is held by none of them."
+        />
         {[...holding, ...idle].map((run) => (
           <SettingsRow key={`${run.space}:${run.task}`} label={`${run.task} · ${run.title}`} hint={slotNote(run)} />
         ))}

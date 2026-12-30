@@ -572,8 +572,8 @@ export const autopilotReadRpc = defineRpc({
         holds_place: z.boolean(),
       }),
     ),
-    /** A usage limit holding every start: until when (ISO) and how that is known; both "" when none holds. */
-    limit: z.object({ until: z.string(), source: z.string() }),
+    /** Usage limits met, one per provider: it holds that provider's automatic starts until `until` (ISO), and no other's; `provider` "": not known, so every one is held. */
+    limits: z.array(z.object({ provider: z.string(), until: z.string(), source: z.string() })),
     /**
      * The usage floor: automatic starts wait while less than `min_left` percent of the limit of the
      * provider's default account is left (0: off). `hold`: why they wait now; `left`: what each window has left, "" when not known.

@@ -34,10 +34,10 @@ export type StartResult = { ok: true } | { ok: false; kind: "skip"; reason: stri
 
 /** What the autopilot lends the queue: its limits and its own way of starting a task. */
 export interface Starter {
-  /** Why no start may be made now (a usage limit, every place at work); "" when one may. */
-  hold(): Promise<string>;
-  /** Why the usage floor holds this card's start now; "" when it does not. Another card may run on another provider. */
-  floor(space: string, task: Task): Promise<string>;
+  /** Why no start may be made now (every place at work); "" when one may. */
+  hold(): string;
+  /** Why this card's provider holds its start now (a usage limit, the usage floor); "" when not. Another card may run on another provider. */
+  held(space: string, task: Task): Promise<string>;
   start(ctx: ReadContext & { dashboard: Dashboard }, space: string, task: Task, guard: (fresh: Plan) => string | undefined): Promise<StartResult>;
 }
 
@@ -76,14 +76,14 @@ export class ManagedQueue {
       if (!space?.sync.plan.space?.projects[policy.project]) continue;
       const scope: Scope = { project: policy.project, labels: policy.labels };
       if (this.store.used(policy.space, policy.project).length >= policy.max_starts) continue;
-      if (await host.hold()) return false;
+      if (host.hold()) return false;
       this.dashboard.merged.peek();
       let tried = 0;
       for (const card of planQueue(ctx, space, scope, this.notesOf(policy.space)).filter((c) => startable(c) && !c.busy)) {
         if (tried >= ATTEMPTS) break;
         const task = space.sync.plan.entities.get(card.id)?.entity as Task | undefined;
-        // Asked before the card counts as tried and before the forge is: a card the floor holds costs nothing.
-        if (task?.type === "task" && (await host.floor(policy.space, task))) continue;
+        // Asked before the card counts as tried and before the forge is: a card its provider holds costs nothing.
+        if (task?.type === "task" && (await host.held(policy.space, task))) continue;
         tried += 1;
         if (task?.type !== "task" || hasLiveRun(task)) continue;
         // The forge is asked about this card now, so merged work the last reading missed counts.
@@ -116,9 +116,9 @@ export class ManagedQueue {
     if (!loaded) return "skip";
     // Everything above was slow: the owner's queue and the limits are asked once more before a start is counted.
     const before = this.current(spaceKey, project);
-    if (typeof before === "string" || (await host.hold())) return "stop";
+    if (typeof before === "string" || host.hold()) return "stop";
     if (this.store.used(spaceKey, project).length >= before.max) return "stop";
-    if (await host.floor(spaceKey, task)) return "skip";
+    if (await host.held(spaceKey, task)) return "skip";
     const expected = instructionHash(space.sync.root, loaded);
     const guard = (fresh: Plan): string | undefined => {
       // The owner's queue is read again on the plan the claim fetched: its switch, pause, limit and

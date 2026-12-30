@@ -113,7 +113,7 @@ test("while the usage floor holds, a new task is only added to To Do: no flag, s
     let clock = new Date();
     autopilot.now = () => clock;
     autopilot.setFloor(80);
-    const low = "claude has less of its usage limit left than the 80% automatic starts need (Settings → Autopilot): Weekly 40% left, no reset time given";
+    const low = `claude has less of its usage limit left than the 80% automatic starts need (Settings → Autopilot): Weekly 40% left, no reset time given. Source: Paseo's usage report, read ${clock.toISOString()}, 0 min old; whether a new agent uses this account is unknown`;
     const kept = await ready(s);
     assert.deepEqual([kept.ok, kept.status, kept.start, kept.start_note], [true, "todo", "todo_only", `only added to To Do, not started, no autopilot flag saved: ${low}. The limit coming back does not wake this request: press Start then, or use its Autopilot switch.`]);
     const asked = await ready(s, { title: "Asked to start", start: true });
@@ -142,7 +142,7 @@ test("while the usage floor holds, a new task is only added to To Do: no flag, s
     failing = true;
     const unsure = await ready(s, { title: "Nobody knows" });
     assert.equal(unsure.start, "queued");
-    assert.match(unsure.start_note, /; not yet: automatic starts need at least 80% of claude's usage limit left, and what is left is unknown: no answer/);
+    assert.match(unsure.start_note, /; not yet: automatic claude starts need at least 80% of its usage limit left, and what is left is unknown: no answer/);
     await s.dashboard.autopilot!.pass(s.ctx);
     assert.equal(s.task(unsure.id)?.status, "todo");
     failing = false;

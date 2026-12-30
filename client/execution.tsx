@@ -74,7 +74,9 @@ export function ExecutionView({ space, spaces, theme, styles, onView }: {
       {a ? (
         <View style={{ gap: 4 }}>
           <Text style={styles.text}>{`${a.running} of ${a.max_running} places at work on this Mac`}</Text>
-          {a.limit.until ? <Text style={styles.error}>{`All automatic starts wait for a usage limit until ${new Date(a.limit.until).toLocaleString()}: ${a.limit.source}`}</Text> : null}
+          {a.limits.map((l) => (
+            <Text key={l.provider} style={styles.error}>{`${l.provider ? `Automatic ${l.provider} starts` : "All automatic starts"} wait for a usage limit until ${new Date(l.until).toLocaleString()}: ${l.source}`}</Text>
+          ))}
           {a.floor?.hold ? <Text style={styles.error}>{`Automatic starts wait: ${a.floor.hold}`}</Text> : null}
           <View style={styles.row}>
             <Button label="See what is working" ghost onPress={() => onView("live")} styles={styles} />

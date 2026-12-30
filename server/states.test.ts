@@ -208,7 +208,7 @@ test("one state in every read: overview, tasks, task, events and the autopilot a
     await autopilot.pass(s.ctx);
     read = readAutopilot(s.ctx);
     assert.equal(read.flags[0]?.state, `waits: ${counted.length} runs of this Mac are at work (the autopilot's limit is ${counted.length}): ${read.runs.filter((r) => r.holds_place).map((r) => r.task).join(", ")}`);
-    assert.deepEqual(read.limit, { until: "", source: "" }, "a usage-limit failure weeks old holds nothing now");
+    assert.deepEqual(read.limits, [], "a usage-limit failure weeks old holds nothing now");
     // Below the limit, a project waits for its run however stale, and says so.
     autopilot.set({ space: "TST", project: "site", on: true, max_running: 20 });
     await autopilot.pass(s.ctx);
