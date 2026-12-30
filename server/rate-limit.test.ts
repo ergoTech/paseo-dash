@@ -55,13 +55,13 @@ test("the usage floor: a start goes while every window has at least that much le
   const session = left("Session", 95, "2026-11-15T14:00:00Z");
   assert.deepEqual(verdict([account([session, left("Weekly", 80, "2026-11-20T00:00:00Z")])]), {
     hold: "",
-    left: "claude: Session 95% left, resets 2026-11-15T14:00:00.000Z; Weekly 80% left, resets 2026-11-20T00:00:00.000Z",
+    left: "claude: Session 95% left, resets 2026-11-15T14:00:00.000Z; Weekly 80% left, resets 2026-11-20T00:00:00.000Z. Source: Paseo's usage report, read 2026-11-15T10:19:00.000Z, 1 min old; whether a new agent uses this account is unknown",
   });
   assert.equal(
     verdict([account([session, left("Weekly", 71, "2026-11-20T00:00:00Z")])]).hold,
-    "claude has less of its usage limit left than the 80% automatic starts need (Settings → Autopilot): Weekly 71% left, resets 2026-11-20T00:00:00.000Z",
+    "claude has less of its usage limit left than the 80% automatic starts need (Settings → Autopilot): Weekly 71% left, resets 2026-11-20T00:00:00.000Z. Source: Paseo's usage report, read 2026-11-15T10:19:00.000Z, 1 min old; whether a new agent uses this account is unknown",
   );
-  assert.match(verdict([account([left("Session", 10), left("Weekly", 71)])]).hold, /: Session 10% left, no reset time given; Weekly 71% left, no reset time given$/, "each window short of it");
+  assert.match(verdict([account([left("Session", 10), left("Weekly", 71)])]).hold, /: Session 10% left, no reset time given; Weekly 71% left, no reset time given\. Source: /, "each window short of it");
   assert.match(verdict([account([left("Weekly", 79.96)])]).hold, /Weekly 79\.9% left/, "never rounded up to the floor it misses");
   assert.deepEqual(verdict([account([left("Weekly", 0)])], 0), { hold: "", left: "" }, "0: off");
   assert.deepEqual(floorVerdict({ unavailable: "Usage is off on this host." }, "claude", 0, NOW), { hold: "", left: "" });
@@ -76,11 +76,11 @@ test("the usage floor: a window past its reset since the reading has started ove
 test("the usage floor: only the default account counts, the first one listed, and it is named when there are several", () => {
   const home = account([left("Weekly", 90)], { name: "Claude (anna@example.com)" });
   const spent = account([left("Weekly", 18)], { name: "Claude (team)" });
-  assert.deepEqual(verdict([home, spent]), { hold: "", left: "claude: Claude (a…@example.com): Weekly 90% left, no reset time given" }, "another account short of it holds nothing; the address is not spelled out");
+  assert.deepEqual(verdict([home, spent]), { hold: "", left: "claude: Claude (a…@example.com), the first of 2 accounts listed: Weekly 90% left, no reset time given. Source: Paseo's usage report, read 2026-11-15T10:19:00.000Z, 1 min old; whether a new agent uses this account is unknown" }, "another account short of it holds nothing; the address is not spelled out");
   assert.equal(verdict([home, account([], { name: "Claude (team)", error: "Login expired" })]).hold, "", "nor does one that cannot be read");
-  assert.match(verdict([spent, home]).hold, /: Claude \(team\): Weekly 18% left, no reset time given$/, "what another account has left lets nothing go");
-  assert.match(verdict([account([], { name: "Claude (team)", error: "Login expired" }), home]).hold, /unknown: Claude \(team\): Login expired\. Check that login/);
-  assert.equal(verdict([account([left("Weekly", 95)], { name: "Claude (team)" })]).left, "claude: Claude (team): Weekly 95% left, no reset time given", "named when alone too: the own login may have dropped out of the report");
+  assert.match(verdict([spent, home]).hold, /: Claude \(team\), the first of 2 accounts listed: Weekly 18% left, no reset time given\. Source: /, "what another account has left lets nothing go");
+  assert.match(verdict([account([], { name: "Claude (team)", error: "Login expired" }), home]).hold, /unknown: Claude \(team\), the first of 2 accounts listed: Login expired\. Check that login/);
+  assert.equal(verdict([account([left("Weekly", 95)], { name: "Claude (team)" })]).left, "claude: Claude (team): Weekly 95% left, no reset time given. Source: Paseo's usage report, read 2026-11-15T10:19:00.000Z, 1 min old; whether a new agent uses this account is unknown", "named when alone too: the own login may have dropped out of the report");
   assert.match(verdict([]).hold, /unknown: the usage report lists no account\./);
 });
 
@@ -88,7 +88,7 @@ test("the usage floor: what is left being unknown holds the start, and the text 
   const why = (usage: ProviderUsage) => floorVerdict(usage, "claude", 80, NOW);
   // As the client of Paseo 0.21.4 words it.
   assert.deepEqual(why({ unavailable: "Usage is off on this host. requestType=provider.usage.list.request code=provider_usage_list_failed" }), {
-    hold: "automatic starts need at least 80% of claude's usage limit left, and what is left is unknown: Usage is off on this host. Open Plan usage in Paseo and press Turn on, or turn the usage floor off (Settings → Autopilot)",
+    hold: "automatic claude starts need at least 80% of its usage limit left, and what is left is unknown: Usage is off on this host. Open Plan usage in Paseo and press Turn on, or turn the usage floor off (Settings → Autopilot). Source: Paseo's usage report",
     left: "",
   });
   assert.match(why({ unavailable: "this Paseo has no usage report" }).hold, /unknown: this Paseo has no usage report\. Check Plan usage/);
@@ -97,6 +97,7 @@ test("the usage floor: what is left being unknown holds the start, and the text 
   assert.match(verdict([account([left("Weekly", 99)], { readAt: undefined })]).hold, /does not say when it was read/);
   assert.match(verdict([account([left("Weekly", 99)], { readAt: new Date(NOW.getTime() - USAGE_FRESH_MS - 1) })]).hold, /the oldest reading in Paseo's usage report is from 2026-11-15T09:49:59\.999Z, over 30 min ago, and Paseo does not say which provider's it is\. Press Refresh/);
   assert.equal(verdict([account([left("Weekly", 99)], { readAt: new Date(NOW.getTime() - USAGE_FRESH_MS) })]).hold, "");
+  assert.match(verdict([account([left("Weekly", 99)], { readAt: new Date(NOW.getTime() + 3_600_000) })]).hold, /read at 2026-11-15T11:20:00\.000Z, which is in the future/);
   assert.match(verdict([account([])]).hold, /has no window with a limit/);
   assert.match(verdict([account([left("Session", 99), left("Weekly · Opus", undefined)])]).hold, /gives no percent for Weekly · Opus/);
 });

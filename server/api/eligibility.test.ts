@@ -102,7 +102,7 @@ test("a usage limit is an automatic hold: the task stays startable by a person",
   try {
     const autopilot = s.dashboard.autopilot!;
     const read = autopilot.read.bind(autopilot);
-    autopilot.read = () => ({ ...read(), limit: { until: "2099-01-01T00:00:00.000Z", source: "an agent met it" } });
+    autopilot.read = () => ({ ...read(), limits: [{ provider: "claude", until: "2099-01-01T00:00:00.000Z", source: "an agent met it" }] });
     assert.deepEqual(await codes(s, "TST-TASK2"), ["usage_limit"]);
     const check = await startCheck(s.ctx, { task: "TST-TASK2" });
     assert.equal(check.decision, "can_start");

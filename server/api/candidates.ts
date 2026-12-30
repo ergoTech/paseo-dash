@@ -3,6 +3,7 @@ import { CANDIDATE_GROUPS, type startCandidatesRpc } from "../../shared/api.ts";
 import { hasLiveRun, holdsTask, type RequirementKind, type Task, unheld } from "../../shared/model.ts";
 import type { EligibilityCode, EligibilityReason } from "../../shared/eligibility.ts";
 import { sameLabel } from "../../shared/labels.ts";
+import { limitText } from "../autopilot.ts";
 import { automaticHold, eligibilityOf } from "./eligibility.ts";
 import type { Plan } from "../plan/load.ts";
 import { loadProfiles, nextStart } from "./batch.ts";
@@ -103,7 +104,7 @@ export async function startCandidates(ctx: ReadContext, input: RpcInput<typeof s
       else if (!run.holds_place && run.status === "review") slots.review += 1;
     }
     slots.free = Math.max(0, slots.max - autopilot.running);
-    slots.hold = autopilot.limit.until ? `a usage limit holds every start until ${autopilot.limit.until} (${autopilot.limit.source})` : "";
+    slots.hold = autopilot.limits.map(limitText).join("; ");
   }
 
   const profiles = await loadProfiles(ctx);
@@ -112,8 +113,9 @@ export async function startCandidates(ctx: ReadContext, input: RpcInput<typeof s
   const counts: Record<string, number> = Object.fromEntries(CANDIDATE_GROUPS.map((g) => [g, 0]));
   const rows: Row[] = [];
   await dashboard.autopilot?.lookAtFloor();
+  // Read again: the look may have found the provider each hold is judged against.
   const held = automaticHold(dashboard);
-  slots.hold ||= held.floor;
+  slots.hold = [slots.hold, held.floor].filter(Boolean).join("; ");
   let total = 0;
   for (const space of spaces.value) {
     const plan = space.sync.plan;

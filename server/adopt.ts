@@ -9,7 +9,7 @@ import { trunkNames } from "./runner/branch.ts";
 import type { RunRecord } from "./runner/runs.ts";
 import { localProjects } from "./spaces/local.ts";
 import { SAFE_BRANCH } from "./sync/git.ts";
-import { activityOf } from "./tracker/tracker.ts";
+import { activityOf, reportedSettings } from "./tracker/tracker.ts";
 
 /**
  * "Track as task" (05-architecture.md, Tracking a Paseo workspace as a task): a person takes an open
@@ -163,6 +163,8 @@ async function track(ctx: WriteContext, input: RpcInput<typeof activityTrackRpc>
     branch,
     started: runFields.run_started,
     attempts: [],
+    // Its provider, for the usage limit it may meet (server/autopilot.ts).
+    ...(agent ? { reported: reportedSettings(agent as Parameters<typeof reportedSettings>[0]) } : {}),
     workspaceId,
     ...(agent ? { agentId: agent.id } : {}),
     claim: "undecided",

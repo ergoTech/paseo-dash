@@ -374,7 +374,7 @@ failed) can be resumed through ChatGPT, as Resume in Live → Autopilot does, an
 {
   "plugin": "dashboard", "operation": "resume_task",
   "outcome": "needs_confirmation", "delivered": false, "risk": "outward",
-  "confirm_text": "Resume «Paseo Dash: resume a paused task» on this Mac's autopilot. Paused: paused: starting JOBBY-TGHP0 failed: the worktree could not be made. Once resumed, this Mac's autopilot may start it on its own, with no further question: at a check of the plans, while fewer than 3 of this Mac's runs are at work and no usage limit holds starts. Resume it?",
+  "confirm_text": "Resume «Paseo Dash: resume a paused task» on this Mac's autopilot. Paused: paused: starting JOBBY-TGHP0 failed: the worktree could not be made. Once resumed, this Mac's autopilot may start it on its own, with no further question: at a check of the plans, while fewer than 3 of this Mac's runs are at work and no usage limit of its provider holds it. Resume it?",
   "target": { "title": "Paseo Dash: resume a paused task", "paused": "paused: starting JOBBY-TGHP0 failed: the worktree could not be made", "then": "Once resumed, …" },
   "confirmation": "…"
 }
@@ -1006,14 +1006,14 @@ output: {
   runs: { space; task; title; status;   // this Mac's live runs, in review too
           activity;      // as overview.running says it
           holds_place: boolean }[];   // takes a place under max_running
-  limit: { until: string; source: string };   // a usage limit holding every start; both "" when none
+  limits: { provider; until; source }[];   // usage limits met: each holds its provider's automatic starts only
   floor?: { min_left: number;    // the usage floor, percent left; 0: off
             hold: string;        // why automatic starts wait on this Mac's default provider, as of this read; "" when they do not
             left: string };      // what each window has left; "" when unknown
   started: { space; task; title; project; at }[];   // what it started, newest first, at most 20
   error: string;
 }
-fields: flags, running, max_running, runs, limit, floor, started
+fields: flags, running, max_running, runs, limits, floor, started
 ```
 
 Only a run at work takes a place under the limit (`holdsPlace` in `server/autopilot.ts`): its agent
@@ -1033,13 +1033,17 @@ A flag whose task is done, canceled, in review or held by a run is dropped by th
 while the limit is full, and the read never shows it as waiting.
 
 **Usage limits.** A turn of this Mac's agents that fails on a usage or rate limit (`server/rate-limit.ts`)
-holds every start, counted from the failure: until the reset the error names ("…|<Unix time>",
+holds every automatic start **on that agent's provider** on this Mac, whatever the task or project, and no
+other provider's (JOBBY-KPRAB; while the provider a start would use cannot be read, every hold applies, and a
+hold of an agent whose provider neither its start nor Paseo names holds every provider).
+Holds are kept per provider id, so a provider the user added that shares an account with a built-in one
+meets the limit itself once. A hold is counted from the failure: until the reset the error names ("…|<Unix time>",
 "resets 7pm (Europe/Kyiv)"), else the reset of the used-up window of the agent's provider in Paseo's
 usage report (`providers.listUsage`; Paseo answers "Usage is off on this host" until the user turns
 usage on), else a backoff of 15, 30, 60, 120, then 240 minutes, one step longer each time a start after
 a hold meets the limit again within 6 hours. Once a hold is over the usage report is read once more
 and may extend it. An agent that finishes a turn after the hold shows the limit gone, and the backoff
-starts over. `limit.source` says where the time comes from and why the report could not tell. The
+starts over. A hold's `source` says where the time comes from and why the report could not tell. The
 limit pauses no flag, and the task whose agent met it keeps its run: it is never started again by the
 autopilot, and waits for the user as any failed agent does. Nothing switches accounts.
 
@@ -1056,6 +1060,11 @@ usage read, Paseo 0.21.4 gives the last numbers for up to 30 minutes with the ti
 which nothing in `listUsage` shows. A start the user asks for by name is not held: Start, `start_task`, and a
 `start_tasks` member that could start at once but was left to the autopilot for the call's time
 (`asked` on its flag); a member queued behind a prerequisite is.
+
+Every verdict names its source and, when the report was readable for the account, when it was read and how
+old it was; e-mail addresses are masked. Paseo tells a plugin no login of a new agent, so the verdict
+always says that whether a new agent uses the counted account is unknown. A reading dated more than 5
+minutes ahead of this Mac's clock is unknown too.
 
 Only the default account counts (the owner, 2026-12-20), and a task created while less than
 the floor is left is only added to To Do (`todo_only`, no flag); while what is left is unknown it is

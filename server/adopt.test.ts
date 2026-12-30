@@ -106,9 +106,11 @@ test("a tracked workspace whose agent asks questions reads as question from the 
     s.fake.addOwn({ id: "wks_ask", projectId: "prj_core", branch: "feat/ask", kind: "worktree", directory: "/tmp/ask", name: "core: asks", agent: { id: "agent-ask", status: "running" } });
     const questions = [{ header: "Release", question: "Ship it today?", options: [{ label: "Yes" }, { label: "No" }] }];
     s.fake.agents.get("agent-ask")!.pendingPermissions = [{ name: "AskUserQuestion", kind: "question", input: { questions } }];
+    Object.assign(s.fake.agents.get("agent-ask")!, { provider: "codex" });
     const answer = (await trackWorkspace(s.ctx, { space: "TST", project: "core", workspace_id: "wks_ask" })) as Track;
     assert.equal(answer.error, "");
     const run = s.dashboard.runs!.byTask(answer.id)!;
+    assert.equal(run.reported?.providerId, "codex", "a usage limit it meets holds Codex, not every provider");
     assert.deepEqual([run.activity, run.waitingFor, run.waitingKind], ["needs_input", "Release: Ship it today?", "question"]);
     assert.deepEqual(readOverview(s.dashboard, {}).needs_you.find((n) => n.task === answer.id)?.kind, "question");
   } finally {

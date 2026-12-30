@@ -362,7 +362,7 @@ test("a pass and a person's start of the same task at once make one run and one 
   }
 });
 
-test("a usage limit holds every start until its reset, then the queue goes on; the task that met it is not started again", async () => {
+test("a usage limit holds its provider's starts until its reset, then the queue goes on; the task that met it is not started again", async () => {
   const s = await setup({ profiles: [PROFILE] });
   s.dashboard.tracker.stop();
   try {
@@ -384,9 +384,9 @@ test("a usage limit holds every start until its reset, then the queue goes on; t
     clock = new Date("2026-11-15T10:02:00.000Z");
     await autopilot.pass(s.ctx);
     assert.equal(s.task("TST-TASK2")?.status, "todo", "nothing starts into the limit");
-    assert.match(flag(s, "TST-TASK2")?.state ?? "", /^waits: a usage limit holds every start until 2026-11-15T12:00:00.000Z \(the agent of TST-TASK1 met a usage limit: .*; it resets then, as the error says\)$/);
+    assert.match(flag(s, "TST-TASK2")?.state ?? "", /^waits: a usage limit holds every automatic claude start until 2026-11-15T12:00:00.000Z \(the agent of TST-TASK1 met a usage limit: .*; it resets then, as the error says\)$/);
     assert.equal(flag(s, "core")?.paused, false, "a limit is no failure that pauses the line");
-    assert.equal(readAutopilot(s.ctx).limit.until, reset.toISOString());
+    assert.equal(readAutopilot(s.ctx).limits[0]!.until, reset.toISOString());
     await autopilot.pass(s.ctx);
     assert.equal(s.task("TST-TASK2")?.status, "todo");
 
@@ -395,7 +395,7 @@ test("a usage limit holds every start until its reset, then the queue goes on; t
     await autopilot.pass(s.ctx);
     await settled(() => s.task("TST-TASK2")?.status === "in_progress");
     assert.equal(s.task("TST-TASK2")?.status, "in_progress");
-    assert.equal(readAutopilot(s.ctx).limit.until, "");
+    assert.equal(readAutopilot(s.ctx).limits.length, 0);
     assert.deepEqual([s.task("TST-TASK1")?.run_id, [...s.dashboard.runs!.runs.values()].filter((r) => r.task === "TST-TASK1").length], [first.run_id, 1]);
     await settled(() => Boolean(s.dashboard.runs!.byTask("TST-TASK2")?.agentId));
 
@@ -405,7 +405,7 @@ test("a usage limit holds every start until its reset, then the queue goes on; t
     s.dashboard.runs!.setActivity(second, "failed", "2026-11-15T12:01:00.000Z", { error: "rate limited" });
     clock = new Date("2026-11-15T12:02:00.000Z");
     await autopilot.pass(s.ctx);
-    const held = readAutopilot(s.ctx).limit;
+    const held = readAutopilot(s.ctx).limits[0]!;
     assert.equal(held.until, "2026-11-15T12:31:00.000Z");
     assert.match(held.source, /no reset time known \(Paseo's usage report: this Paseo has no usage report\), so 30 min after it/);
 
@@ -415,14 +415,14 @@ test("a usage limit holds every start until its reset, then the queue goes on; t
     });
     clock = new Date("2026-11-15T12:32:00.000Z");
     await autopilot.pass(s.ctx);
-    assert.equal(readAutopilot(s.ctx).limit.until, "2026-11-15T13:00:00.000Z");
-    assert.match(readAutopilot(s.ctx).limit.source, /Paseo's usage report said 5-hour resets later/);
+    assert.equal(readAutopilot(s.ctx).limits[0]!.until, "2026-11-15T13:00:00.000Z");
+    assert.match(readAutopilot(s.ctx).limits[0]!.source, /Paseo's usage report said 5-hour resets later/);
     // An agent that finished a turn after the hold ended: the limit is gone and the backoff starts over.
     clock = new Date("2026-11-15T13:05:00.000Z");
     s.dashboard.runs!.setActivity(second, "waiting", "2026-11-15T13:04:00.000Z");
     await autopilot.pass(s.ctx);
-    const file = JSON.parse(readFileSync(join(s.dashboard.dataDir, "autopilot.json"), "utf8")) as { limit?: unknown };
-    assert.equal(file.limit, undefined);
+    const file = JSON.parse(readFileSync(join(s.dashboard.dataDir, "autopilot.json"), "utf8")) as { limit?: unknown; limits?: unknown };
+    assert.deepEqual([file.limit, file.limits], [undefined, undefined]);
     // The failure it counted is not counted again: later passes read no usage report and hold nothing.
     let reads = 0;
     (s.dashboard.paseo!.providers as unknown as { listUsage: () => Promise<unknown> }).listUsage = async () => (reads++, { providers: [] });
@@ -430,8 +430,8 @@ test("a usage limit holds every start until its reset, then the queue goes on; t
     s.dashboard.runs!.setActivity(second, "working", "2026-11-15T13:06:00.000Z");
     await autopilot.pass(s.ctx);
     await autopilot.pass(s.ctx);
-    assert.deepEqual([reads, readAutopilot(s.ctx).limit.until], [0, ""]);
-    assert.equal((JSON.parse(readFileSync(join(s.dashboard.dataDir, "autopilot.json"), "utf8")) as { limit?: unknown }).limit, undefined);
+    assert.deepEqual([reads, readAutopilot(s.ctx).limits.length], [0, 0]);
+    assert.equal((JSON.parse(readFileSync(join(s.dashboard.dataDir, "autopilot.json"), "utf8")) as { limits?: unknown }).limits, undefined);
   } finally {
     s.stop();
   }
@@ -457,8 +457,8 @@ test("a limit is read in the usage report of the provider the agent runs on", as
     // A pass runs only with a flag set.
     autopilot.set({ space: "TST", task: "TST-TASK2", on: true });
     await autopilot.pass(s.ctx);
-    assert.deepEqual(readAutopilot(s.ctx).limit.until, "2026-11-15T11:00:00.000Z");
-    assert.match(readAutopilot(s.ctx).limit.source, /Paseo's usage report says weekly resets then/);
+    assert.deepEqual(readAutopilot(s.ctx).limits[0]!.until, "2026-11-15T11:00:00.000Z");
+    assert.match(readAutopilot(s.ctx).limits[0]!.source, /Paseo's usage report says weekly resets then/);
   } finally {
     s.stop();
   }
@@ -505,7 +505,7 @@ test("the usage floor holds automatic starts until enough is left or the window 
     assert.equal(new Autopilot(s.dashboard, join(s.dashboard.dataDir, "autopilot.json")).read().floor.min_left, 80, "it survives a restart");
     await autopilot.passNow(s.ctx);
     assert.equal(s.task("TST-TASK2")?.status, "todo");
-    const low = "claude has less of its usage limit left than the 80% automatic starts need (Settings → Autopilot): Weekly 71% left, resets 2026-11-20T00:00:00.000Z";
+    const low = "claude has less of its usage limit left than the 80% automatic starts need (Settings → Autopilot): Weekly 71% left, resets 2026-11-20T00:00:00.000Z. Source: Paseo's usage report, read 2026-11-15T10:00:00.000Z, 0 min old; whether a new agent uses this account is unknown; checked again after the next sync of the plans";
     assert.equal(flag(s, "TST-TASK2")?.state, `waits: ${low}`);
     assert.equal(flag(s, "TST-TASK2")?.paused, false);
     assert.equal((await readAutopilotNow(s.ctx)).floor?.hold, low, "Settings and Live say the same");
@@ -514,7 +514,7 @@ test("the usage floor holds automatic starts until enough is left or the window 
     clock = new Date("2026-11-15T10:05:00.000Z");
     usage.providers = weekly(20);
     usage.at = clock.toISOString();
-    assert.deepEqual((await readAutopilotNow(s.ctx)).floor, { min_left: 80, hold: "", left: "claude: Session 97% left, resets 2026-11-15T14:00:00.000Z; Weekly 80% left, resets 2026-11-20T00:00:00.000Z" }, "never an earlier read's hold");
+    assert.deepEqual((await readAutopilotNow(s.ctx)).floor, { min_left: 80, hold: "", left: "claude: Session 97% left, resets 2026-11-15T14:00:00.000Z; Weekly 80% left, resets 2026-11-20T00:00:00.000Z. Source: Paseo's usage report, read 2026-11-15T10:05:00.000Z, 0 min old; whether a new agent uses this account is unknown" }, "never an earlier read's hold");
     await autopilot.pass(s.ctx);
     await settled(() => s.task("TST-TASK2")?.status === "in_progress");
     assert.equal(s.task("TST-TASK2")?.status, "in_progress");
@@ -528,7 +528,7 @@ test("the usage floor holds automatic starts until enough is left or the window 
     await see(s, "TST-DEP01");
     autopilot.set({ space: "TST", project: "core", on: true });
     await autopilot.pass(s.ctx);
-    assert.match(flag(s, "core")?.state ?? "", /^waits: .*Weekly 40% left, resets 2026-11-15T10:15:00\.000Z$/);
+    assert.match(flag(s, "core")?.state ?? "", /^waits: .*Weekly 40% left, resets 2026-11-15T10:15:00\.000Z\. Source: .*; checked again after the next sync of the plans$/);
     clock = new Date("2026-11-15T10:16:00.000Z");
     await autopilot.pass(s.ctx);
     const line = readAutopilot(s.ctx).started[0]!;
@@ -551,7 +551,7 @@ test("with a floor set and what is left unknown, nothing starts by itself and th
     autopilot.set({ space: "TST", task: "TST-TASK1", on: true });
     await autopilot.pass(s.ctx);
     assert.equal(s.task("TST-TASK1")?.status, "todo");
-    assert.match(flag(s, "TST-TASK1")?.state ?? "", /^waits: automatic starts need at least 80% of claude's usage limit left, and what is left is unknown: Usage is off on this host\. Open Plan usage in Paseo and press Turn on/);
+    assert.match(flag(s, "TST-TASK1")?.state ?? "", /^waits: automatic claude starts need at least 80% of its usage limit left, and what is left is unknown: Usage is off on this host\. Open Plan usage in Paseo and press Turn on/);
     // The Start button's own path asks no floor.
     const plan = await planStart(s.ctx, { task: "TST-TASK1" });
     assert.ok("found" in plan);
@@ -584,6 +584,70 @@ test("the floor reads the provider the task would run on: one task waits, anothe
     assert.equal(await held("codex"), "");
     assert.match(await held("Gone from this Mac"), /^claude has less/, "a profile not here falls to the next level, as the start does");
     assert.equal(usage.reads, 2, "one reading per provider");
+  } finally {
+    s.stop();
+  }
+});
+
+test("a usage limit holds its own provider only; a hold of an older file is that provider's", async () => {
+  const s = await setup({ profiles: [PROFILE, { id: "p2", name: "Codex", provider: "codex" }], providers: ["codex", "claude"] });
+  s.dashboard.tracker.stop();
+  try {
+    await s.settle();
+    const autopilot = s.dashboard.autopilot!;
+    autopilot.now = () => new Date("2026-11-15T10:02:00.000Z");
+    // As a file written before holds were kept by provider: its run is not on record, so it holds every provider.
+    const file = (autopilot as unknown as { file: { limit?: unknown; limits?: unknown } }).file;
+    file.limit = { until: "2026-11-15T12:00:00.000Z", at: "2026-11-15T10:01:00.000Z", task: "TST-TASK1", run_id: "r-gone", source: "an agent met it for anna@example.com", strikes: 1, checked: true };
+    assert.match(await autopilot.providerHold("TST", { ...s.task("TST-TASK1")!, agent_profile: "Codex" }), /^a usage limit holds every automatic start until .*a…@example\.com; which provider its agent runs on is not known\)$/);
+    delete file.limit;
+    file.limits = { claude: { until: "2026-11-15T12:00:00.000Z", at: "2026-11-15T10:01:00.000Z", task: "TST-TASK1", run_id: "r-gone", source: "an agent met it", strikes: 1, checked: true } };
+    const task = s.task("TST-TASK1")!;
+    assert.match(await autopilot.providerHold("TST", { ...task, agent_profile: "Review" }), /^a usage limit holds every automatic claude start until 2026-11-15T12:00:00.000Z \(an agent met it\)$/);
+    assert.equal(await autopilot.providerHold("TST", { ...task, agent_profile: "Codex" }), "");
+    assert.deepEqual(readAutopilot(s.ctx).limits.map((l) => l.provider), ["claude"]);
+
+    await see(s, "TST-TASK1");
+    autopilot.set({ space: "TST", task: "TST-TASK1", on: true });
+    await autopilot.pass(s.ctx);
+    await settled(() => s.task("TST-TASK1")?.status === "in_progress");
+    assert.equal(s.task("TST-TASK1")?.status, "in_progress", "this Mac's default is Codex here: its task starts under Claude's limit");
+  } finally {
+    s.stop();
+  }
+});
+
+test("passes asked for at once start no more than the places allow", async () => {
+  const s = await setup({ profiles: [PROFILE] });
+  s.dashboard.tracker.stop();
+  try {
+    const autopilot = s.dashboard.autopilot!;
+    autopilot.set({ space: "TST", on: false, max_running: 1 });
+    for (const id of ["TST-TASK1", "TST-TASK2"]) {
+      await see(s, id);
+      autopilot.set({ space: "TST", task: id, on: true });
+    }
+    await Promise.all([autopilot.pass(s.ctx), autopilot.pass(s.ctx, true), autopilot.passNow(s.ctx), autopilot.pass(s.ctx, true)]);
+    await s.settle();
+    await autopilot.passNow(s.ctx);
+    assert.deepEqual(["TST-TASK1", "TST-TASK2"].map((id) => s.task(id)?.status).sort(), ["in_progress", "todo"]);
+  } finally {
+    s.stop();
+  }
+});
+
+test("a tracked chat's usage limit holds the provider Paseo reports for it, not Claude by default", async () => {
+  const s = await setup({ profiles: [PROFILE, { id: "p2", name: "Codex", provider: "codex" }], providers: ["claude", "codex"] });
+  s.dashboard.tracker.stop();
+  try {
+    await s.settle();
+    const autopilot = s.dashboard.autopilot!;
+    autopilot.now = () => new Date("2026-11-15T10:02:00.000Z");
+    const run = { run_id: "r-tracked", space: "TST", task: "TST-TASK2", project: "core", projectId: "p", branch: "b", started: "2026-11-15T10:00:00.000Z", attempts: [], claim: "won" as const, activity: "failed" as const, activityAt: "2026-11-15T10:01:00.000Z", error: "429 Too Many Requests", reported: { providerId: "codex" } };
+    s.dashboard.runs!.put(run);
+    const task = s.task("TST-TASK1")!;
+    assert.match(await autopilot.providerHold("TST", { ...task, agent_profile: "Codex" }), /^a usage limit holds every automatic codex start/);
+    assert.equal(await autopilot.providerHold("TST", { ...task, agent_profile: "Review" }), "");
   } finally {
     s.stop();
   }

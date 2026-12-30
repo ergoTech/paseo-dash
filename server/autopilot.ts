@@ -12,7 +12,7 @@ import type { StartResult } from "./managed/queue.ts";
 import { hashText, type InstructionsPart, needsApproval, scopeKey } from "./runner/seen.ts";
 import { flat, type RunActivity, runActivity } from "./needs.ts";
 import type { RunRecord } from "./runner/runs.ts";
-import { backoffMs, type FloorVerdict, floorVerdict, isRateLimit, type ProviderUsage, readProviderUsage, readUsage, resetFrom } from "./rate-limit.ts";
+import { backoffMs, type FloorVerdict, floorVerdict, isRateLimit, masked, type ProviderUsage, readProviderUsage, readUsage, resetFrom } from "./rate-limit.ts";
 
 /**
  * The cautious autopilot (D24): a person lets this Mac start one task as soon as it is ready, or the
@@ -30,8 +30,10 @@ import { backoffMs, type FloorVerdict, floorVerdict, isRateLimit, type ProviderU
  * - only while fewer than `max_running` runs of this machine take a place (holdsPlace): an agent at
  *   work or a start under way does; an agent Paseo reports gone (`stopped`), a failed one and a task in
  *   review whose agent waits for the person's acceptance do not (JOBBY-AH5Z0, 2026-11-15);
- * - no start while a provider's usage limit holds (server/rate-limit.ts): after an agent's turn fails
- *   on it, until its reset, or a bounded backoff when nothing says when that is;
+ * - no start on a provider whose usage limit holds (server/rate-limit.ts): after an agent's turn fails
+ *   on it, until its reset, or a bounded backoff when nothing says when that is. The shared rule: it
+ *   holds every automatic start on that provider on this Mac, whatever the task or project, and no
+ *   other provider's; while the provider a start would use cannot be read, every hold applies;
  * - with a usage floor set (`min_left_pct`, JOBBY-JF114), no start while the provider it would run on has
  *   less than that share of its limit left in any window of its default account in Paseo's usage report,
  *   or while what is left is unknown; a new task is not flagged at all while it is
@@ -52,6 +54,34 @@ import { backoffMs, type FloorVerdict, floorVerdict, isRateLimit, type ProviderU
  * instructions the read-back covered: those are approved for that flag alone, and a change after the
  * yes waits until the person approves the text as it is then (server/runner/seen.ts).
  */
+
+/** A usage limit one provider's agent met (server/rate-limit.ts). */
+const limitSchema = z.object({
+  /** No start on the provider before this (ISO). */
+  until: z.string(),
+  /** The failed turn's time: the same failure is counted once. */
+  at: z.string(),
+  task: z.string(),
+  run_id: z.string(),
+  /** Where `until` comes from, as a person reads it. */
+  source: z.string(),
+  /** Holds in a row that met the limit: the backoff grows with them. */
+  strikes: z.number().int().min(1),
+  /** The hold is over and the usage report, read once after it, did not extend it. */
+  checked: z.boolean().optional(),
+});
+type Limit = z.output<typeof limitSchema>;
+
+/** A provider's active usage-limit hold, as every screen says it. */
+export interface LimitHold {
+  /** "": the provider of the agent that met it is not known, so every provider is held. */
+  provider: string;
+  until: string;
+  source: string;
+}
+
+/** One hold as a flag, a card and Live say it. */
+export const limitText = ({ provider, until, source }: LimitHold): string => `a usage limit holds every automatic ${provider ? `${provider} ` : ""}start until ${until} (${source}${provider ? "" : "; which provider its agent runs on is not known"})`;
 
 const flagSchema = z.object({ space: z.string(), paused: z.string().optional() });
 const fileSchema = z.object({
@@ -86,23 +116,10 @@ const fileSchema = z.object({
       by: z.literal("queue").optional(),
     }),
   ),
-  /** A usage limit an agent's turn met: no start until `until` (server/rate-limit.ts). */
-  limit: z
-    .object({
-      /** No start before this (ISO). */
-      until: z.string(),
-      /** The failed turn's time: the same failure is counted once. */
-      at: z.string(),
-      task: z.string(),
-      run_id: z.string(),
-      /** Where `until` comes from, as a person reads it. */
-      source: z.string(),
-      /** Holds in a row that met the limit: the backoff grows with them. */
-      strikes: z.number().int().min(1),
-      /** The hold is over and the usage report, read once after it, did not extend it. */
-      checked: z.boolean().optional(),
-    })
-    .optional(),
+  /** The usage limits agents' turns met, by provider: no automatic start on it until `until`. */
+  limits: z.record(z.string(), limitSchema).optional(),
+  /** The one hold for every provider that files written before `limits` carry; moved into it when read. */
+  limit: limitSchema.optional(),
   /** The latest usage-limit failure counted, kept after a hold is cleared: no failure is counted twice. */
   limit_seen: z.string().optional(),
   /**
@@ -140,6 +157,8 @@ export type StartDefaults = { new_tasks: boolean; mode: string; mode_provider: s
 export const NOT_CHECKED = "not checked yet: the autopilot checks after the next sync of the plans";
 /** A flag the last pass did not reach: it stopped at an earlier flag, as a pass acts on one task at most. */
 export const NOT_REACHED = "waits: the autopilot acts on one task per check; this one comes at a later check";
+/** When what waits is looked at again, said where the autopilot does look again. */
+const RECHECK = "checked again after the next sync of the plans";
 const KEEP_STARTED = 20;
 /** A limit met again this soon after the last hold ended is the same limit still there: the next hold is longer. */
 const STRIKES_FOR_MS = 6 * 3_600_000;
@@ -148,11 +167,20 @@ const USAGE_CACHE_MS = 60_000;
 /** How long a look at the floor is still said: longer than a board's refresh, which only then starts the next one. */
 const FLOOR_SAID_MS = 3 * USAGE_CACHE_MS;
 
-/** The provider of the run's agent, as `agents.create` was asked for it (`claude/claude-opus-5-5`: claude). */
-function providerOf(run: RunRecord | undefined): string {
+/**
+ * The provider of the run's agent: as `agents.create` was asked for it (`claude/claude-opus-5-5`:
+ * claude), else, for a tracked chat, as Paseo reports it; undefined when neither says.
+ */
+function providerOf(run: RunRecord | undefined): string | undefined {
   const asked = (run?.attempts.at(-1)?.agentRequest.config as { provider?: unknown } | undefined)?.provider;
-  return (typeof asked === "string" ? asked : "claude").split("/")[0]!;
+  return (typeof asked === "string" ? asked : run?.reported?.providerId)?.split("/")[0];
 }
+
+/** The key of a hold whose agent's provider is not known: it holds every provider. */
+const ANY_PROVIDER = "*";
+
+/** The holds that apply to a start on `provider`; every one while the provider is not known. */
+export const holdsOn = (holds: LimitHold[], provider: string | undefined): LimitHold[] => (provider ? holds.filter((h) => !h.provider || h.provider === provider) : holds);
 
 /** A live run of this Mac, with what its agent does as `overview.running` says it, and whether `running` counts it. */
 export interface CountedRun {
@@ -189,6 +217,15 @@ export function holdsPlace(run: Pick<RunRecord, "activity">, task: Pick<Task, "s
 /** What a confirmation's consent is bound to on a flag. */
 export const flagScope = (task: Pick<Task, "project" | "title">): string => scopeKey({ project: task.project ?? "", title: task.title });
 
+/**
+ * Why a start stops when the claim's fetch shows other profiles than the ones its provider's limit and
+ * usage floor were judged by (`judged`, Autopilot.levels as JSON): the next check judges the new ones.
+ */
+function profileMoved(judged: string, fresh: Plan, task: Task): string {
+  const now = JSON.stringify({ task: task.agent_profile, space: fresh.space?.defaults.agent_profile });
+  return now === judged ? "" : `${task.id}'s agent profile changed while it was being started; the next check judges its provider again`;
+}
+
 /** A task flag the autopilot has nothing left to do for: it finished, was canceled, or is held or in review. */
 function spent(task: Task): boolean {
   return task.status === "done" || task.status === "canceled" || task.status === "review" || task.status === "in_progress" || hasLiveRun(task);
@@ -222,6 +259,9 @@ export class Autopilot {
   /** The floor's verdict for this Mac's default provider at the last look, for `read`. */
   private floorSeen: FloorVerdict & { floor: number; at: number } = { hold: "", left: "", floor: 0, at: 0 };
   private floorLooking = false;
+  private holdsRead: Promise<unknown> = Promise.resolve();
+  /** The provider last resolved per pair of profiles, for reads that cannot ask Paseo. */
+  private readonly resolved = new Map<string, string>();
 
   private readonly dashboard: Dashboard;
   private readonly path: string;
@@ -337,7 +377,7 @@ export class Autopilot {
     return live;
   }
 
-  read(): { flags: AutopilotFlag[]; max_running: number; running: number; runs: CountedRun[]; started: AutopilotFile["started"]; limit: { until: string; source: string }; floor: { min_left: number; hold: string; left: string } } {
+  read(): { flags: AutopilotFlag[]; max_running: number; running: number; runs: CountedRun[]; started: AutopilotFile["started"]; limits: LimitHold[]; floor: { min_left: number; hold: string; left: string } } {
     const flags: AutopilotFlag[] = [
       // A flag whose task finished or started some other way waits for nothing; the next pass drops it.
       ...this.file.tasks.flatMap((f) => {
@@ -348,8 +388,7 @@ export class Autopilot {
       ...this.file.projects.map((f) => ({ space: f.space, project: f.project, title: f.project, state: f.paused ?? this.shown.get(`p:${f.space}:${f.project}`) ?? NOT_CHECKED, paused: Boolean(f.paused) })),
     ];
     const runs = this.live();
-    const limit = this.file.limit && Date.parse(this.file.limit.until) > this.now().getTime() ? { until: this.file.limit.until, source: this.file.limit.source } : { until: "", source: "" };
-    return { flags, max_running: this.file.max_running, running: runs.filter((r) => r.holds_place).length, runs, started: [...this.file.started].reverse(), limit, floor: this.floorNow() };
+    return { flags, max_running: this.file.max_running, running: runs.filter((r) => r.holds_place).length, runs, started: [...this.file.started].reverse(), limits: this.activeLimits(), floor: this.floorNow() };
   }
 
   /**
@@ -358,7 +397,10 @@ export class Autopilot {
    */
   async lookAtFloor(): Promise<void> {
     const floor = this.file.min_left_pct ?? 0;
-    this.floorSeen = { ...(await this.floorFor()), floor, at: this.now().getTime() };
+    // With a hold on, the default provider is resolved too: a card says only its own provider's hold.
+    if (this.activeLimits().length) await this.providerFor().catch(() => undefined);
+    const verdict = await this.floorFor();
+    this.floorSeen = { ...verdict, hold: verdict.hold && `${verdict.hold}; ${RECHECK}`, floor, at: this.now().getTime() };
   }
 
   /**
@@ -391,10 +433,9 @@ export class Autopilot {
     const floor = this.file.min_left_pct ?? 0;
     const paseo = this.dashboard.paseo;
     if (!floor || !paseo) return { hold: "", left: "" };
-    const levels = { task: task?.agent_profile, space: space ? this.dashboard.spaces.get(space)?.sync.plan.space?.defaults.agent_profile : undefined };
     let provider: string | undefined;
     try {
-      provider = await this.dashboard.profiles.providerOf(paseo, levels);
+      provider = await this.providerFor(space, task);
     } catch (error) {
       return floorVerdict({ unavailable: `Paseo's providers could not be read (${String((error as Error)?.message ?? error)})` }, "the provider", floor, this.now());
     }
@@ -403,9 +444,77 @@ export class Autopilot {
     return floorVerdict(await this.usageOf(provider), provider, floor, this.now());
   }
 
+  /** The profiles that name a start's provider: the task's, then its space's default. */
+  private levels(space?: string, task?: Task): { task?: string; space?: string } {
+    return { task: task?.agent_profile, space: space ? this.dashboard.spaces.get(space)?.sync.plan.space?.defaults.agent_profile : undefined };
+  }
+
+  /** The provider a start of `task` (none: of a task that names no profile) would use; undefined when this Mac has none. */
+  private async providerFor(space?: string, task?: Task): Promise<string | undefined> {
+    const paseo = this.dashboard.paseo;
+    if (!paseo) return undefined;
+    const levels = this.levels(space, task);
+    const provider = (await this.dashboard.profiles.providerOf(paseo, levels))?.split("/")[0];
+    const key = JSON.stringify([levels.task ?? "", levels.space ?? ""]);
+    if (provider) this.resolved.set(key, provider);
+    return provider;
+  }
+
+  /** As `providerFor`, from what was last resolved: for a read that cannot ask Paseo; undefined when not known. */
+  knownProvider(space: string, task: Task): string | undefined {
+    const levels = this.levels(space, task);
+    return this.resolved.get(JSON.stringify([levels.task ?? "", levels.space ?? ""]));
+  }
+
   /** Why the usage floor holds an automatic start of `task` now; "" when it does not, or is off. */
   async floorHold(space: string, task: Task): Promise<string> {
     return (await this.floorFor(space, task)).hold;
+  }
+
+  /** Every usage limit on record, by provider. */
+  private limits(): Record<string, Limit> {
+    const { limit, limits } = this.file;
+    if (!limit) return limits ?? {};
+    return { [providerOf(this.dashboard.runs?.runs.get(limit.run_id)) ?? ANY_PROVIDER]: limit, ...limits };
+  }
+
+  private setLimit(provider: string, limit: Limit | undefined): void {
+    const limits = { ...this.limits() };
+    if (limit) limits[provider] = limit;
+    else delete limits[provider];
+    delete this.file.limit;
+    if (Object.keys(limits).length) this.file.limits = limits;
+    else delete this.file.limits;
+    this.save();
+  }
+
+  /** The holds in force now, as last read; `limitHolds` reads the failures first. */
+  private activeLimits(): LimitHold[] {
+    const now = this.now().getTime();
+    return Object.entries(this.limits())
+      .filter(([, limit]) => Date.parse(limit.until) > now)
+      .map(([key, limit]) => ({ provider: key === ANY_PROVIDER ? "" : key, until: limit.until, source: masked(limit.source) }));
+  }
+
+  /** Why a usage limit holds an automatic start of `task` now; "" when none on its provider does. */
+  async limitFor(space: string, task: Task): Promise<string> {
+    const holds = await this.limitHolds();
+    if (!holds.length) return "";
+    let held = holds;
+    try {
+      const provider = await this.providerFor(space, task);
+      // No provider at all: the start's own check says so.
+      held = holdsOn(holds, provider);
+      if (!provider) held = [];
+    } catch {
+      return `the provider this start would use cannot be read from Paseo, so every usage limit hold applies: ${holds.map(limitText).join("; ")}`;
+    }
+    return held.map(limitText).join("; ");
+  }
+
+  /** Why the provider of `task` holds an automatic start now: a usage limit met, else the usage floor. */
+  async providerHold(space: string, task: Task): Promise<string> {
+    return (await this.limitFor(space, task)) || (await this.floorHold(space, task));
   }
 
   private usageOf(provider: string): Promise<ProviderUsage> {
@@ -489,15 +598,12 @@ export class Autopilot {
       this.file.tasks = left;
       this.save();
     }
-    const limited = await this.limitHold();
+    // Every failure is counted here, also while every place is taken.
+    await this.limitHolds();
     const all = (text: string) => {
       for (const f of this.file.tasks) if (!f.paused) this.waits.set(`t:${f.space}:${f.task}`, text);
       for (const f of this.file.projects) if (!f.paused) this.waits.set(`p:${f.space}:${f.project}`, text);
     };
-    if (limited) {
-      all(limited);
-      return false;
-    }
     const at = this.live().filter((r) => r.holds_place);
     if (at.length >= this.file.max_running) {
       all(`waits: ${at.length} runs of this Mac are at work (the autopilot's limit is ${this.file.max_running}): ${at.map((r) => r.task).join(", ")}`);
@@ -552,26 +658,26 @@ export class Autopilot {
       if (passed) this.waits.set(key, people.length === ready.length ? `waits: ${whose}: ${passed}` : `${this.waits.get(key)}; passed over ${passed}`);
     }
     // The owner's managed queue goes last: a flag a person set comes first.
-    return (await this.dashboard.queue?.pass(ctx, { hold: () => this.startHold(), floor: (space, task) => this.floorHold(space, task), start: (c, space, task, guard) => this.startQueued(c, space, task, guard) })) ?? false;
+    return (await this.dashboard.queue?.pass(ctx, { hold: () => this.startHold(), held: (space, task) => this.providerHold(space, task), start: (c, space, task, guard) => this.startQueued(c, space, task, guard) })) ?? false;
   }
 
-  /** Why no start may be made now, asked again right before a queue's start: a usage limit, or every place at work. */
-  private async startHold(): Promise<string> {
-    const limited = await this.limitHold();
-    if (limited) return limited;
+  /** Why no start may be made now, asked again right before a queue's start: every place at work. */
+  private startHold(): string {
     const at = this.live().filter((r) => r.holds_place);
     return at.length >= this.file.max_running ? `waits: ${at.length} runs of this Mac are at work (the autopilot's limit is ${this.file.max_running}): ${at.map((r) => r.task).join(", ")}` : "";
   }
 
   /**
-   * Why a recovery retry (server/recovery/) may not go now: the limit and the places an automatic start
-   * waits for, and the usage floor of the provider the run was started on.
+   * Why a recovery retry (server/recovery/) may not go now: the places an automatic start waits for, and
+   * the usage limit and usage floor of the provider the run was started on.
    */
   async recoveryHold(run: RunRecord): Promise<string> {
-    const held = await this.startHold();
+    const provider = providerOf(run);
+    const limited = holdsOn(await this.limitHolds(), provider)[0];
+    const held = limited ? `waits: ${limitText(limited)}` : this.startHold();
     const floor = this.file.min_left_pct ?? 0;
     if (held || !floor) return held;
-    const provider = providerOf(run);
+    if (!provider) return "waits: which provider this agent runs on is not known, so its usage floor cannot be checked";
     return floorVerdict(await this.usageOf(provider), provider, floor, this.now()).hold;
   }
 
@@ -588,12 +694,14 @@ export class Autopilot {
     if (waiting.length) return { ok: false, kind: "skip", reason: needsApproval(task.id, waiting) };
     // What the guard objected to is no failure of the start: the card or the queue changed since it was planned.
     let objection = "";
+    const judged = JSON.stringify(this.levels(space, task));
     // The approval is asked again on that plan too: a rename since the check leaves the texts as they were.
     const consent = (fresh: Plan): string => {
       const loaded = fresh.entities.get(task.id);
       const root = this.dashboard.spaces.get(space)!.sync.root;
       const left = loaded ? instructionTexts(root, loaded, templateRelied(this.dashboard, space, loaded.entity)).filter((part) => !this.dashboard.seen?.approved(space, part)) : [];
-      return left.length ? needsApproval(task.id, left) : "";
+      if (left.length) return needsApproval(task.id, left);
+      return loaded?.entity.type === "task" ? profileMoved(judged, fresh, loaded.entity) : "";
     };
     const request: StartRequest = { seen: plan.instructions.map((part) => part.hash), recordSeen: false, automatic: true, guard: (fresh) => (objection = guard(fresh) || consent(fresh)) || undefined };
     const started = await startTask(ctx, { task: task.id }, request).catch((error: unknown) => ({ ok: false as const, unknown: true, error: String((error as Error)?.message ?? error) }));
@@ -612,29 +720,37 @@ export class Autopilot {
   }
 
   /**
-   * The wait text while a usage limit holds every start, else "". A turn of this Mac's agents that
-   * failed on a limit after the last one counted starts a hold, counted from the failure: until the
-   * reset its error names, else the one Paseo's usage report gives for the agent's provider, else a
-   * backoff that grows with each hold in a row (a failure long before now holds no more). Once a
-   * hold is over, the usage report (where Paseo has it on) is read once and may extend it; else the
-   * next start tries, and a start that meets the limit again holds longer. An agent that finished a
-   * turn after the hold ended shows the limit gone: the backoff starts over.
+   * The usage-limit holds in force, by provider. A turn of this Mac's agents that failed on a limit
+   * after the last one counted starts a hold of its provider, counted from the failure: until the reset
+   * its error names, else the one Paseo's usage report gives for that provider, else a backoff that
+   * grows with each hold in a row (a failure long before now holds no more). Once a hold is over, the
+   * usage report (where Paseo has it on) is read once and may extend it; else the next start tries,
+   * and a start that meets the limit again holds longer. An agent of that provider that finished a turn
+   * after the hold ended shows the limit gone: its backoff starts over.
    */
-  private async limitHold(): Promise<string> {
+  private limitHolds(): Promise<LimitHold[]> {
+    // One reader at a time: the usage report is awaited between reading a hold and writing it.
+    const read = this.holdsRead.then(() => this.readLimitHolds());
+    this.holdsRead = read.catch(() => undefined);
+    return read;
+  }
+
+  private async readLimitHolds(): Promise<LimitHold[]> {
     const now = this.now();
-    let limit = this.file.limit;
-    let hit: RunRecord | undefined;
-    for (const run of this.dashboard.runs?.runs.values() ?? []) {
-      if (run.activity !== "failed" || !isRateLimit(run.error) || run.activityAt <= (this.file.limit_seen ?? limit?.at ?? "")) continue;
-      if (!hit || run.activityAt > hit.activityAt) hit = run;
-    }
-    if (hit) {
+    const seen = this.file.limit_seen ?? this.file.limit?.at ?? "";
+    // Oldest first: `limit_seen` passes each one once, whatever its provider.
+    const hits = [...(this.dashboard.runs?.runs.values() ?? [])]
+      .filter((run) => run.activity === "failed" && isRateLimit(run.error) && run.activityAt > seen)
+      .sort((a, b) => a.activityAt.localeCompare(b.activityAt));
+    for (const hit of hits) {
+      const provider = providerOf(hit) ?? ANY_PROVIDER;
+      const before = this.limits()[provider];
       const at = new Date(hit.activityAt);
       // Another agent meeting the limit during a hold is the same hold; one after it ended, soon, a strike more.
-      const during = limit !== undefined && at.getTime() < Date.parse(limit.until);
-      const strikes = !limit ? 1 : during ? limit.strikes : at.getTime() - Date.parse(limit.until) < STRIKES_FOR_MS ? limit.strikes + 1 : 1;
+      const during = before !== undefined && at.getTime() < Date.parse(before.until);
+      const strikes = !before ? 1 : during ? before.strikes : at.getTime() - Date.parse(before.until) < STRIKES_FOR_MS ? before.strikes + 1 : 1;
       const named = resetFrom(hit.error, at);
-      const usage = named ? undefined : await readUsage(this.dashboard.paseo, providerOf(hit), now);
+      const usage = named ? undefined : await readUsage(this.dashboard.paseo, provider, now);
       const why = `the agent of ${hit.task} met a usage limit: ${flat(hit.error ?? "")}`;
       const [until, source] = named
         ? [named, `${why}; it resets then, as the error says`]
@@ -644,30 +760,23 @@ export class Autopilot {
               new Date(at.getTime() + backoffMs(strikes)),
               `${why}; no reset time known (Paseo's usage report: ${usage && "unavailable" in usage ? usage.unavailable : "nothing used up"}), so ${backoffMs(strikes) / 60_000} min after it, longer each time a start meets the limit again`,
             ];
-      limit = during && Date.parse(limit!.until) >= until.getTime() ? { ...limit!, at: hit.activityAt } : { until: until.toISOString(), at: hit.activityAt, task: hit.task, run_id: hit.run_id, source, strikes };
-      this.file.limit = limit;
+      const limit = during && Date.parse(before.until) >= until.getTime() ? { ...before, at: hit.activityAt } : { until: until.toISOString(), at: hit.activityAt, task: hit.task, run_id: hit.run_id, source: masked(source), strikes };
       this.file.limit_seen = hit.activityAt;
-      this.save();
-      if (Date.parse(limit.until) > now.getTime()) console.error(`dashboard: autopilot holds starts until ${limit.until}: ${limit.source}`);
+      this.setLimit(provider, limit);
+      if (Date.parse(limit.until) > now.getTime()) console.error(`dashboard: autopilot holds ${provider} starts until ${limit.until}: ${limit.source}`);
     }
-    if (!limit) return "";
-    if (Date.parse(limit.until) <= now.getTime()) {
-      const until = limit.until;
-      const provider = providerOf(this.dashboard.runs?.runs.get(limit.run_id));
+    for (const [provider, limit] of Object.entries(this.limits())) {
+      if (Date.parse(limit.until) > now.getTime()) continue;
       // An agent of the same provider that finished a turn since the hold ended: the limit is gone, the backoff starts over.
-      if ([...(this.dashboard.runs?.runs.values() ?? [])].some((run) => (run.activity === "waiting" || run.activity === "needs_input") && run.activityAt > until && providerOf(run) === provider)) {
-        delete this.file.limit;
-        this.save();
-        return "";
+      if ([...(this.dashboard.runs?.runs.values() ?? [])].some((run) => (run.activity === "waiting" || run.activity === "needs_input") && run.activityAt > limit.until && providerOf(run) === provider)) {
+        this.setLimit(provider, undefined);
+        continue;
       }
-      if (limit.checked) return "";
+      if (limit.checked) continue;
       const usage = await readUsage(this.dashboard.paseo, provider, now);
-      limit = "resetsAt" in usage ? { ...limit, until: usage.resetsAt.toISOString(), source: `${limit.source}; then Paseo's usage report said ${usage.window} resets later` } : { ...limit, checked: true };
-      this.file.limit = limit;
-      this.save();
-      if (limit.checked) return "";
+      this.setLimit(provider, "resetsAt" in usage ? { ...limit, until: usage.resetsAt.toISOString(), source: `${limit.source}; then Paseo's usage report said ${usage.window} resets later` } : { ...limit, checked: true });
     }
-    return `waits: a usage limit holds every start until ${limit.until} (${limit.source})`;
+    return this.activeLimits();
   }
 
   /** Starts `task` when an ordinary start would and its instructions are approved as they are; true when it started. */
@@ -681,11 +790,17 @@ export class Autopilot {
       this.waits.set(key, `waits: ${task.id}: ${human}; start it from its own screen to give it to an agent`);
       return false;
     }
-    const low = asked ? "" : await this.floorHold(space, task);
-    if (low) {
-      this.waits.set(key, `waits: ${low}`);
+    const limited = await this.limitFor(space, task);
+    if (limited) {
+      this.waits.set(key, `waits: ${limited}`);
       return false;
     }
+    const low = asked ? "" : await this.floorHold(space, task);
+    if (low) {
+      this.waits.set(key, `waits: ${low}; ${RECHECK}`);
+      return false;
+    }
+    const judged = JSON.stringify(this.levels(space, task));
     const plan = await planStart(ctx, { task: task.id });
     if (!("found" in plan)) {
       this.waits.set(key, `waits: ${plan.error}`);
@@ -710,7 +825,7 @@ export class Autopilot {
     const guard = (fresh: Plan): string | undefined => {
       const loaded = fresh.entities.get(task.id);
       const root = this.dashboard.spaces.get(space)!.sync.root;
-      objection = loaded?.entity.type === "task" ? unapproved(loaded.entity, instructionTexts(root, loaded, templateRelied(this.dashboard, space, loaded.entity))) : "";
+      objection = loaded?.entity.type === "task" ? unapproved(loaded.entity, instructionTexts(root, loaded, templateRelied(this.dashboard, space, loaded.entity))) || profileMoved(judged, fresh, loaded.entity) : "";
       return objection || undefined;
     };
     const started = await startTask(ctx, { task: task.id }, { seen: plan.instructions.map((part) => part.hash), recordSeen: false, automatic: true, guard }).catch((error: unknown) => ({ ok: false, error: String((error as Error)?.message ?? error), id: task.id }));

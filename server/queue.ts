@@ -126,7 +126,7 @@ export async function startReady(ctx: WriteContext, input: RpcInput<typeof tasks
 export function readAutopilot(ctx: WriteContext): RpcOutput<typeof autopilotReadRpc> {
   const autopilot = ctx.dashboard.autopilot;
   const owner = notOwner(ctx);
-  if (owner || !autopilot) return { flags: [], max_running: 0, running: 0, runs: [], started: [], limit: { until: "", source: "" }, floor: { min_left: 0, hold: "", left: "" }, start: { ...DEFAULT_START }, error: owner || "Paseo Dash has not started" };
+  if (owner || !autopilot) return { flags: [], max_running: 0, running: 0, runs: [], started: [], limits: [], floor: { min_left: 0, hold: "", left: "" }, start: { ...DEFAULT_START }, error: owner || "Paseo Dash has not started" };
   const read = autopilot.read();
   return {
     flags: read.flags.map((f) => ({ space: f.space, task: f.task ?? "", project: f.project ?? "", title: f.title, state: f.state, paused: f.paused })),
@@ -134,7 +134,7 @@ export function readAutopilot(ctx: WriteContext): RpcOutput<typeof autopilotRead
     running: read.running,
     runs: read.runs,
     started: read.started.map(({ space, task, title, project, at }) => ({ space, task, title, project, at })),
-    limit: read.limit,
+    limits: read.limits,
     floor: read.floor,
     start: autopilot.startDefaults(),
     error: "",

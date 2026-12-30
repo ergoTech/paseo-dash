@@ -255,12 +255,12 @@ test("the limit of starts, the pause, a usage limit and a revoked switch hold a 
     // Raising the limit lets the waiting card go, within the places and the usage limit.
     on(s, { max_starts: 3 });
     const a = s.dashboard.autopilot!;
-    // A usage limit holds every start, the queue's too.
-    (a as unknown as { file: { limit: unknown } }).file.limit = { until: new Date(Date.now() + 3_600_000).toISOString(), at: new Date().toISOString(), task: "TST-Q0001", run_id: "r-x", source: "its agent met a usage limit", strikes: 1, checked: true };
+    // A usage limit of the card's provider holds the queue's start too.
+    (a as unknown as { file: { limits: unknown } }).file.limits = { claude: { until: new Date(Date.now() + 3_600_000).toISOString(), at: new Date().toISOString(), task: "TST-Q0001", run_id: "r-x", source: "its agent met a usage limit", strikes: 1, checked: true } };
     await pass(s);
     assert.equal(s.task("TST-Q0002")?.status, "todo");
-    assert.match((await preview(s)).hold, /a usage limit holds every start/);
-    delete (a as unknown as { file: { limit?: unknown } }).file.limit;
+    assert.match((await preview(s)).hold, /a usage limit holds every automatic claude start/);
+    delete (a as unknown as { file: { limits?: unknown } }).file.limits;
 
     // Paused by the owner: nothing starts, and the cards keep their place.
     assert.deepEqual(setQueue(s.ctx, { space: "TST", project: "core", paused: true, revision: s.dashboard.queue!.store.state().revision }), { ok: true, error: "" });
@@ -565,7 +565,7 @@ test("the usage floor holds the queue and its preview says why; the next start f
     await pass(s);
     assert.equal(s.task("TST-Q0001")?.status, "todo");
     const held = await preview(s);
-    assert.match(held.hold, /^claude has less of its usage limit left than the 80% automatic starts need .*: Weekly 71% left, resets 2999-01-01T00:00:00\.000Z$/);
+    assert.match(held.hold, /^claude has less of its usage limit left than the 80% automatic starts need .*: Weekly 71% left, resets 2999-01-01T00:00:00\.000Z\. Source: /);
     assert.equal(held.next, "TST-Q0001", "the card keeps its place");
     assert.equal(s.dashboard.queue!.store.used("TST", "core").length, 0, "a held card counts no start");
     // Enough was left when the card was picked and no longer is once the forge has answered: asked again, it waits.
