@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Live no longer repeats its Review section
+
+- Fixed: Live added another copy of the Review section each time it was redrawn, because two sections shared
+  one React key.
+- Fixed: on a phone, a long card title under a Needs you row, the header counters and the "+ Release" button
+  ran off the screen.
+- A Needs you row whose one card would only repeat it says the reason once, uncut. That card shows the task
+  id, the merge request links and where the reason comes from.
+
 ### Localized tasks start on Sonnet medium
 
 - The model pick for a localized task (4–6 acceptance lines or a longer brief, nothing risky) is now
