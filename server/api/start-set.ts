@@ -146,12 +146,17 @@ function planOut(ctx: ReadContext, members: Member[], error = ""): StartPlanOut 
   }
   const agents = [...groups].map(([key, models]) => `${key}; ${[...models].filter(Boolean).join(", ") || "the provider's own model"}`);
   const unseen = starting.filter((m) => m.start && m.start.instructions.some((part) => part.state !== "unchanged"));
-  const instructions = !starting.length
+  const analysis = starting.filter((m) => m.start?.intent === "analysis").map((m) => m.task!.id);
+  const changes = !starting.length
     ? "none"
     : !unseen.length
       ? "unchanged since you last saw them"
       : // A short mark of the text not seen: an edit between the read-back and the yes changes the line, so God Mode reads it back again.
         shortLine(unseen.map((m) => `${m.task!.id}: ${factText(m.start!.instructions)} #${mark(m.start!)}`).join("; "));
+  const noted = `analysis only: ${analysis.join(", ")}; ${changes}`;
+  // The note may push a task's mark past the cut: one mark of all of them then ends the line.
+  const all = () => ` #${hashText(unseen.map((m) => mark(m.start!)).join(" ")).slice(0, 6)}`;
+  const instructions = !analysis.length ? changes : noted.length <= SHOWN_MAX || !unseen.length ? shortLine(noted) : `${cut(noted, SHOWN_MAX - all().length)}${all()}`;
   return {
     rules: START_RULES,
     asks_first,

@@ -2,7 +2,7 @@ import type { NEW_START_STATES } from "../shared/api.ts";
 import type { Task } from "../shared/model.ts";
 import type { LoadedEntity } from "./plan/load.ts";
 import type { SpaceEntry } from "./api/resolve.ts";
-import { instructionsParts, instructionTexts } from "./api/reads.ts";
+import { instructionsParts, instructionTexts, templateRelied } from "./api/reads.ts";
 import { questionHold, taskSection } from "./api/view.ts";
 import { agentHold } from "./api/start-verdict.ts";
 import type { Dashboard } from "./dashboard.ts";
@@ -85,7 +85,7 @@ export async function startNew(ctx: WriteContext, space: SpaceEntry, id: string,
     return { start: "asks_first", note: `not started, ${NO_FLAG}: on this Mac a start through ChatGPT is read back first. Call start_task with task ${id} now: its read-back is the one question.${others()}` };
   }
   let accepted: string[] = [];
-  const parts = instructionTexts(space.sync.root, loaded!);
+  const parts = instructionTexts(space.sync.root, loaded!, templateRelied(ctx.dashboard, key, loaded!.entity));
   if (by === "dashboard") {
     // The person wrote this brief here and asked for its start: that approves its text. The space's
     // start template is someone's too: it waits for its own approval, as for every unattended start.
@@ -93,7 +93,7 @@ export async function startNew(ctx: WriteContext, space: SpaceEntry, id: string,
     ctx.dashboard.seen?.approve(key, own);
   } else {
     // As a start without asking: the user heard of the text through ChatGPT; nothing is marked.
-    accepted = (await instructionsParts(space, loaded!)).map((part) => hashText(part.text));
+    accepted = (await instructionsParts(space, loaded!, ctx.dashboard)).map((part) => hashText(part.text));
   }
   const waiting = parts.filter((part) => !ctx.dashboard.seen?.approved(key, part) && !accepted.includes(hashText(part.text)));
   autopilot.queue(key, [{ task: id, accepted, scope: flagScope(task) }]);

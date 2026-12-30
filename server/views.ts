@@ -1,6 +1,6 @@
 import type { RpcInput, RpcOutput } from "@getpaseo/plugin";
 import { runSettingsText } from "./runner/run-settings.ts";
-import { closed, hasLiveRun, holdsTask, isArchived, lineLocked, refId, startable, type Task, unheld } from "../shared/model.ts";
+import { closed, hasLiveRun, holdsTask, isArchived, lineLocked, refId, startable, type Task, unheld, taskIntent } from "../shared/model.ts";
 import type { uiOptionsRpc, uiRoadmapRpc, uiRunsRpc } from "../shared/ui.ts";
 import { renderRoadmap } from "./plan/roadmap.ts";
 import type { featureViewRpc, taskCodeMapRpc, taskRunsRpc, taskViewRpc } from "../shared/views.ts";
@@ -213,7 +213,8 @@ export function taskView(dashboard: Dashboard, input: RpcInput<typeof taskViewRp
       : null,
     ...(run?.claims?.length ? { claims: run.claims.map((claim) => ({ line: claim.line, at: claim.at, sha: claim.sha ?? "" })) } : {}),
     clarifications: loaded.clarifications ?? "",
-    instructions_hash: hashText(taskInstructions(loaded.brief, loaded.acceptance.map((a) => a.text), loaded.handoff?.text, loaded.clarifications)),
+    ...(taskIntent(task) === "analysis" ? { intent: "analysis" as const } : {}),
+    instructions_hash: hashText(taskInstructions(loaded.brief, loaded.acceptance.map((a) => a.text), loaded.handoff?.text, loaded.clarifications, taskIntent(task))),
     merged: dashboard.owner ? dashboard.merged.peekTask({ sync: entry.sync, mapping: entry.record.mapping }, task) : [],
     ...(spreadView ? { prs: spreadView } : {}),
     ...(mentioned.length ? { mentioned } : {}),
