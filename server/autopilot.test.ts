@@ -362,7 +362,7 @@ test("a pass and a person's start of the same task at once make one run and one 
   }
 });
 
-test("a usage limit holds every start until its reset, then the queue goes on; the task that met it is not started again", async () => {
+test("a usage limit holds its provider's starts until its reset, then the queue goes on; the task that met it is not started again", async () => {
   const s = await setup({ profiles: [PROFILE] });
   s.dashboard.tracker.stop();
   try {

@@ -13,7 +13,7 @@ import type {
 } from "../../shared/api.ts";
 import type { tasksArchiveRpc, tasksArchiveWorkspaceRpc, tasksContinueRpc, tasksRankRpc, tasksSeenRpc, uiMoveRpc, uiTasksManualRpc } from "../../shared/ui.ts";
 import { leftWorkspaces } from "../views.ts";
-import { closed, DEFAULT_ENVIRONMENT, DEFAULT_VARIANT, deliverySchema, type Entity, type EntityType, type Feature, hasLiveRun, lineLocked, type Milestone, refId, type Task, unheld } from "../../shared/model.ts";
+import { closed, DEFAULT_ENVIRONMENT, DEFAULT_VARIANT, deliverySchema, type Entity, type EntityType, type Feature, hasLiveRun, lineLocked, type Milestone, refId, type Task, unheld, taskIntent } from "../../shared/model.ts";
 import { dependencyLoop } from "../plan/dependencies.ts";
 import { briefHash, clarificationEntry, isLastClarification, taskBody } from "../plan/document.ts";
 import { newId, opaqueId } from "../plan/ids.ts";
@@ -21,7 +21,7 @@ import { SAFE_BRANCH } from "../sync/git.ts";
 import type { Plan } from "../plan/load.ts";
 import { type Operation, type Outcome, PERSON_STATUS, taskWithIssue } from "../sync/ops.ts";
 import { ISSUE_RULE, issueKey, parseIssueUrl } from "../../shared/issues.ts";
-import { planStart, type ReadContext, type StartOptions, startObjection, mirrorNote } from "./reads.ts";
+import { planStart, type ReadContext, type StartOptions, startObjection, mirrorNote, startPrompt } from "./reads.ts";
 import { cleanLabel, findLabel, findPerson, LABEL_RULE, nextLabelColor, sameLabel } from "../../shared/labels.ts";
 import {
   type FoundEntity,
@@ -37,7 +37,7 @@ import {
 } from "./resolve.ts";
 import { newToken } from "../agent-tools/bridge.ts";
 import { instructionsHash } from "../recovery/instructions.ts";
-import { agentTitle, buildPrompt } from "../runner/prompt.ts";
+import { agentTitle } from "../runner/prompt.ts";
 import { pilotReport } from "../runner/pilot.ts";
 import { ambiguousAgents, droppedUnfound } from "../runner/runner.ts";
 import { stopUnresolved, stopWhy } from "../runner/stop.ts";
@@ -835,7 +835,7 @@ export interface StartRequest extends StartOptions {
    * confirmation showed: its facts may be up to a minute old, so the start refuses when its own
    * decision differs. God Mode never sets it.
    */
-  shown?: { project: string; branch: string; workspace: string; profile: string; issue: string; human?: string };
+  shown?: { project: string; branch: string; workspace: string; profile: string; issue: string; human?: string; intent?: string };
   /**
    * With `seen`: whether the start records the instructions as seen by the local user (default yes).
    * No for a start a read-back through ChatGPT covered: the user heard of the text, never saw it.
@@ -866,6 +866,9 @@ export async function startTask(ctx: WriteContext, input: RpcInput<typeof tasksS
   const plan = await planStart(ctx, input, input.consult ? { ...request, consult: input.consult } : request);
   if (!("found" in plan)) return fail(plan.error);
   const { found, branch } = plan;
+  if (request.shown?.intent !== undefined && request.shown.intent !== plan.intent) {
+    return fail(`The task's intent changed after the confirmation showed it: it is now ${plan.intent}, not ${request.shown.intent}. Check the start again.`, found.entity.id, branch);
+  }
   if (request.shown) {
     const changed = (Object.keys(SHOWN_NAMES) as (keyof typeof SHOWN_NAMES)[]).filter((key) => (request.shown![key] ?? "") !== plan.facts[key]);
     if (changed.length) {
@@ -876,7 +879,9 @@ export async function startTask(ctx: WriteContext, input: RpcInput<typeof tasksS
   if (request.seen) {
     // The prompt below is built from the same reading as these hashes (the task's loaded file and
     // the template text in plan.parts), so the agent gets exactly what the confirmation showed.
-    if (plan.instructions.some((part) => !request.seen!.includes(part.hash))) {
+    // A part gone since (the space's template removed) changes what is sent as much as a new one.
+    const current = plan.instructions.map((part) => part.hash);
+    if (current.some((hash) => !request.seen!.includes(hash)) || request.seen.some((hash) => !current.includes(hash))) {
       return fail("The instructions changed after the confirmation showed them; check the start again.", found.entity.id, branch);
     }
     if (request.recordSeen !== false) for (const part of plan.parts) ctx.dashboard.seen?.mark(found.space.record.key, part);
@@ -886,6 +891,21 @@ export async function startTask(ctx: WriteContext, input: RpcInput<typeof tasksS
   const now = (ctx.now ?? (() => new Date()))();
   const person = (await found.space.sync.gitUser()) || userInfo().username;
   let loaded = found.loaded;
+  // A pick in the confirmation is kept on the task, so later starts, approvals and reads say the same.
+  if (request.intent && request.intent !== taskIntent(task)) {
+    const op = set(task, "intent", request.intent === "analysis" ? "analysis" : null);
+    let outcome: Outcome | undefined;
+    try {
+      outcome = (await record(ctx, found.space, [op])).get(op.op_id);
+    } catch (error) {
+      if (!(error instanceof Unknown)) throw error;
+      return fail(`${found.space.record.name}'s plan is busy syncing: the intent is queued and nothing was started; start again once the task shows it.`, task.id, branch);
+    }
+    const reason = refusal(outcome);
+    if (reason) return fail(`The intent could not be saved (${reason}); nothing was started.`, task.id, branch);
+    // The run's recorded instructions are of the card as it now reads.
+    loaded = { ...loaded, entity: { ...task, intent: request.intent === "analysis" ? "analysis" : undefined } };
+  }
   const clarification = request.clarification?.trim();
   // A start tried again after its clarification was saved (and the confirmation showed it) adds nothing.
   if (clarification && !isLastClarification(loaded.clarifications, { by: person, text: clarification })) {
@@ -905,7 +925,7 @@ export async function startTask(ctx: WriteContext, input: RpcInput<typeof tasksS
     // The file now ends its `## Clarifications` with this entry: the prompt and the seen record read it so.
     loaded = { ...loaded, clarifications: [loaded.clarifications, clarificationEntry(entry)].filter(Boolean).join("\n\n") };
     if (request.seen) {
-      const text = taskInstructions(loaded.brief, loaded.acceptance.map((a) => a.text), loaded.handoff?.text, loaded.clarifications);
+      const text = taskInstructions(loaded.brief, loaded.acceptance.map((a) => a.text), loaded.handoff?.text, loaded.clarifications, plan.intent);
       ctx.dashboard.seen?.mark(found.space.record.key, { key: taskPartKey(task.id), text });
     }
   }
@@ -924,21 +944,7 @@ export async function startTask(ctx: WriteContext, input: RpcInput<typeof tasksS
     branch,
     base: plan.base,
     workspace: plan.workspace,
-    prompt: buildPrompt({
-      template: plan.parts.find((part) => part.key === TEMPLATE_PART)?.text,
-      plan: found.space.sync.plan,
-      loaded,
-      task,
-      spaceName: found.space.record.name,
-      branch,
-      base: plan.base ?? "the project's default branch",
-      tools: Boolean(tools),
-      // A run on a released run's branch, or on an existing branch the person chose, continues its work (and its open PR/MR, if any).
-      continues: task.run_branch === branch || (plan.continues ? "existing" : false),
-      continuesPr: plan.continuesPr,
-      merged: ctx.dashboard.merged.shown(found.space.sync.plan, task),
-      consult: plan.pilot !== undefined,
-    }),
+    prompt: startPrompt(ctx, plan, loaded, Boolean(tools)),
     settings: plan.settings,
     ...(plan.pilot ? { pilot: plan.pilot } : {}),
     // Of the same loaded file the prompt is built from.
@@ -1186,7 +1192,8 @@ export function markSeen(ctx: ReadContext, input: RpcInput<typeof tasksSeenRpc>)
   const found = resolveEntity([...ctx.dashboard.spaces.values()], "task", input.task);
   if (!found.ok) return { ok: false, error: found.error };
   const { space, loaded } = found.value;
-  const text = taskInstructions(loaded.brief, loaded.acceptance.map((a) => a.text), loaded.handoff?.text, loaded.clarifications);
+  const intent = loaded.entity.type === "task" ? taskIntent(loaded.entity) : "implement";
+  const text = taskInstructions(loaded.brief, loaded.acceptance.map((a) => a.text), loaded.handoff?.text, loaded.clarifications, intent);
   if (hashText(text) !== input.hash) return { ok: false, error: "the brief, acceptance, clarifications or handoff changed since the screen read them" };
   ctx.dashboard.seen.mark(space.record.key, { key: taskPartKey(loaded.entity.id), text });
   return { ok: true, error: "" };

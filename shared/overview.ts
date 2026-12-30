@@ -2,6 +2,7 @@ import { defineRpc } from "@getpaseo/plugin";
 import { z } from "zod";
 import { runChat } from "./chats.ts";
 import { GONE_EVIDENCE } from "./gone.ts";
+import { EXTENT_MAX } from "./list-view.ts";
 
 /**
  * What is going on across the plan: the main read, for the dashboard screen and for God Mode's
@@ -194,6 +195,26 @@ export type Overview = z.output<typeof overviewOutput>;
 export const overviewRpc = defineRpc({
   name: "dashboard.overview",
   input: overviewInput,
+  output: overviewOutput,
+});
+
+/** A list's extent a person asked for on the Live tab. */
+const extent = z.number().int().min(1).max(EXTENT_MAX).optional();
+
+export const liveExtents = z.object({ needs_you: extent, queue: extent, running: extent, review: extent });
+export type LiveExtents = z.output<typeof liveExtents>;
+
+/** How many of each list the Live tab shows before a person asks for more. */
+export const LIVE_LIMIT = 200;
+
+/**
+ * The Live tab's read: the overview with lists a person may extend. Each answer is one read of the plan,
+ * so an extended list repeats and loses nothing. Apart from `dashboard.overview`, whose contract God
+ * Mode is shown, and not described to it.
+ */
+export const uiLiveRpc = defineRpc({
+  name: "ui.live",
+  input: z.object({ space: z.string().optional(), more: liveExtents.optional() }),
   output: overviewOutput,
 });
 

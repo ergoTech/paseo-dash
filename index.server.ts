@@ -31,8 +31,10 @@ import { featureView, liveRuns, planOptions, roadmapText, taskCodeMap, taskRuns,
 import { Dashboard } from "./server/dashboard.ts";
 import { readChanges } from "./server/changes.ts";
 import { changesRpc } from "./shared/changes.ts";
-import { readOverview } from "./server/overview.ts";
+import { readLive, readOverview } from "./server/overview.ts";
 import { listEvents, markEventsRead } from "./server/events.ts";
+import { hostNotifications, Notifier } from "./server/notifications.ts";
+import { notificationsReadRpc, notificationsSetRpc } from "./shared/notifications.ts";
 import { eventsListRpc, eventsSeenRpc } from "./shared/events.ts";
 import { readRecap } from "./server/recap.ts";
 import { recapRpc } from "./shared/recap.ts";
@@ -84,7 +86,7 @@ import {
 import { projectsCreateCheckRpc, projectsCreateRpc } from "./shared/new-project.ts";
 import { createCheck, createProject } from "./server/spaces/create.ts";
 import { SPACE_KEY_PATTERN } from "./shared/model.ts";
-import { helloRpc, overviewRpc } from "./shared/overview.ts";
+import { helloRpc, overviewRpc, uiLiveRpc } from "./shared/overview.ts";
 import { decisionsReadRpc } from "./shared/decisions.ts";
 import { readDecisions } from "./server/decisions.ts";
 import {
@@ -218,6 +220,14 @@ export default function contribute(server: PluginServerContext) {
     return readOverview(dashboard, input);
   });
 
+  server.handle(uiLiveRpc, async (input, { paseo }) => {
+    dashboard.attach(paseo);
+    await dashboard.start();
+    dashboard.peekPrs();
+    await dashboard.chats.ready();
+    return readLive(dashboard, input);
+  });
+
   // The token a visible screen polls (client/changes.ts); the token itself is read from memory.
   server.handle(changesRpc, async (_input, { paseo }) => {
     dashboard.attach(paseo);
@@ -301,8 +311,8 @@ export default function contribute(server: PluginServerContext) {
   server.handle(uiTasksManualRpc, started((input) => setManualOnly(ctx, input)));
   server.handle(
     uiStartRpc,
-    started(({ task, profile, mode, effort, model, start_past, seen, clarification, shown, branch, chat }) =>
-      startTask(ctx, { task, profile }, { startPast: start_past, seen, mode, effort, model, clarification, shown, branch, chat }),
+    started(({ task, profile, mode, effort, model, start_past, seen, clarification, shown, branch, chat, intent }) =>
+      startTask(ctx, { task, profile }, { startPast: start_past, seen, mode, effort, model, clarification, shown, branch, chat, intent }),
     ),
   );
   server.handle(tasksContinueRpc, started((input) => continueTask(ctx, input)));
@@ -353,6 +363,23 @@ export default function contribute(server: PluginServerContext) {
   server.handle(ownerQueueSeenRpc, started((input) => markOwnerQueueSeen(ownerQueue, dashboard, input)));
   server.handle(ownerQueueSettingsRpc, started(() => readOwnerQueueSettings(ownerQueue, dashboard)));
   server.handle(ownerQueueSettingsSetRpc, started((input) => writeOwnerQueueSettings(ownerQueue, dashboard, input)));
+  // This Mac's opt-in for system notifications of new decisions (shared/notifications.ts), only on the dashboard's screens.
+  const notifier = new Notifier({
+    dataDir: dashboard.dataDir,
+    host: hostNotifications(server),
+    owner: () => dashboard.owner,
+    read: async () => {
+      await dashboard.start();
+      // With no screen open nothing else asks for a fresh PR/MR reading.
+      dashboard.peekPrs();
+      await dashboard.chats.ready();
+      return readDecisions(dashboard, ownerQueue, {});
+    },
+    log: (line) => console.error(`dashboard: ${line}`),
+  });
+  notifier.start();
+  server.handle(notificationsReadRpc, started(() => notifier.state()));
+  server.handle(notificationsSetRpc, started((input) => notifier.set(input.enabled)));
   // This Mac's switch for ending runs left open on done tasks (shared/dangling-release.ts), only on the dashboard's screens.
   server.handle(danglingReleaseSettingsRpc, started(() => readDanglingReleaseSettings(dashboard)));
   server.handle(danglingReleaseSettingsSetRpc, started((input) => writeDanglingReleaseSettings(dashboard, input)));
@@ -587,6 +614,7 @@ export default function contribute(server: PluginServerContext) {
 
   return () => {
     for (const off of unhook) off();
+    notifier.stop();
     ownerQueue.stop();
     dashboard.stop();
   };

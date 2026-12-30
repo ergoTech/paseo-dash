@@ -415,6 +415,14 @@ export const taskSchema = z.object({
   branch: text,
   base: text,
   agent_profile: text,
+  /**
+   * What an agent is asked to do with the task (03-model.md, Task intent); absent or `implement` asks
+   * for the implementation. Read through `taskIntent`.
+   */
+  intent: z
+    .unknown()
+    .optional()
+    .transform((value) => (value === undefined || value === null || value === "" ? undefined : String(value))),
   meeting: text,
   meeting_title: text,
   /** The forge issue the task stands for: its web URL (shared/issues.ts). Its state is not stored here. */
@@ -592,6 +600,18 @@ export const RUN_TRANSITIONS: Record<TaskStatus, TaskStatus[]> = {
   done: [],
   canceled: [],
 };
+
+export const TASK_INTENTS = ["implement", "analysis"] as const;
+export type TaskIntent = (typeof TASK_INTENTS)[number];
+
+/**
+ * The intent a start follows. Only nothing and "implement" ask for the implementation: any other
+ * value written by hand, a typo included, reads as analysis only, so it never widens what an agent does.
+ */
+export function taskIntent(task: { intent?: string }): TaskIntent {
+  const value = task.intent?.trim().toLowerCase();
+  return !value || value === "implement" ? "implement" : "analysis";
+}
 
 /** A live run: claimed and not ended (I4). */
 export function hasLiveRun(task: Pick<Task, "run_id" | "run_ended">): boolean {

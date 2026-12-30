@@ -192,6 +192,7 @@ export function TaskDetail({
               <Text key={`${i}:${a.text}`} style={styles.text}>{`${a.done ? "☑" : "☐"} ${a.text}`}</Text>
             ))}
           </Section>
+          {t.intent ? <Text style={styles.muted}>Intent: analysis only. A start asks for findings, not for code changes.</Text> : null}
           {t.clarifications ? (
             <Section title="Clarifications" styles={styles}>
               <Text style={styles.muted}>Given when starting the task; agents follow them where they disagree with the brief or acceptance</Text>

@@ -7,7 +7,8 @@ import { useEffect, useRef, useState } from "react";
 import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { spaceOfId } from "../shared/across.ts";
 import { tasksUpdateRpc } from "../shared/api.ts";
-import { type BoardColumn, type BoardMove, boardMove, RANKED_COLUMNS, uiBoardRpc } from "../shared/board.ts";
+import { type BoardColumn, type BoardMove, BOARD_COLUMN_LIMIT, BOARD_DONE_LIMIT, boardMove, rankBlocked, RANKED_COLUMNS, uiBoardRpc } from "../shared/board.ts";
+import { EXTENT_MAX, type Extents, type ListFilters } from "../shared/list-view.ts";
 import { ELIGIBILITY_TITLE, NOT_CHECKED_TEXT } from "../shared/eligibility.ts";
 import { overlapText } from "../shared/live.ts";
 import { tasksArchiveRpc, tasksRankRpc } from "../shared/ui.ts";
@@ -26,7 +27,8 @@ import { draggable, dropTarget, onPageKey, onView } from "./web.ts";
  * within its column; everywhere its buttons do the same. n opens a new task, f the filters; / is the
  * top bar's search (client/topbar.tsx). Running, review and done cards only open the task: their
  * moves belong to the run. A card whose work was merged outside the dashboard says so, links the
- * PR/MR and offers "Mark done"; the status changes only when the person confirms. A finished card is
+ * PR/MR and offers "Mark done"; the status changes only when the person confirms. A column past its
+ * limit offers "Show more", and offers no reordering until it lists every card. A finished card is
  * archived off the board, one by one or all at once; the Archived filter lists them, with Unarchive
  * (03-model.md, Archive).
  */
@@ -46,7 +48,7 @@ const COLUMN_TITLE: Record<BoardColumn, string> = {
 
 const COLUMN_WIDTH = 280;
 
-export function BoardTab({ space, spaces, theme, styles, compact, onNew, query, onQuery }: {
+export function BoardTab({ space, spaces, theme, styles, compact, onNew, query, onQuery, filters, onFilters, more, onMore }: {
   space: string;
   spaces: { key: string; name: string }[] | undefined;
   theme: Theme;
@@ -56,22 +58,24 @@ export function BoardTab({ space, spaces, theme, styles, compact, onNew, query, 
   /** The words the board is filtered by, shared with Tasks and Inbox (the space screen keeps them). */
   query: string;
   onQuery: (query: string) => void;
+  /** The filters and how far the columns are extended, kept by the space screen (shared/list-view.ts). */
+  filters: ListFilters;
+  onFilters: (change: Partial<ListFilters>) => void;
+  more: Extents;
+  onMore: (list: string, extent: number) => void;
 }) {
   const read = useRpc(uiBoardRpc);
   const update = useRpc(tasksUpdateRpc);
   const rank = useRpc(tasksRankRpc);
   const toast = useToast();
   const refresh = useRefresh();
-  const [only, setOnly] = useState("");
+  const { only, mine, label, archived } = filters;
   const asked = space || only;
-  const [mine, setMine] = useState(false);
-  const [label, setLabel] = useState("");
   const [words, setWords] = useState(query.trim());
   const [filtering, setFiltering] = useState(false);
   const [accepting, setAccepting] = useState<string | undefined>();
   const [over, setOver] = useState<string | undefined>();
   const [busy, setBusy] = useState(false);
-  const [archived, setArchived] = useState(false);
   const [archivingAll, setArchivingAll] = useState(false);
   const archive = useRpc(tasksArchiveRpc);
   useEffect(() => {
@@ -82,11 +86,20 @@ export function BoardTab({ space, spaces, theme, styles, compact, onNew, query, 
   const own = useSpaceOptions(space).data?.labels;
   const every = useOptionsOf(keys).of;
   const paletteOf = (id: string) => (space ? own : every.get(spaceOfId(id))?.labels);
+  // The columns asked past their limit. Not part of the key: the cards stay on screen while more are read.
+  const extents = useRef<Partial<Record<BoardColumn, number>>>({});
+  extents.current = Object.fromEntries(Object.entries(more).flatMap(([list, n]) => (list.startsWith("board.") ? [[list.slice("board.".length), n]] : [])));
   const board = useQuery({
     queryKey: ["dashboard", "board", asked, mine, label, words, archived],
-    queryFn: () => read({ space: asked || undefined, mine: mine || undefined, label: label || undefined, query: words || undefined, archived: archived || undefined }),
+    queryFn: () => read({ space: asked || undefined, mine: mine || undefined, label: label || undefined, query: words || undefined, archived: archived || undefined, more: extents.current }),
     refetchInterval: REFRESH_MS,
   });
+  const showMore = (column: BoardColumn, shown: number) => {
+    const extent = Math.min(EXTENT_MAX, shown + (column === "done" ? BOARD_DONE_LIMIT : BOARD_COLUMN_LIMIT));
+    extents.current = { ...extents.current, [column]: extent };
+    onMore(`board.${column}`, extent);
+    void board.refetch();
+  };
   const columns = board.data?.columns ?? [];
   // A move among all tasks of a priority is offered only while the column shows them all.
   const narrowed = mine || Boolean(label) || Boolean(words);
@@ -148,7 +161,10 @@ export function BoardTab({ space, spaces, theme, styles, compact, onNew, query, 
     setOver(undefined);
     const card = find(id);
     if (!card || busy) return;
-    void act(card, boardMove(card, { column, card: target, after }));
+    const move = boardMove(card, { column, card: target, after });
+    const listed = columns.find((c) => c.column === column);
+    const why = move.kind === "rank" && listed ? rankBlocked(narrowed, listed.total - listed.tasks.length) : "";
+    void act(card, why ? { kind: "none", why } : move);
   };
 
   return (
@@ -168,15 +184,15 @@ export function BoardTab({ space, spaces, theme, styles, compact, onNew, query, 
             label={archived ? "✓ Archived" : "Archived"}
             active={archived}
             accessibilityLabel={archived ? "Show the board" : "Show only the archived tasks"}
-            onPress={() => setArchived(!archived)}
+            onPress={() => onFilters({ archived: !archived })}
             styles={styles}
           />
         </View>
         {archived ? <Text style={styles.muted}>Archived tasks only: done and canceled tasks taken off the board. Unarchive puts one back.</Text> : null}
         {filtering ? (
           <>
-            {spaces ? <SpaceFilter spaces={spaces} value={only} onChange={setOnly} styles={styles} /> : null}
-            <TaskFilters space={asked} spaces={keys} mine={mine} onMine={setMine} label={label} onLabel={setLabel} styles={styles} />
+            {spaces ? <SpaceFilter spaces={spaces} value={only} onChange={(only) => onFilters({ only })} styles={styles} /> : null}
+            <TaskFilters space={asked} spaces={keys} mine={mine} onMine={(mine) => onFilters({ mine })} label={label} onLabel={(label) => onFilters({ label })} styles={styles} />
           </>
         ) : null}
         {board.isError ? <Text style={styles.error}>{`Could not read the board: ${String(board.error)}`}</Text> : null}
@@ -204,6 +220,8 @@ export function BoardTab({ space, spaces, theme, styles, compact, onNew, query, 
               act={act}
               busy={busy}
               narrowed={narrowed}
+              onShowMore={() => showMore(c.column, c.tasks.length)}
+              reading={board.isFetching}
               spaces={Boolean(spaces)}
               paletteOf={paletteOf}
               theme={theme}
@@ -227,7 +245,7 @@ export function BoardTab({ space, spaces, theme, styles, compact, onNew, query, 
   );
 }
 
-function Column({ column, archived, onArchiveAll, onArchive, total, tasks, over, onOver, onDrop, onDragEnd, act, busy, narrowed, spaces, paletteOf, theme, styles }: {
+function Column({ column, archived, onArchiveAll, onArchive, total, tasks, over, onOver, onDrop, onDragEnd, act, busy, narrowed, onShowMore, reading, spaces, paletteOf, theme, styles }: {
   column: BoardColumn;
   /** The board shows only archived tasks, all in this one column. */
   archived: boolean;
@@ -243,6 +261,8 @@ function Column({ column, archived, onArchiveAll, onArchive, total, tasks, over,
   act: (card: Card, move: BoardMove) => Promise<void>;
   busy: boolean;
   narrowed: boolean;
+  onShowMore: () => void;
+  reading: boolean;
   spaces: boolean;
   paletteOf: (id: string) => { name: string; color: string; defined: boolean }[] | undefined;
   theme: Theme;
@@ -283,15 +303,15 @@ function Column({ column, archived, onArchiveAll, onArchive, total, tasks, over,
             onArchive={onArchive}
             busy={busy}
             narrowed={narrowed}
+            partial={left > 0}
             space={spaces ? spaceOfId(t.id) : undefined}
             palette={paletteOf(t.id)}
             theme={theme}
             styles={styles}
           />
         ))}
-        {left > 0 ? (
-          <Text style={styles.muted}>{column === "done" ? `${left} older ${archived ? "archived" : "finished"} tasks: the Tasks tab lists them.` : `${left} more: the Tasks tab lists them.`}</Text>
-        ) : null}
+        {left > 0 ? <Button label={`Show more (${left} left)`} accessibilityLabel={`Show more of ${archived ? "Archived" : COLUMN_TITLE[column]}, ${left} left`} ghost disabled={reading} onPress={onShowMore} styles={styles} /> : null}
+        {left > 0 && takes && !narrowed ? <Text style={styles.muted}>{rankBlocked(false, left)}</Text> : null}
       </ScrollView>
     </View>
   );
@@ -304,7 +324,7 @@ function mergedNote(card: Card): string {
   return `${draft} without a run: its work is merged already (${prs}). Nothing else changes.`;
 }
 
-function BoardCard({ card, column, active, onOpen, onDrop, onDragEnd, act, onArchive, busy, narrowed, space, palette, theme, styles }: {
+function BoardCard({ card, column, active, onOpen, onDrop, onDragEnd, act, onArchive, busy, narrowed, partial, space, palette, theme, styles }: {
   card: Card;
   onArchive: (card: Card, archived: boolean) => Promise<void>;
   column: BoardColumn;
@@ -315,6 +335,8 @@ function BoardCard({ card, column, active, onOpen, onDrop, onDragEnd, act, onArc
   act: (card: Card, move: BoardMove) => Promise<void>;
   busy: boolean;
   narrowed: boolean;
+  /** The column lists only some of its cards, so a place in it is not known. */
+  partial: boolean;
   space?: string;
   palette: { name: string; color: string; defined: boolean }[] | undefined;
   theme: Theme;
@@ -436,7 +458,7 @@ function BoardCard({ card, column, active, onOpen, onDrop, onDragEnd, act, onArc
           ) : (
             <Button label="To drafts" accessibilityLabel={`Move ${card.title} back to the drafts`} ghost disabled={busy} onPress={() => void act(card, boardMove(card, { column: "draft" }))} styles={styles} />
           )}
-          {narrowed ? null : <RankButtons task={card.id} styles={styles} compact />}
+          {narrowed || partial ? null : <RankButtons task={card.id} styles={styles} compact />}
         </View>
       ) : null}
     </View>

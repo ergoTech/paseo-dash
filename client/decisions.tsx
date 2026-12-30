@@ -157,7 +157,10 @@ const OTHERS = [
   { by: "agent", title: "Agent work" },
 ] as const;
 
-export function DecisionsView({ space, spaces, theme, styles, navigation, onView }: {
+export function DecisionsView({ only, onOnly, space, spaces, theme, styles, navigation, onView }: {
+  /** The all-spaces space filter, kept by the space screen. */
+  only: string;
+  onOnly: (space: string) => void;
   space: string;
   spaces: Choices;
   theme: Theme;
@@ -167,7 +170,6 @@ export function DecisionsView({ space, spaces, theme, styles, navigation, onView
 }) {
   const show = useShow();
   const queryClient = useQueryClient();
-  const [only, setOnly] = useState("");
   const asked = space || only;
   const read = useRpc(decisionsReadRpc);
   // The queue file is read on its own timer and has no change token: asked as often as the bell asks.
@@ -206,7 +208,7 @@ export function DecisionsView({ space, spaces, theme, styles, navigation, onView
   const viewError = viewing.data && !viewing.data.ok ? viewing.data.error : viewing.isError ? String(viewing.error) : "";
   return (
     <ScrollView contentContainerStyle={[styles.content, { paddingTop: 12 }]}>
-      {spaces ? <SpaceFilter spaces={spaces} value={only} onChange={setOnly} styles={styles} /> : null}
+      {spaces ? <SpaceFilter spaces={spaces} value={only} onChange={onOnly} styles={styles} /> : null}
       {state.phase === "initial" ? <Text style={styles.muted}>Reading…</Text> : null}
       {state.phase === "failed" ? <Text style={styles.error}>{`Could not read: ${state.reason}`}</Text> : null}
       {stale ? <Text style={styles.error} accessibilityLiveRegion="polite">{`Not current: showing what was read at ${stale}. ${state.reason}`}</Text> : null}

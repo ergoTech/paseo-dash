@@ -2,7 +2,7 @@ import type { PaseoApi } from "./paseo.ts";
 
 /**
  * A provider's usage limit as the autopilot meets it (JOBBY-AH5Z0): an agent's turn that failed on
- * the limit, and when the limit resets. The autopilot holds every start until then, so a queue
+ * the limit, and when the limit resets. The autopilot holds every start on that provider until then, so a queue
  * waits out the limit instead of starting task after task into it, and starts again after the reset.
  *
  * Where the reset time comes from, most trusted first:

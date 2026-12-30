@@ -231,6 +231,7 @@ depends_on: ["[[LAC-5RT2M-totp-contract-in-docs-api]]"]
 branch:                 # optional override; see "Branch names" below
 base:                   # optional override of the project's trunk
 agent_profile:          # optional launch override: a profile name of the host; `update_task` sets it, only a name the host has
+intent:                 # optional: absent or `implement`; anything else is analysis only ("Task intent" in 05-architecture.md)
 meeting: https://laconote.com/meeting/0d4c...7e                   # provenance of a draft: <web URL>/meeting/<id>
 meeting_title: Weekly sync, 24 Oct
 issue: https://gitlab.example.com/backend/core/-/issues/31   # optional: the forge issue the task stands for

@@ -3,7 +3,7 @@ import { sameLabel } from "../../shared/labels.ts";
 import { closed, hasLiveRun, type Task, unheld } from "../../shared/model.ts";
 import { classify } from "../api/candidates.ts";
 import { eligibilityOf, NO_HOLD } from "../api/eligibility.ts";
-import { instructionTexts, type ReadContext } from "../api/reads.ts";
+import { instructionTexts, type ReadContext, templateRelied } from "../api/reads.ts";
 import { reviewCards } from "../api/ready-review.ts";
 import type { SpaceEntry } from "../api/resolve.ts";
 import { blockingTasks, cut, plannedBranch, sortTasks, tasksOf } from "../api/view.ts";
@@ -143,7 +143,7 @@ function source(ctx: ReadContext, task: Task): string {
  * card approves nothing, so a seen text alone never lets it through.
  */
 function unapproved(ctx: ReadContext, space: SpaceEntry, loaded: LoadedEntity): Hold | undefined {
-  const parts = instructionTexts(space.sync.root, loaded).map((part) => ({ ...part, author: "" }));
+  const parts = instructionTexts(space.sync.root, loaded, templateRelied(ctx.dashboard, space.record.key, loaded.entity)).map((part) => ({ ...part, author: "" }));
   const seen = ctx.dashboard.seen;
   if (!seen) return owner("unseen", "this Mac has no record of what you have approved", "open the card and approve its instructions");
   const waiting = parts.filter((part) => !seen.approved(space.record.key, part));

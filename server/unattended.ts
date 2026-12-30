@@ -1,6 +1,6 @@
 import type { RpcInput, RpcOutput } from "@getpaseo/plugin";
 import type { tasksApproveRpc, tasksUnattendedRpc } from "../shared/ui.ts";
-import { instructionsParts, instructionTexts } from "./api/reads.ts";
+import { instructionsParts, instructionTexts, templateRelied } from "./api/reads.ts";
 import { resolveEntity } from "./api/resolve.ts";
 import { agentHold } from "./api/start-verdict.ts";
 import { ownerError, type WriteContext } from "./api/writes.ts";
@@ -24,7 +24,7 @@ export async function readUnattended(ctx: WriteContext, input: RpcInput<typeof t
   const found = resolveEntity([...ctx.dashboard.spaces.values()], "task", input.task);
   if (!found.ok) return fail(found.error);
   const { entity: task, space, loaded } = found.value;
-  const parts = await instructionsParts(space, loaded);
+  const parts = await instructionsParts(space, loaded, ctx.dashboard);
   const confirmed = ctx.dashboard.autopilot?.confirmed(space.record.key, task) ?? [];
   const facts = seen.approvalFacts(space.record.key, parts).map((fact, index) =>
     fact.state !== "approved" && confirmed.includes(hashText(parts[index]!.text)) ? { ...fact, state: "confirmed" as const, diff: [] } : fact,
@@ -42,7 +42,7 @@ export function approveInstructions(ctx: WriteContext, input: RpcInput<typeof ta
   const found = resolveEntity([...ctx.dashboard.spaces.values()], "task", input.task);
   if (!found.ok) return { ok: false, error: found.error };
   const { space, loaded } = found.value;
-  const parts = instructionTexts(space.sync.root, loaded);
+  const parts = instructionTexts(space.sync.root, loaded, templateRelied(ctx.dashboard, space.record.key, loaded.entity));
   const shown = input.hashes.map((hash) => parts.find((part) => approvalHash(part) === hash));
   if (shown.some((part) => !part)) return { ok: false, error: "The instructions or the project changed since they were shown; nothing was approved. Review them again." };
   for (const part of shown) seen.approve(space.record.key, part!);

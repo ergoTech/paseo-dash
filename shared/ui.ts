@@ -1,3 +1,4 @@
+import { TASK_INTENTS } from "./model.ts";
 import { defineRpc } from "@getpaseo/plugin";
 import { z } from "zod";
 import { SEND_BACK_MAX, tasksCreateRpc, tasksListInput } from "./api.ts";
@@ -39,6 +40,9 @@ const branchChoice = z.enum(["continue", "fresh"]).optional();
  */
 const chatChoice = z.enum(["new"]).optional();
 
+/** An intent picked in the confirmation; absent keeps the task's (shared/model.ts, taskIntent). */
+const intentChoice = z.enum(TASK_INTENTS).optional();
+
 export const uiStartCheckRpc = defineRpc({
   name: "ui.start-check",
   input: z.object({
@@ -51,6 +55,7 @@ export const uiStartCheckRpc = defineRpc({
     anyway: z.boolean().default(false),
     branch: branchChoice,
     chat: chatChoice,
+    intent: intentChoice,
   }),
   output: z.object({
     title: z.string(),
@@ -77,6 +82,14 @@ export const uiStartCheckRpc = defineRpc({
     models: z.array(z.object({ id: z.string(), label: z.string() })),
     /** The agent profiles on this Mac, by name, to start with one of them instead. */
     profiles: z.array(z.string()),
+    /** What the start asks the agent to do: the pick, else the task's. */
+    intent: z.enum(TASK_INTENTS),
+    /** What applies to this start and where each setting comes from, the warnings and the first prompt ("" when the start is refused). */
+    preview: z.object({
+      prompt: z.string(),
+      settings: z.array(z.object({ name: z.string(), value: z.string() })),
+      warnings: z.array(z.string()),
+    }),
     /** One sentence for all parts, as God Mode's confirmation reads it. */
     instructions: z.string(),
     /** Whether the task's forge issue closes when its PR/MR merges, and why not; empty without an issue. */
@@ -174,6 +187,7 @@ export const uiStartRpc = defineRpc({
     branch: branchChoice,
     /** "new": the person chose a new run although the previous run's chat can be continued. */
     chat: chatChoice,
+    intent: intentChoice,
     /** The hashes of the instruction parts the confirmation showed; a start refuses when they changed since. */
     seen: z.array(hash).max(8),
     /** What the person adds to the instructions; it is kept in the task's `## Clarifications`. */
@@ -181,6 +195,7 @@ export const uiStartRpc = defineRpc({
     /** The project, branch, workspace, agent and issue the confirmation showed; a start that would use others refuses. */
     shown: z
       .object({
+        intent: z.enum(TASK_INTENTS).optional(),
         project: z.string().max(4000),
         branch: z.string().max(4000),
         workspace: z.string().max(4000),

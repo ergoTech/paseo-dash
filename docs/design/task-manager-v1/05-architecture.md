@@ -693,6 +693,21 @@ agent ends as stopped, not failed.
   default branch is the checkout's `origin/HEAD`, and when the checkout does not know it the
   confirmation says that was not checked. GitLab's per-project "auto-close referenced issues" switch
   is not read.
+- **Task intent.** A card without `intent`, or with `implement`, gets the prompt above. Any other
+  value (`analysis`; a typo too, so it never widens what an agent does) makes a start analysis only:
+  the built-in analysis prompt, which asks for findings and for no change or publication, never the
+  space's template; no closing keyword for the issue. The instructions then begin with `Intent:
+  analysis only`, so a seen or approved text does not survive a change of intent in either direction.
+  A card without an intent reads and hashes as before. A pick in the start confirmation is written to
+  the card before the claim. The intent is wording only: the agent's mode and permissions are those
+  of any start, and nothing technically stops it from writing.
+- **Preview.** The dashboard's start confirmation shows the first prompt (without a clarification
+  still being typed) and, for each setting, where it comes from: template, task file, intent, base,
+  agent, model, mode, effort, queue. It warns of unknown placeholders or an unusable template, a
+  `defaults.human_labels` that is ignored or misspelled, an intent it does not know, a space default
+  mode the provider lacks, and missing dashboard tools. Shared files are read as text only.
+- **Removed template.** Where this Mac approved a space's start template and the space no longer has
+  one, a part saying so joins the instructions, so unattended starts wait for a new approval.
 - **Title.** `<id> · <title>`, cut to Paseo's limit for explicit agent titles (200 characters), so God
   Mode can find the chat by the task's words.
 - **Labels.** `dashboard: "1"`, `dashboard.space`, `dashboard.task`, `dashboard.run`.
@@ -1070,6 +1085,24 @@ an answer ([06-god-mode.md](06-god-mode.md#task-events-and-chatgpt) has what rea
   (`https://<host>/<path>/blob/<branch>/<file>`, GitLab `-/blob/`), built from the plan's remote;
   a local path or an SSH alias without a dot gives none. Paseo 0.13 has no URL that opens a plugin
   screen.
+
+## Notifications
+
+`server/notifications.ts`, `plugin-data/dashboard/notifications.json` (0600, this machine's opt-in,
+off by default). `server.notifications` exists from Paseo 0.18 and the plugin supports 0.13, so it is
+feature-detected; the SDK pinned for typechecking has no type for it.
+
+- The source is the Decisions view's read, every 30 s, in the daemon: no client or sidebar is needed.
+- One per signature (decision key, run, since, reason), sent once two passes saw it. A wait for an
+  answer leaves the reason out (its message is read later), as does unpushed sync (its count moves).
+- For 6 minutes after a start (forge readings are in memory only) just permissions, questions and
+  failed agents are sent; the rest that shows up then is recorded silently.
+- Switching on records what waits without sending. A backlog is three and one summary.
+- `sent`, `deduplicated` and `suppressed` are final; `rate_limited` and a thrown send are tried again.
+  `sent` means the daemon accepted it, not that a device showed it.
+- The text is fixed words and the task's id. The tap target is declarative (`open`): the agent for a
+  chat decision, else the task screen, else Decisions.
+- It reads no event and marks none.
 
 ## Forge issue import
 

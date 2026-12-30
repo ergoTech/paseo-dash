@@ -152,6 +152,17 @@ It covers only an agent whose turn failed on a usage limit (5-hour or weekly) or
 - Sending needs a Paseo that takes a queued message. An older one refuses it, and the run is yours.
 - Turned off, nothing is sent or shown, and everything else works as without it.
 
+### Analysis-only tasks and the start preview
+
+To have an agent look into a task without implementing it, pick **Analysis only** in the start
+dialog, or write `intent: analysis` in the task's file. The agent is asked for findings; its prompt
+asks for no commit and no PR/MR, and the space's own start template is not used. This changes the
+instructions, not the agent's permissions.
+
+**Preview what the agent gets** in the same dialog shows the first message and where each setting
+comes from. Warnings above it name unknown template placeholders, a `human_labels` rule that is
+ignored and setup that is not available.
+
 ### Work that only a person can do
 
 Some tasks are not for an agent: signing a contract, a decision only the owner makes. To keep them

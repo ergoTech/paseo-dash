@@ -1,4 +1,4 @@
-import { hasLiveRun, refId, type Task } from "../../shared/model.ts";
+import { hasLiveRun, refId, type Task, taskIntent } from "../../shared/model.ts";
 import type { Dashboard } from "../dashboard.ts";
 import type { Handoff } from "../plan/document.ts";
 import { opaqueId } from "../plan/ids.ts";
@@ -162,6 +162,7 @@ function brief(dashboard: Dashboard, run: RunRecord, task: Task): string {
   return [
     `${task.id} · ${task.title}`,
     `Status: ${task.status} · branch ${run.branch} · project ${task.project ?? ""}`,
+    ...(taskIntent(task) === "analysis" ? ["Intent: analysis only. Change no files in the repository and publish nothing."] : []),
     "",
     "Brief:",
     loaded.brief || "(no brief)",
