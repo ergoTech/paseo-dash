@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { writeGoneSettings } from "./gone.ts";
 import { getTask, listTasks } from "./api/reads.ts";
 import { setup } from "./api/testing.ts";
 import { startTask } from "./api/writes.ts";
@@ -56,6 +57,7 @@ const needs = (s: Setup) => readOverview(s.dashboard, {}, HOST).needs_you.find((
 
 test("a closed chat that is not archived: continuing it comes first, releasing second", async () => {
   const s = await setup();
+  writeGoneSettings(s.dashboard, { mode: "shadow" });
   try {
     const { run, task } = await stopped(s);
     await s.dashboard.chats.read();
@@ -82,6 +84,7 @@ test("a closed chat that is not archived: continuing it comes first, releasing s
 
 test("an archived chat is said to be archived, and an agent is gone only when Paseo has none", async () => {
   const s = await setup();
+  writeGoneSettings(s.dashboard, { mode: "shadow" });
   try {
     const { run } = await stopped(s);
     const agent = s.fake.agents.get(run.agentId!)!;
@@ -107,6 +110,7 @@ test("an archived chat is said to be archived, and an agent is gone only when Pa
 
 test("a chat Paseo cannot be asked about is not said to be gone", async () => {
   const s = await setup();
+  writeGoneSettings(s.dashboard, { mode: "shadow" });
   try {
     const { run, task } = await stopped(s);
     const api = s.dashboard.paseo!;
@@ -132,6 +136,7 @@ test("a chat Paseo cannot be asked about is not said to be gone", async () => {
 
 test("an open sub-agent of a closed run is its own state, with a link to its chat", async () => {
   const s = await setup();
+  writeGoneSettings(s.dashboard, { mode: "shadow" });
   try {
     const { run, task } = await stopped(s);
     child(s, run.agentId!, "a1b2c3d4-child");

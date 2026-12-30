@@ -1248,8 +1248,9 @@ duplicate and a stale read makes no wrong write.
   only a dangling run this Mac has the record of, while its switch (Settings → Runs left open) is on,
   when `server/dangling-release.ts` ends it. With the switch off, `next` says to turn it on or to
   release it. `holds` always reads a hold whose agent is gone through `server/gone.ts`, whatever this
-  Mac's agent-gone switch is; `overview`, `task`, `delivery` and `reconcile` say the same step once
-  that switch is on. Nothing is released by itself: `gone_merged` proposes `done` only when
+  Mac's agent-gone switch is; `overview`, `task`, `delivery` and `reconcile` say the same step while
+  that switch is on (the default). `overview` keeps the runs left behind out of `needs_you`
+  (`abandoned`, `counts.abandoned`). Nothing is released by itself: `gone_merged` proposes `done` only when
   nothing else is left. `gone_unmerged` proposes `todo` only once the forge was read and showed no
   work of it standing. `revision` is the hold's as read: its status, run, run end and class, so work
   merged after the dry run makes a release planned from it stale. `holds` writes nothing.

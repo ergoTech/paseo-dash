@@ -616,7 +616,7 @@ is drawn "stopped · this Mac", never as another machine's, whatever the switch 
 is another name reads as another machine's, at work as far as this Mac knows.
 
 With this Mac's agent-gone switch on (`agent-gone.json`, Settings → Holds whose agent is gone; the
-default is `shadow`), overview's Working lists only `launching`, `working` and `waiting` (needs input
+default since 2026-12-30, before it `shadow`), overview's Working lists only `launching`, `working` and `waiting` (needs input
 included): a run that is `stopped` or `failed`, or one this Mac started and has no record of, is in
 Needs you instead ([A hold whose agent is gone](#a-hold-whose-agent-is-gone)). In `shadow` the lists,
 kinds and steps stay as before (`tasks.get` says `next_by` in both modes) and every sync pass logs, when it changes, how many holds would move and where. Once
@@ -1036,6 +1036,15 @@ A closed chat that can go on comes first: "continue its closed chat first" opens
 run with a sub-agent still open is no hold whose agent is gone ([Stopped runs and their
 chats](06-god-mode.md#stopped-runs-and-their-chats)): it stays `subagent`. A review whose own PR/MR
 waits for its merge, or that has none, stays in Review or `accept` as before.
+
+**Abandoned.** A `gone` hold that asks nothing is not in Needs you: overview lists it in `abandoned`
+(`counts.abandoned`), and no count of what waits for the user holds it. All of these must be true: the
+chat is archived or gone, this Mac has the run's record, the forge was read for this stop, the evidence
+is `dependencies`, `acceptance` or `release`, the task is in progress with no open decision or manual step, and no other read has something to say of the card.
+Anything not read keeps it in Needs you. The Live tab folds the group and releases up to 25 of its
+runs at once after a confirmation, through `tasks.release-many` with each hold's revision; release to
+todo is off while the selection has merged work. `tasks` and `task` still say `needs: gone` of such a
+card.
 
 ### Projects' web hosts (runtime, per machine)
 

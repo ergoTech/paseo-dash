@@ -1,4 +1,4 @@
-import { CHATS_LISTED, type ChatState, chatSaid, openSubAgents, type RunChat } from "../shared/chats.ts";
+import { type ChatState, chatSaid, openSubAgents, type RunChat } from "../shared/chats.ts";
 import { holdsTask, type Task } from "../shared/model.ts";
 import { type Actor, type NeedsKind, type Overview, QUEUE_ACTORS, type WaitState } from "../shared/overview.ts";
 import type { Dashboard } from "./dashboard.ts";
@@ -8,7 +8,7 @@ import { landedText } from "./tracker/landed.ts";
 import { stoppedReading } from "./reconcile/stopped.ts";
 import { cardLabel, openCard } from "./qa-cards.ts";
 import type { GoneEvidence, GoneMode } from "../shared/gone.ts";
-import { goneMode, goneStep } from "./gone.ts";
+import { closedSubAgents, goneMode, goneStep } from "./gone.ts";
 import { type CardPrReading, inOrder, isOpenPr, isPartial, names, partialText } from "./tracker/card-prs.ts";
 
 /**
@@ -184,15 +184,6 @@ const CHAT_WHY: Record<ChatState | "unread", string> = {
 };
 
 const SUB_STATE_WORDS = { needs_input: "asks", working: "at work", idle: "idle", failed: "failed", closed: "closed" } as const;
-
-/** A stopped run's closed sub-agents, named so their work is not done twice: "; sub-agent a1b2c3d4 closed too". */
-function closedSubAgents(chat: RunChat | undefined): string {
-  const [first, ...rest] = (chat?.sub_agents ?? []).filter((sub) => sub.state === "closed");
-  if (!first) return "";
-  // The list is cut at CHATS_LISTED: a full one may stand for more.
-  const more = rest.length + 1 >= CHATS_LISTED ? " or more" : "";
-  return rest.length ? `; ${rest.length + 1}${more} closed sub-agents` : `; sub-agent ${first.id.slice(0, 8)} closed too`;
-}
 
 /** The first open sub-agent of a stopped run (the others counted), then what became of the run's own chat. */
 function subAgentWhy(chat: RunChat): string {

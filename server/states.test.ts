@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { writeGoneSettings } from "./gone.ts";
 import type { Task } from "../shared/model.ts";
 import { getTask, listTasks } from "./api/reads.ts";
 import { startTask } from "./api/writes.ts";
@@ -98,6 +99,7 @@ const SAYS: Record<string, RegExp> = {
 
 test("one state in every read: overview, tasks, task, events and the autopilot agree on every run", async () => {
   const s = await setup();
+  writeGoneSettings(s.dashboard, { mode: "shadow" });
   // The states are set by hand; the tracker's own pass would read them from Paseo.
   s.dashboard.tracker.stop();
   try {

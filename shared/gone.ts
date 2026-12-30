@@ -11,10 +11,10 @@ export const GONE_EVIDENCE = ["blocked", "question", "work", "dependencies", "de
 export type GoneEvidence = (typeof GONE_EVIDENCE)[number];
 
 /**
- * This Mac's switch for reading such holds by their evidence (server/gone.ts). `shadow`, the default:
- * the reads say what they said before, and the sync pass logs how many holds would read differently.
- * `on`: they leave Working for Needs you («Agent gone»), with the step from the evidence. Settings
- * screen only: never described to God Mode.
+ * This Mac's switch for reading such holds by their evidence (server/gone.ts). `on`, the default: they
+ * leave Working for Needs you («Agent gone»), with the step from the evidence, and the ones that ask
+ * nothing go to Abandoned. `shadow`: the reads say what they said before, and the sync pass logs how
+ * many holds would read differently. Settings screen only: never described to God Mode.
  */
 export const GONE_MODES = ["shadow", "on"] as const;
 export type GoneMode = (typeof GONE_MODES)[number];

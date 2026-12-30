@@ -9,8 +9,10 @@ import { reconcile } from "./api/reconcile.ts";
 import { getTask } from "./api/reads.ts";
 import { handleTool } from "./agent-tools/tools.ts";
 import { taskDelivery } from "./delivery.ts";
+import { releaseTasks } from "./api/holds.ts";
 import { shownActor } from "./needs.ts";
-import { classifyGone, GONE_FILE, type GoneInput, goneMode, handoffQuestions, writeGoneSettings } from "./gone.ts";
+import { writeRule } from "./reconcile/rules.ts";
+import { classifyGone, GONE_FILE, type GoneInput, goneMode, handoffQuestions, isAbandoned, writeGoneSettings } from "./gone.ts";
 import { goneStartPass, shadowGone, shadowRows } from "./gone-pass.ts";
 import { readOverview } from "./overview.ts";
 import type { StoppedReading } from "./reconcile/stopped.ts";
@@ -203,7 +205,7 @@ const soon = (n = 60) => new Date(Date.now() + n * 60_000).toISOString();
 async function gone(report: Record<string, unknown>, options: { on?: boolean; front?: string; acceptance?: string[] } = {}) {
   const s = await reconcileSetup("off", { paseo: { profiles: [PROFILE] } });
   s.ctx.now = () => new Date();
-  if (options.on !== false) writeFileSync(join(s.dashboard.dataDir, GONE_FILE), JSON.stringify({ version: 1, mode: "on" }));
+  writeFileSync(join(s.dashboard.dataDir, GONE_FILE), JSON.stringify({ version: 1, mode: options.on === false ? "shadow" : "on" }));
   await s.card(ID, `status: todo\n${options.front ?? ""}`, { acceptance: options.acceptance ?? ["[x] Tests are green", "[ ] Checked against stage by a person"] });
   const { startTask } = await import("./api/writes.ts");
   const answer = await startTask(s.ctx, { task: ID, profile: "Review" });
@@ -287,7 +289,7 @@ test("a chat with a sub-agent still open is no «agent gone»", async () => {
   }
 });
 
-test("in shadow, the default, the reads are as before; the sync pass logs what the switch would move, once per change", async () => {
+test("in shadow the reads are as before; the sync pass logs what the switch would move, once per change", async () => {
   const s = await gone({ handoff: "Open questions: fix it now?" }, { on: false });
   try {
     assert.equal(goneMode(s.dashboard.dataDir), "shadow");
@@ -327,6 +329,115 @@ test("the pass after the start counts this Mac's holds, also those the plan reco
     assert.deepEqual([renamed.held, renamed.gone, renamed.renamed, renamed.hosts], [1, 1, 1, [recorded]]);
     assert.match(lines.at(-1)!, new RegExp(`^agent-gone: start pass \\(switch on\\): this Mac holds 1 runs: 0 at work or waiting, 1 whose agent is gone; 1 recorded under an older name of this Mac \\(${recorded}\\)`));
     assert.deepEqual([s.taskOf(ID).status, s.taskOf(ID).run_ended], ["in_progress", undefined], "nothing is written to the plan");
+  } finally {
+    s.stop();
+  }
+});
+
+// ---------------------------------------------------------------- runs their agent left behind
+
+/** The card's run, its chat archived in Paseo and read so. */
+async function archived(s: Awaited<ReturnType<typeof gone>>) {
+  const run = s.dashboard.runs!.byTask(ID)!;
+  s.fake.agents.get(run.agentId!)!.archivedAt = "2026-11-20T08:00:00.000Z";
+  await s.dashboard.chats.read();
+  return run;
+}
+
+test("only an archived or gone chat with nothing asked and the forge read is abandoned", () => {
+  const nothing = { evidence: "release" as const, record: true };
+  assert.equal(isAbandoned(nothing, "archived", true), true);
+  assert.equal(isAbandoned({ ...nothing, evidence: "acceptance" }, "gone", true), true);
+  assert.equal(isAbandoned(nothing, "closed", true), false, "a closed chat can be continued");
+  assert.equal(isAbandoned(nothing, undefined, true), false, "a chat not read");
+  assert.equal(isAbandoned(nothing, "archived", false), false, "a forge not read");
+  assert.equal(isAbandoned({ ...nothing, record: false }, "archived", true), false);
+  for (const evidence of ["blocked", "question", "work", "deploy", "qa"] as const) assert.equal(isAbandoned({ ...nothing, evidence }, "archived", true), false, evidence);
+});
+
+test("an abandoned run is listed apart, is not counted in Needs you, and releases with the revision it carries", async () => {
+  const s = await gone({ state: "working", note: "half way" });
+  try {
+    await archived(s);
+    await everyRead(s); // the forge is read for this stop
+    const overview = readOverview(s.dashboard, {}, HOST);
+    assert.equal(overview.needs_you.some((n) => n.task === ID), false);
+    assert.equal(overview.counts.needs_you, overview.needs_you.length);
+    assert.equal(overview.spaces[0]!.needs_you, overview.needs_you.length);
+    assert.equal(overview.counts.abandoned, 1);
+    const [item] = overview.abandoned;
+    assert.deepEqual([item!.task, item!.merged, item!.open_lines, item!.gone?.evidence], [ID, false, 1, "release"]);
+    assert.equal(overview.running.some((r) => r.task === ID), false);
+    assert.equal(getTask(s.ctx, { task: ID }).needs, "gone", "asked about the card itself, it still waits for a person");
+
+    const released = await releaseTasks(s.ctx, { key: "abandoned-test", items: [{ task: ID, to: "todo", revision: item!.revision }] });
+    assert.equal(released.counts.applied, 1, JSON.stringify(released));
+    assert.equal(readOverview(s.dashboard, {}, HOST).counts.abandoned, 0);
+  } finally {
+    s.stop();
+  }
+});
+
+test("an archived chat that left a question or unmerged work stays in Needs you", async () => {
+  for (const [report, prs] of [[{ handoff: "Open questions: fix it now?" }, []], [{ state: "working", note: "drafted" }, [draft()]]] as const) {
+    const s = await gone(report);
+    try {
+      s.github.prs = [...prs];
+      await archived(s);
+      await everyRead(s);
+      const overview = readOverview(s.dashboard, {}, HOST);
+      assert.equal(overview.counts.abandoned, 0);
+      assert.equal(overview.needs_you.find((n) => n.task === ID)?.kind, "gone");
+    } finally {
+      s.stop();
+    }
+  }
+});
+
+test("an archived chat stays in Needs you with a decision open, or with the work in review", async () => {
+  const decision = await gone({ state: "working", note: "half way" }, { front: "requires: [{kind: decision, reason: pick one of the two fixes}]\n" });
+  try {
+    await archived(decision);
+    await everyRead(decision);
+    const overview = readOverview(decision.dashboard, {}, HOST);
+    assert.deepEqual([overview.counts.abandoned, overview.needs_you.find((n) => n.task === ID)?.kind], [0, "gone"]);
+  } finally {
+    decision.stop();
+  }
+  const review = await gone({ state: "working", note: "half way" });
+  try {
+    const run = await archived(review);
+    review.github.prs = [{ n: 46, state: "MERGED", head: `feat/${ID.toLowerCase()}-export`, title: `Export (${ID})` }];
+    await review.sync().record([{ op_id: "op-review", kind: "transition", id: ID, to: "review", run_id: run.run_id, at: soon(1) }]).outcomes;
+    await everyRead(review);
+    assert.equal(review.taskOf(ID).status, "review");
+    const overview = readOverview(review.dashboard, {}, HOST);
+    assert.equal(overview.counts.abandoned, 0);
+    assert.ok(overview.needs_you.some((n) => n.task === ID), "still in the open list");
+  } finally {
+    review.stop();
+  }
+});
+
+test("on by default: a gone hold names its closed sub-agents, and a forge not read yet adds no block under its row", async () => {
+  const s = await gone({ state: "working", note: "half way" });
+  try {
+    const run = s.dashboard.runs!.byTask(ID)!;
+    const agent = s.fake.agents.get(run.agentId!)!;
+    s.fake.agents.set("c0ffee00-child", { ...agent, id: "c0ffee00-child", status: "closed", labels: { [PARENT_AGENT_LABEL]: run.agentId! } });
+    await s.dashboard.chats.read();
+    writeFileSync(join(s.dashboard.dataDir, GONE_FILE), "");
+    assert.equal(goneMode(s.dashboard.dataDir), "on");
+    // A project that reconciles, its forge not read yet: a wait with nothing to open.
+    writeRule(s.dashboard.dataDir, { space: "TST", project: "core", mode: "report", no_checks_ok: false });
+    s.dashboard.reconciler.latest = () => undefined;
+    const held = s.dashboard.reconciler.heldRun(s.space(), s.taskOf(ID), { kind: "gone" });
+    assert.ok(held, "the project reconciles");
+    assert.equal(held.cards, undefined);
+    const item = readOverview(s.dashboard, {}, HOST).needs_you.find((n) => n.task === ID)!;
+    assert.equal(item.kind, "gone");
+    assert.match(item.why, /; sub-agent c0ffee00 closed too; /);
+    assert.equal(item.cards, undefined);
   } finally {
     s.stop();
   }

@@ -1,6 +1,7 @@
 import { said } from "../api/testing.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { writeGoneSettings } from "../gone.ts";
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { issueKey } from "../../shared/issues.ts";
@@ -74,6 +75,7 @@ function untouched(s: Setup, runId: string, status = "in_progress") {
 
 test("#46: merged from another branch than the run's, closing the issue, with QA pending: every read says the same next step", async () => {
   const s = await held();
+  writeGoneSettings(s.dashboard, { mode: "shadow" });
   try {
     s.github.prs = [merged(46, { title: "fix: limit what a reader may edit" })];
     s.dashboard.issues.seen.set(issueKey(ISSUE)!, { state: "closed", closedBy: [PR_URL(46)], at: new Date().toISOString() });
@@ -110,6 +112,7 @@ test("#46: merged from another branch than the run's, closing the issue, with QA
 
 test("the background pass reads a held card whose agent is gone, with no closing rule on", async () => {
   const s = await held();
+  writeGoneSettings(s.dashboard, { mode: "shadow" });
   try {
     s.github.prs = [merged(46)];
     await s.pass();
@@ -124,6 +127,7 @@ test("the background pass reads a held card whose agent is gone, with no closing
 
 test("#31: a task in review, merged before its run started and reported by that run, is that run's merged work", async () => {
   const s = await held(QA);
+  writeGoneSettings(s.dashboard, { mode: "shadow" });
   try {
     // The run reported it done: review. The PR/MR is older than the run, which only names it.
     await s.sync().record([{ op_id: "op-review", kind: "transition", id: ID, to: "review", run_id: s.run.run_id, at: new Date().toISOString() }]).outcomes;
@@ -142,6 +146,7 @@ test("#31: a task in review, merged before its run started and reported by that 
 
 test("a merge older than the run that the run did not report is earlier work: the new run is not done by it", async () => {
   const s = await held();
+  writeGoneSettings(s.dashboard, { mode: "shadow" });
   try {
     s.github.prs = [merged(10, { mergedAt: minutesAgo(60) })];
     const { need, delivery } = await reads(s);
@@ -188,6 +193,7 @@ test("#48 with the follow-up #52: open, it holds the card though only its descri
 
 test("an open draft with passing checks is no merge and passes no QA", async () => {
   const s = await held();
+  writeGoneSettings(s.dashboard, { mode: "shadow" });
   try {
     s.github.prs = [{ n: 96, state: "OPEN", draft: true, checks: ["SUCCESS"], head: `docs/${ID.toLowerCase()}-acceptance`, title: `Draft: acceptance protocol (${ID})` }];
     const { rec, need, board, task, delivery } = await reads(s);
@@ -211,6 +217,7 @@ test("an open draft with passing checks is no merge and passes no QA", async () 
 
 test("a closed issue alone, a mention in a description and a merge into another branch confirm nothing", async () => {
   const s = await held();
+  writeGoneSettings(s.dashboard, { mode: "shadow" });
   try {
     s.dashboard.issues.seen.set(issueKey(ISSUE)!, { state: "closed", closedBy: [], at: new Date().toISOString() });
     let answer = await reads(s);
@@ -245,6 +252,7 @@ test("commits on the run's own branch that no PR/MR holds keep an older merge fr
 
 test("a forge that does not answer holds the card instead of calling it finished", async () => {
   const s = await held();
+  writeGoneSettings(s.dashboard, { mode: "shadow" });
   try {
     s.github.prs = [merged(46)];
     await reads(s);
@@ -278,6 +286,7 @@ test("another host's run, whose agent may be at work, is no stopped hold: nothin
 
 test("a reading of the earlier hold says nothing after a sync brings a new run for the card", async () => {
   const s = await held();
+  writeGoneSettings(s.dashboard, { mode: "shadow" });
   try {
     s.github.prs = [merged(46)];
     await reads(s);
@@ -297,6 +306,7 @@ test("a reading of the earlier hold says nothing after a sync brings a new run f
 
 test("a decision the card waits for is named before the step after the merge", async () => {
   const s = await held(`${QA}requires: [{kind: decision, reason: pick one of the two fixes}]\n`);
+  writeGoneSettings(s.dashboard, { mode: "shadow" });
   try {
     s.github.prs = [merged(46)];
     const { need, delivery } = await reads(s);
@@ -459,6 +469,7 @@ test("the run branch's PR/MR closed without a merge holds the card, though an ol
 
 test("another card's PR/MR that mentions this one is never its result", async () => {
   const s = await held();
+  writeGoneSettings(s.dashboard, { mode: "shadow" });
   try {
     await s.card("TST-BD002", "status: todo\n");
     s.github.prs = [merged(70, { head: "feat/tst-bd002-x", title: "TST-BD002: other work", body: `Unblocks ${ID}.` })];
@@ -475,6 +486,7 @@ test("another card's PR/MR that mentions this one is never its result", async ()
 
 test("an app card a merged PR/MR only mentions has no code and no build, whatever a recorded build holds", async () => {
   const s = await held();
+  writeGoneSettings(s.dashboard, { mode: "shadow" });
   try {
     const root = s.dashboard.projectRoots.get("prj_core")!;
     sh(root, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "--quiet", "--allow-empty", "-m", "follow-up");
@@ -514,6 +526,7 @@ test("an app card a merged PR/MR only mentions has no code and no build, whateve
 
 test("the exact id in the title of a merged PR/MR is the card's merge: the same work is not offered again", async () => {
   const s = await held();
+  writeGoneSettings(s.dashboard, { mode: "shadow" });
   try {
     s.github.prs = [merged(46, { head: "fix/other-name", title: `fix: other name (${ID})`, body: "" })];
     const { need, rec } = await reads(s);
@@ -760,6 +773,7 @@ test("merged work that waits only for an open QA card is a qa wait with that car
   const card = "https://trello.com/c/AbCd1234";
   const open = `qa_cards: [{url: "${card}", checked: "2026-01-02T14:03:00Z", state: open, name: "#12 · Sign-in"}]\n`;
   const s = await held(`${QA}${open}`);
+  writeGoneSettings(s.dashboard, { mode: "shadow" });
   try {
     s.github.prs = [merged(46)];
     const { need, board, task, delivery } = await reads(s);
@@ -782,6 +796,7 @@ test("merged work that waits only for an open QA card is a qa wait with that car
     [QA, "no QA card is recorded"],
   ] as const) {
     const other = await held(front);
+    writeGoneSettings(other.dashboard, { mode: "shadow" });
     try {
       other.github.prs = [merged(46)];
       assert.equal((await reads(other)).need?.kind, "merged", why);
@@ -834,6 +849,7 @@ test("a reconcile that joins a reading begun before the stop reads once more", a
 
 test("a closed chat comes before starting the card again in every read, and an open sub-agent before that", async () => {
   const s = await held();
+  writeGoneSettings(s.dashboard, { mode: "shadow" });
   try {
     writeRule(s.dashboard.dataDir, { space: "TST", project: "core", mode: "report", no_checks_ok: false });
     s.fake.agents.get(s.run.agentId!)!.status = "closed";
@@ -908,6 +924,7 @@ test("a held card with merged work and a QA card archived into nothing is one it
   const card = "https://trello.com/c/AbCd1234";
   const archived = `qa_cards: [{url: "${card}", checked: "2026-01-02T14:03:00Z", state: archived, name: "#12 · Sign-in"}]\n`;
   const s = await held(`${QA}${archived}`);
+  writeGoneSettings(s.dashboard, { mode: "shadow" });
   try {
     s.github.prs = [merged(46)];
     await reads(s);

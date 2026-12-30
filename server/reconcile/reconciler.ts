@@ -417,7 +417,7 @@ export class Reconciler {
    * What a live run's need adds in a reconciled project: the card's links and where the decision
    * comes from, and for a run whose merge closed nothing the one step that is left (`merged`).
    */
-  heldRun(space: SpaceEntry, task: Task, need: { kind: string }): { next?: string; by?: Actor; cards: NonNullable<Item["cards"]> } | undefined {
+  heldRun(space: SpaceEntry, task: Task, need: { kind: string }): { next?: string; by?: Actor; cards?: NonNullable<Item["cards"]> } | undefined {
     if (!this.rule(space, task)) return undefined;
     const verdict = this.judgeCard(space, task.id, true, "latest");
     const hold = verdict?.holds[0];
@@ -425,7 +425,8 @@ export class Reconciler {
     const links = verdict.sources.filter((source) => source.url);
     return {
       ...(need.kind === "merged" ? { next: hold.next, by: holdActor(hold, task) } : {}),
-      cards: [{ task: task.id, title: task.title, note: hold.text.slice(0, 200), source: hold.source.label, links }],
+      // A wait with no evidence to open says nothing about the run's need: no block under its row.
+      ...(hold.by === "wait" && !links.length ? {} : { cards: [{ task: task.id, title: task.title, note: hold.text.slice(0, 200), source: hold.source.label, links }] }),
     };
   }
 

@@ -13,7 +13,10 @@ import { cardLabel, pendingRuns, qaNeed, type QaRun } from "./qa-cards.ts";
 import { runStep } from "./reconcile/steps.ts";
 import { reconcileNeeds } from "./reconcile/needs.ts";
 import { stoppedReading } from "./reconcile/stopped.ts";
-import { goneMode } from "./gone.ts";
+import { goneMode, isAbandoned } from "./gone.ts";
+import { classifyHold } from "./api/holds.ts";
+import { planHolds } from "./reconcile/plan-gate.ts";
+import type { Plan } from "./plan/load.ts";
 
 type Overview = RpcOutput<typeof overviewRpc>;
 
@@ -24,6 +27,12 @@ export function readLive(dashboard: Dashboard, { space, more }: { space?: string
 
 /** The activities Working lists with this Mac's agent-gone switch on (server/gone.ts). */
 const AT_WORK: readonly string[] = ["launching", "working", "waiting"];
+
+/** Whether the card's plan names a decision or a manual step still open (reconcile/plan-gate.ts). */
+function waitsForPerson(plan: Plan, task: Task): boolean {
+  const loaded = plan.entities.get(task.id);
+  return !loaded || planHolds(plan, task, loaded, { asRun: true }).some((hold) => hold.code === "decision" || hold.code === "manual");
+}
 
 /** Lists are excerpts unless a screen asks for more; `counts` carries the totals. */
 const LIST_LIMIT = 10;
@@ -124,10 +133,11 @@ function excerpt(queue: Overview["queue"], cap: number): Overview["queue"] {
 export function readOverview(dashboard: Dashboard, { space, limit }: RpcInput<typeof overviewRpc>, host = localHost(), more: LiveExtents = {}): Overview {
   const empty: Overview = {
     needs_you: [],
+    abandoned: [],
     queue: [],
     running: [],
     review: [],
-    counts: { needs_you: 0, qa: 0, ci: 0, agent: 0, running: 0, review: 0, inbox: 0, events: 0 },
+    counts: { needs_you: 0, abandoned: 0, qa: 0, ci: 0, agent: 0, running: 0, review: 0, inbox: 0, events: 0 },
     events_latest: 0,
     milestones: [],
     spaces: [],
@@ -161,6 +171,8 @@ export function readOverview(dashboard: Dashboard, { space, limit }: RpcInput<ty
     const byId = new Map(tasks.map((task) => [task.id, task]));
     // What the reads below have to say, by card: each card gets one item.
     const found = new Map<string, Found[]>();
+    // Cards whose run its agent left behind; listed apart unless another read has something to say.
+    const left = new Set<string>();
     const need = (item: Omit<Item, "since">, at = "", by: Actor = "owner", forge = false) => {
       const list = found.get(item.task) ?? [];
       list.push({ item: { ...item, since: at }, by, forge });
@@ -192,6 +204,8 @@ export function readOverview(dashboard: Dashboard, { space, limit }: RpcInput<ty
         const item = { task: task.id, title: task.title, why: needed.why, next: mine ? needed.next : (held?.next ?? needed.next), chat_id: needed.chatId ?? own, kind: needed.kind, space: key, ...(cards ? { cards } : {}), ...(chat ? { chat } : {}), ...(needed.gone ? { gone: needed.gone } : {}) };
         // No agent can take a card a run holds: what is an agent's to do there, the user starts.
         need(item, needed.since, shownActor(by), needed.forge);
+        // Work in review waits for acceptance, and an open decision or manual step for a person.
+        if (needed.kind === "gone" && needed.gone && task.status === "in_progress" && isAbandoned(needed.gone, chat?.state, Boolean(gone)) && !waitsForPerson(plan, task)) left.add(task.id);
       }
       if (task.status !== "in_progress") continue;
       const wait = waitState(dashboard, task, host, Date.now(), mode);
@@ -242,6 +256,12 @@ export function readOverview(dashboard: Dashboard, { space, limit }: RpcInput<ty
       }
       const one = oneItem(list);
       if (one.forge && forgeUnread(dashboard, task)) one.item.why = `${one.item.why} · ${FORGE_UNREAD}`;
+      if (left.has(id) && list.length === 1 && one.by === "owner") {
+        const merged = Boolean(stoppedReading(dashboard, task, host)?.landed.length) || dashboard.prs.seen.get(id)?.state === "merged";
+        const open = plan.entities.get(id)!.acceptance.filter((line) => !line.done).length;
+        result.abandoned.push({ ...one.item, revision: classifyHold(dashboard, entry, task, host, Date.now()).revision, merged, open_lines: open });
+        continue;
+      }
       put(one.item, one.by, [task]);
     }
     for (const { by, ...item } of shared) put({ ...item, chat_id: "", space: key, since: "" }, by, (item.cards ?? []).map((card) => byId.get(card.task)));
@@ -276,6 +296,8 @@ export function readOverview(dashboard: Dashboard, { space, limit }: RpcInput<ty
   result.needs_you.sort((a, b) => NEEDS_KINDS.indexOf(a.kind) - NEEDS_KINDS.indexOf(b.kind) || (since.get(a) ?? "").localeCompare(since.get(b) ?? ""));
   result.queue.sort((a, b) => QUEUE_ACTORS.indexOf(a.by) - QUEUE_ACTORS.indexOf(b.by) || (since.get(a) ?? "").localeCompare(since.get(b) ?? ""));
   result.counts.needs_you = result.needs_you.length;
+  result.abandoned.sort((a, b) => oldest(a.since, b.since) || a.task.localeCompare(b.task));
+  result.counts.abandoned = result.abandoned.length;
   result.counts.qa = result.queue.filter((item) => item.by === "QA").length;
   result.counts.ci = result.queue.filter((item) => item.by === "CI" || item.by === "deploy").length;
   result.counts.agent = result.queue.filter((item) => item.by === "agent").length;
@@ -294,6 +316,7 @@ export function readOverview(dashboard: Dashboard, { space, limit }: RpcInput<ty
   const merge = result.needs_you.slice(capOf("needs_you")).find((item) => item.kind === "merge");
   if (merge && shown.length && !shown.some((item) => item.kind === "merge")) shown[shown.length - 1] = merge;
   result.needs_you = shown;
+  result.abandoned = result.abandoned.slice(0, capOf("abandoned"));
   result.queue = excerpt(result.queue, capOf("queue"));
   result.running = result.running.slice(0, capOf("running"));
   result.review = result.review.slice(0, capOf("review"));

@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
-import { openSubAgents, type RunChat } from "../shared/chats.ts";
+import { CHATS_LISTED, type ChatState, openSubAgents, type RunChat } from "../shared/chats.ts";
 import { GONE_MODES, type GoneEvidence, type GoneMode } from "../shared/gone.ts";
 import { holdsTask, type Task } from "../shared/model.ts";
 import type { Dashboard } from "./dashboard.ts";
@@ -32,27 +32,27 @@ import { agentGone, again, finish, notTwice, spaceOf, type StoppedReading, stopp
  * releases, stops or starts anything: the hold stays until a person releases it. Every read (overview,
  * tasks.get, delivery, reconcile, the task screen) takes its step from here, so they cannot disagree.
  *
- * Under this Mac's switch (`agent-gone.json`): `shadow`, the default, keeps the reads as they were and
- * the sync pass logs how many holds would read differently (server/gone-pass.ts); `on` shows it.
+ * Under this Mac's switch (`agent-gone.json`): `on`, the default, shows it; `shadow` keeps the reads as
+ * they were before and the sync pass logs how many holds would read differently (server/gone-pass.ts).
  */
 
 const fileSchema = z.object({ version: z.literal(1), mode: z.enum(GONE_MODES) });
 
 export const GONE_FILE = "agent-gone.json";
 
-/** `shadow` unless a valid file says `on`; read on every use, like the other switches of this Mac. */
+/** `on` unless a valid file says `shadow`; read on every use, like the other switches of this Mac. */
 export function goneMode(dataDir: string): GoneMode {
   try {
     const parsed = fileSchema.safeParse(JSON.parse(readFileSync(join(dataDir, GONE_FILE), "utf8")));
-    return parsed.success ? parsed.data.mode : "shadow";
+    return parsed.success ? parsed.data.mode : "on";
   } catch {
-    return "shadow";
+    return "on";
   }
 }
 
-/** The owner's check at start: a file that cannot be used is moved aside (and reads as `shadow` meanwhile). */
+/** The owner's check at start: a file that cannot be used is moved aside (and reads as `on` meanwhile). */
 export function checkGoneFile(dataDir: string): string | undefined {
-  return readJsonFile(join(dataDir, GONE_FILE), fileSchema, () => ({ version: 1 as const, mode: "shadow" as const })).movedAside;
+  return readJsonFile(join(dataDir, GONE_FILE), fileSchema, () => ({ version: 1 as const, mode: "on" as const })).movedAside;
 }
 
 interface Owner {
@@ -74,6 +74,19 @@ export function writeGoneSettings(dashboard: Owner, change: { mode: GoneMode }):
     return fail(`not saved: ${String((error as Error)?.message ?? error)}`);
   }
   return { mode: goneMode(dashboard.dataDir), ok: true, error: "" };
+}
+
+/** Evidence that asks nothing of anybody: no question or blocker of the agent, no work left unmerged, no QA or deploy. */
+const ASKS_NOTHING: readonly GoneEvidence[] = ["dependencies", "acceptance", "release"];
+
+/**
+ * Whether a gone hold is one its agent simply left behind: the chat is archived or gone, this Mac has
+ * the run's record, the forge was read for this stop, and the evidence asks nothing. Anything not read
+ * keeps it in Needs you, and
+ * overview also keeps there work in review and a card with an open decision or manual step.
+ */
+export function isAbandoned(gone: { evidence: GoneEvidence; record: boolean }, chat: ChatState | undefined, read: boolean): boolean {
+  return read && gone.record && (chat === "archived" || chat === "gone") && ASKS_NOTHING.includes(gone.evidence);
 }
 
 export interface GoneStep {
@@ -139,6 +152,15 @@ export function ageOf(iso: string | undefined, now: number): string {
   if (minutes < 60) return `${minutes}m`;
   const hours = Math.round(minutes / 60);
   return hours < 48 ? `${hours}h` : `${Math.round(hours / 24)}d`;
+}
+
+/** A stopped run's closed sub-agents, named so their work is not done twice: "; sub-agent a1b2c3d4 closed too". */
+export function closedSubAgents(chat: RunChat | undefined): string {
+  const [first, ...rest] = (chat?.sub_agents ?? []).filter((sub) => sub.state === "closed");
+  if (!first) return "";
+  // The list is cut at CHATS_LISTED: a full one may stand for more.
+  const more = rest.length + 1 >= CHATS_LISTED ? " or more" : "";
+  return rest.length ? `; ${rest.length + 1}${more} closed sub-agents` : `; sub-agent ${first.id.slice(0, 8)} closed too`;
 }
 
 /** What became of the agent, as the line starts. */
@@ -235,7 +257,7 @@ export function classifyGone(input: GoneInput): GoneStep {
     evidence: found.evidence,
     by,
     // The short facts first: the agent's own words are cut, and said whole in `next`.
-    why: flat([whereOf(run, chat), beside, cut(found.fact, 90), left].filter(Boolean).join("; ")),
+    why: flat([`${whereOf(run, chat)}${closedSubAgents(chat)}`, beside, cut(found.fact, 90), left].filter(Boolean).join("; ")),
     next,
     since: run?.activityAt ?? task.run_started ?? "",
     record: Boolean(run),

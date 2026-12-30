@@ -581,7 +581,7 @@ function GoneSettings() {
       <SettingsCard>
         <SettingsSwitch
           label="Show them in Needs you, with the step from their evidence"
-          hint="A run whose agent stopped still holds its task. With this on, it leaves Working for Needs you (Agent gone), with its age and one next step: the agent's blocker or handoff questions, unmerged work, dependencies, QA, the first open acceptance line, then the release. Nothing is released by itself. Off: the lists stay as they were, and the plugin's log says how many holds would move."
+          hint="A run whose agent stopped still holds its task. With this on, it leaves Working for Needs you (Agent gone), with its age and one next step: the agent's blocker or handoff questions, unmerged work, dependencies, QA, the first open acceptance line, then the release. Runs whose chat is archived or gone and that ask nothing are folded apart under Abandoned, outside Needs you. Nothing is released by itself. On by default. Off: the lists stay as before, and the plugin's log says how many holds would move."
           value={saving.isPending || (saving.isSuccess && settings.isFetching) ? Boolean(saving.variables) : settings.data?.mode === "on"}
           disabled={!settings.data || saving.isPending}
           onValueChange={(value) => saving.mutate(value)}
