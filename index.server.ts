@@ -33,6 +33,8 @@ import { readChanges } from "./server/changes.ts";
 import { changesRpc } from "./shared/changes.ts";
 import { readOverview } from "./server/overview.ts";
 import { listEvents, markEventsRead } from "./server/events.ts";
+import { hostNotifications, Notifier } from "./server/notifications.ts";
+import { notificationsReadRpc, notificationsSetRpc } from "./shared/notifications.ts";
 import { eventsListRpc, eventsSeenRpc } from "./shared/events.ts";
 import { readRecap } from "./server/recap.ts";
 import { recapRpc } from "./shared/recap.ts";
@@ -353,6 +355,23 @@ export default function contribute(server: PluginServerContext) {
   server.handle(ownerQueueSeenRpc, started((input) => markOwnerQueueSeen(ownerQueue, dashboard, input)));
   server.handle(ownerQueueSettingsRpc, started(() => readOwnerQueueSettings(ownerQueue, dashboard)));
   server.handle(ownerQueueSettingsSetRpc, started((input) => writeOwnerQueueSettings(ownerQueue, dashboard, input)));
+  // This Mac's opt-in for system notifications of new decisions (shared/notifications.ts), only on the dashboard's screens.
+  const notifier = new Notifier({
+    dataDir: dashboard.dataDir,
+    host: hostNotifications(server),
+    owner: () => dashboard.owner,
+    read: async () => {
+      await dashboard.start();
+      // With no screen open nothing else asks for a fresh PR/MR reading.
+      dashboard.peekPrs();
+      await dashboard.chats.ready();
+      return readDecisions(dashboard, ownerQueue, {});
+    },
+    log: (line) => console.error(`dashboard: ${line}`),
+  });
+  notifier.start();
+  server.handle(notificationsReadRpc, started(() => notifier.state()));
+  server.handle(notificationsSetRpc, started((input) => notifier.set(input.enabled)));
   // This Mac's switch for ending runs left open on done tasks (shared/dangling-release.ts), only on the dashboard's screens.
   server.handle(danglingReleaseSettingsRpc, started(() => readDanglingReleaseSettings(dashboard)));
   server.handle(danglingReleaseSettingsSetRpc, started((input) => writeDanglingReleaseSettings(dashboard, input)));
@@ -587,6 +606,7 @@ export default function contribute(server: PluginServerContext) {
 
   return () => {
     for (const off of unhook) off();
+    notifier.stop();
     ownerQueue.stop();
     dashboard.stop();
   };

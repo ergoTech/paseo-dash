@@ -7,6 +7,7 @@ import { ScrollView, Text, View } from "react-native";
 import { useChanges } from "./changes.ts";
 import { DelegationSettings } from "./delegation.tsx";
 import { ManagedQueueSettings } from "./managed-queue.tsx";
+import { NotificationSettings } from "./notifications.tsx";
 import { OwnerQueueSettings } from "./owner-queue.tsx";
 import { ReconcileSettings } from "./reconcile.tsx";
 import { RunSettings } from "./run-settings.tsx";
@@ -182,6 +183,7 @@ export function SpacesSettings({ theme, layout }: PluginSurfaceProps) {
       <DanglingReleaseSettings />
       <GoneSettings />
       <OwnerQueueSettings />
+      <NotificationSettings />
       <View />
     </ScrollView>
   );
