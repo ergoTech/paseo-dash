@@ -1,7 +1,7 @@
 import type { OtherChat, RunChat } from "../../shared/chats.ts";
 import type { RpcInput, RpcOutput } from "@getpaseo/plugin";
 import { overlapText } from "../../shared/live.ts";
-import { type Feature, hasLiveRun, holdsTask, isArchived, refId, startable, type Task, unheld } from "../../shared/model.ts";
+import { type Feature, hasLiveRun, holdsTask, isArchived, refId, startable, type Task, unheld, taskIntent, type TaskIntent, type Entity } from "../../shared/model.ts";
 import type {
   inboxListRpc,
   releaseCheckRpc,
@@ -27,10 +27,11 @@ import type { AgentSettings } from "../runner/profiles.ts";
 import { pickForTask, taskSignals } from "../runner/model-policy.ts";
 import { type ConsultMode, checkPilot, NATIVE_UNAVAILABLE, type Pilot, pilotFacts, pilotReadBack, READ_BACK_CHARS } from "../runner/pilot.ts";
 import { HANDOFF_MAX } from "../agent-tools/schema.ts";
-import { agentTitle, spaceTemplate } from "../runner/prompt.ts";
+import { agentTitle, buildPrompt, spaceTemplate } from "../runner/prompt.ts";
+import { startPreview } from "./start-preview.ts";
 import type { RunRecord } from "../runner/runs.ts";
 import { taskStopWarning } from "../runner/stop.ts";
-import { factText, hashText, type InstructionsPart, type PartFact, taskInstructions, taskPartKey, taskPartName, TEMPLATE_PART } from "../runner/seen.ts";
+import { factText, hashText, type InstructionsPart, type PartFact, REMOVED_TEMPLATE_TEXT, type SeenStore, taskInstructions, taskPartKey, taskPartName, TEMPLATE_PART } from "../runner/seen.ts";
 import { SAFE_BRANCH } from "../sync/git.ts";
 import { type FoundEntity, type Resolved, resolveEntity, resolveProject, resolveSpaces, resolveTaskForRead, type SpaceEntry } from "./resolve.ts";
 import { type Found, type Match as TaskMatch, namedThings, parseQuery, search } from "../search/core.ts";
@@ -719,12 +720,14 @@ export interface StartPlan {
   /** The task's run when it was checked; the claim refuses if another run came meanwhile. */
   previousRunId: string | undefined;
   /** The task's project and feature when it was checked; the branch and repository were decided from them. */
-  checked: { project: string | undefined; feature: string | undefined };
+  checked: { project: string | undefined; feature: string | undefined; intent: TaskIntent };
   /** The base branch: the task's, else the project's trunk from space.yaml; undefined lets Paseo choose. */
   base: string | undefined;
   /** The Paseo project the task's project maps to on this Mac. */
   projectId: string;
   settings: AgentSettings;
+  /** What the agent is asked to do: the person's pick at this start, else the task's. */
+  intent: TaskIntent;
   /** With `consult: manual`: what the start pinned, as the pilot checked it just now. */
   pilot?: Pilot;
   facts: StartCheck;
@@ -750,6 +753,8 @@ export interface StartOptions {
   effort?: string;
   /** The model a person picked in the dashboard's confirmation, one of the provider's. God Mode never sets it. */
   model?: string;
+  /** The intent a person picked in the dashboard's confirmation; the start keeps it on the task. God Mode never sets it. */
+  intent?: TaskIntent;
   /**
    * A start nobody asked for by this task alone (Start ready tasks, the autopilot, start_tasks): refused
    * for a task its labels mark as a person's work or one kept manual only, also when the claim's fresh
@@ -825,25 +830,64 @@ function blockingLeft(blocking: { id: string; text: string }[], options: StartOp
  * The parts of a task's instructions a start sends to its agent: the brief, acceptance, clarifications
  * and latest handoff, and the space's own start template when it has one (the built-in one ships with the plugin).
  */
-export async function instructionsParts(space: SpaceEntry, loaded: LoadedEntity): Promise<InstructionsPart[]> {
+export async function instructionsParts(space: SpaceEntry, loaded: LoadedEntity, dashboard?: Dashboard): Promise<InstructionsPart[]> {
   const parts: InstructionsPart[] = [];
-  for (const { path, ...part } of instructionTexts(space.sync.root, loaded)) parts.push({ ...part, author: await space.sync.lastAuthor(path) });
+  for (const { path, ...part } of instructionTexts(space.sync.root, loaded, dashboard && templateRelied(dashboard, space.record.key, loaded.entity))) parts.push({ ...part, author: await space.sync.lastAuthor(path) });
   return parts;
 }
 
-/** The same parts without their git authors, read at once (the managed queue's checks); `path`: the file of each in the plan. */
-export function instructionTexts(root: string, loaded: LoadedEntity): (Omit<InstructionsPart, "author"> & { path: string })[] {
-  const template = spaceTemplate(root);
+/**
+ * The same parts without their git authors, read at once (the managed queue's checks); `path`: the
+ * file of each in the plan. `relied`: a consent here covered a template of the space (templateRelied).
+ * An analysis-only task is sent the built-in analysis template, never the space's.
+ */
+export function instructionTexts(root: string, loaded: LoadedEntity, relied = false): (Omit<InstructionsPart, "author"> & { path: string })[] {
+  const intent = loaded.entity.type === "task" ? taskIntent(loaded.entity) : "implement";
+  const template = intent === "analysis" ? undefined : spaceTemplate(root);
+  const removed = intent !== "analysis" && template === undefined && relied;
+  const file = "templates/start-prompt.md";
   return [
     {
       key: taskPartKey(loaded.entity.id),
-      name: taskPartName(loaded.handoff?.text, loaded.clarifications),
-      text: taskInstructions(loaded.brief, loaded.acceptance.map((a) => a.text), loaded.handoff?.text, loaded.clarifications),
+      name: taskPartName(loaded.handoff?.text, loaded.clarifications, intent),
+      text: taskInstructions(loaded.brief, loaded.acceptance.map((a) => a.text), loaded.handoff?.text, loaded.clarifications, intent),
       path: loaded.path,
       ...(loaded.entity.type === "task" ? { scope: { project: loaded.entity.project ?? "", title: loaded.entity.title } } : {}),
     },
-    ...(template === undefined ? [] : [{ key: TEMPLATE_PART, name: "the space's start template", text: template, path: "templates/start-prompt.md" }]),
+    ...(template === undefined ? [] : [{ key: TEMPLATE_PART, name: "the space's start template", text: template, path: file }]),
+    ...(removed ? [{ key: TEMPLATE_PART, name: "the built-in start template", text: REMOVED_TEMPLATE_TEXT, path: file, builtin: true as const }] : []),
   ];
+}
+
+/**
+ * Whether consent given on this Mac covered a start template of the space: one approved at some time,
+ * or this task's queued confirmation, which then holds a hash beside the task's own.
+ */
+export function templateRelied(dashboard: Dashboard, space: string, task: Entity): boolean {
+  if (dashboard.seen?.approvedTemplate(space)) return true;
+  return task.type === "task" && (dashboard.autopilot?.confirmed(space, task).length ?? 0) > 1;
+}
+
+/** The agent's first prompt as a start of `plan` sends it, and as the confirmation previews it. */
+export function startPrompt(ctx: ReadContext, plan: StartPlan, loaded: LoadedEntity, tools: boolean): string {
+  const { found, branch } = plan;
+  const task = found.entity;
+  return buildPrompt({
+    template: plan.parts.find((part) => part.key === TEMPLATE_PART && !part.builtin)?.text,
+    plan: found.space.sync.plan,
+    loaded,
+    task,
+    intent: plan.intent,
+    spaceName: found.space.record.name,
+    branch,
+    base: plan.base ?? "the project's default branch",
+    tools,
+    // A run on a released run's branch, or on an existing branch the person chose, continues its work (and its open PR/MR, if any).
+    continues: task.run_branch === branch || (plan.continues ? "existing" : false),
+    continuesPr: plan.continuesPr,
+    merged: ctx.dashboard.merged.shown(found.space.sync.plan, task),
+    consult: plan.pilot !== undefined,
+  });
 }
 
 /**
@@ -874,6 +918,7 @@ export async function planStart(
   if (options.consult === "native") return fail(`Consult not started: ${NATIVE_UNAVAILABLE}.`);
   const plan = space.sync.plan;
   const name = `«${task.title}» (${task.id})`;
+  const intent = options.intent ?? taskIntent(task);
   facts.title = task.title;
   facts.project = task.project ?? "";
   const human = humanWork(plan, task);
@@ -979,7 +1024,7 @@ export async function planStart(
       return { ok: false as const, error: `Consult pilot not started: Paseo's lists could not be read (${String((error as Error)?.message ?? error)}). Nothing was started; no other model was used instead.` };
     }),
     usableBase ? deciding() : undefined,
-    instructionsParts(space, loaded),
+    instructionsParts(space, { ...loaded, entity: { ...task, intent } }, ctx.dashboard),
   ]);
   if (!choice.ok) return fail(choice.error);
   // The pilot runs on exactly what it says or not at all: checked on what was just read, with no fallback.
@@ -999,11 +1044,11 @@ export async function planStart(
   // God Mode shows at most 8 fields of a read-back, all taken: the effort is said with the mode.
   const mode = choice.settings.asks ? `${choice.settings.mode}; it stops for the user's approval, so the agent waits for the user` : choice.settings.mode;
   facts.mode = `${mode}; effort ${choice.settings.effort}`;
-  if (task.issue) facts.issue = closureFact({ task, project: space.sync.plan.space!.projects[project], defaultBranch });
+  if (task.issue) facts.issue = intent === "analysis" ? "Its issue is not closed: this start is analysis only." : closureFact({ task, project: space.sync.plan.space!.projects[project], defaultBranch });
   const instructions =
     ctx.dashboard.seen?.facts(space.record.key, parts) ??
     parts.map((part): PartFact => ({ key: part.key, name: part.name, hash: hashText(part.text), state: "unseen", author: part.author, diff: [] }));
-  facts.instructions = factText(instructions);
+  facts.instructions = `${intent === "analysis" ? "analysis only, no code changes; " : ""}${factText(instructions)}`;
   if (pilot?.ok) facts.consult = pilotFacts(pilot.pilot);
   return {
     found: found.value as FoundEntity<Task>,
@@ -1017,7 +1062,8 @@ export async function planStart(
     continuesPr: decided.continuesPr,
     ...(decided.continues ? { continues: true } : {}),
     previousRunId: task.run_id,
-    checked: { project: task.project, feature: refId(task.feature) },
+    intent,
+    checked: { project: task.project, feature: refId(task.feature), intent },
     facts,
     blocking,
     waits,
@@ -1047,6 +1093,9 @@ export function startObjection(
   if (left.length) return `«${task.title}» (${task.id}) is blocked by ${left.map((b) => b.text).join("; ")}.`;
   // The branch was decided from the run seen at the check; another run since means another decision.
   if (task.run_id !== previousRunId) return `«${task.title}» (${task.id}) was started and released elsewhere since it was checked; check it again.`;
+  if (checked && taskIntent(task) !== checked.intent) {
+    return `«${task.title}» (${task.id}) had its intent changed since it was checked; check it again.`;
+  }
   // A move since the check: the worktree would be made in the old repository or on the old branch.
   if (checked && (task.project !== checked.project || refId(task.feature) !== checked.feature)) {
     return `«${task.title}» (${task.id}) was moved to another ${task.project !== checked.project ? "project" : "feature"} since it was checked; check it again.`;
@@ -1135,10 +1184,12 @@ function existingFacts(existing: ExistingBranch): NonNullable<RpcOutput<typeof u
 
 /** The dashboard's start confirmation: God Mode's facts plus the blocking tasks and the diffs. */
 export async function uiStartCheck(ctx: ReadContext, input: RpcInput<typeof uiStartCheckRpc>): Promise<RpcOutput<typeof uiStartCheckRpc>> {
-  const plan = await planStart(ctx, input, { startPast: input.anyway ? "all" : [], mode: input.mode, effort: input.effort, model: input.model, cached: true, branch: input.branch, chat: input.chat });
+  const plan = await planStart(ctx, input, { startPast: input.anyway ? "all" : [], mode: input.mode, effort: input.effort, model: input.model, intent: input.intent, cached: true, branch: input.branch, chat: input.chat });
   const settings = "found" in plan ? plan.settings : undefined;
   return {
     ...plan.facts,
+    intent: "found" in plan ? plan.intent : (input.intent ?? cardIntent(ctx, input.task)),
+    preview: startPreview(ctx, input.task, "found" in plan ? plan : undefined),
     // The dialog shows the effort on its own line: the mode alone here.
     mode: settings ? plan.facts.mode.slice(0, plan.facts.mode.lastIndexOf(`; effort ${settings.effort}`)) : plan.facts.mode,
     mode_id: settings?.modeId ?? "",
@@ -1158,6 +1209,11 @@ export async function uiStartCheck(ctx: ReadContext, input: RpcInput<typeof uiSt
     existing: "found" in plan || !plan.existing ? null : existingFacts(plan.existing),
     chat: "found" in plan || !plan.chat ? null : { ...plan.chat, commits: plan.chat.commits ?? -1 },
   };
+}
+
+function cardIntent(ctx: ReadContext, task: string): TaskIntent {
+  const found = resolveEntity([...ctx.dashboard.spaces.values()], "task", task);
+  return found.ok && found.value.entity.type === "task" ? taskIntent(found.value.entity) : "implement";
 }
 
 /** For a task whose run here changes files another task's run here also changes: "ERG-X: a.ts, b.ts; ERG-Y: c.ts". */

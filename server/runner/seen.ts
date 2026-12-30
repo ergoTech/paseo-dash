@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
+import type { TaskIntent } from "../../shared/model.ts";
 import { readJsonFile, writeJsonFile } from "../json-file.ts";
 
 /**
@@ -37,6 +38,8 @@ export interface InstructionsPart {
   author: string;
   /** What else an approval is bound to: the task's title, sent in the prompt, and its project, whose repository the agent works in. */
   scope?: Scope;
+  /** It stands for the built-in template (REMOVED_TEMPLATE_TEXT): never sent as a template. */
+  builtin?: true;
 }
 
 /** A part as an approval looks at it; `hash` names this text in this scope, as `approve` expects it. */
@@ -106,13 +109,23 @@ export function taskPartKey(taskId: string): string {
   return `task:${taskId}`;
 }
 
+const ANALYSIS_LINE = "Intent: analysis only";
+
+/**
+ * The template part of a space whose own start template was approved here and is gone: a start now
+ * sends the built-in one, which that approval did not cover.
+ */
+export const REMOVED_TEMPLATE_TEXT = "The space's own start template was removed: a start sends the built-in one.";
+
 /**
  * A task's brief, acceptance lines and latest handoff as one text, the way the task screen shows
  * them. Without a handoff the text is what it was before handoffs existed, so seen records stay valid.
  */
-export function taskInstructions(brief: string, acceptance: string[], handoff = "", clarifications = ""): string {
+export function taskInstructions(brief: string, acceptance: string[], handoff = "", clarifications = "", intent: TaskIntent = "implement"): string {
   const lines = acceptance.map((a) => `- [ ] ${a.trim()}`);
   return [
+    // Only when it is not the default: a card without one keeps the text, and the approvals, it had.
+    intent === "analysis" ? ANALYSIS_LINE : "",
     brief.trim(),
     lines.length ? `Acceptance:\n${lines.join("\n")}` : "",
     clarifications.trim() ? `Clarifications:\n${clarifications.trim()}` : "",
@@ -123,8 +136,8 @@ export function taskInstructions(brief: string, acceptance: string[], handoff = 
 }
 
 /** What the task part of the instructions is called, as a start confirmation names it. */
-export function taskPartName(handoff: string | undefined, clarifications?: string): string {
-  const names = ["the brief", "acceptance", ...(clarifications ? ["clarifications"] : []), ...(handoff ? ["handoff"] : [])];
+export function taskPartName(handoff: string | undefined, clarifications?: string, intent: TaskIntent = "implement"): string {
+  const names = [...(intent === "analysis" ? ["the analysis-only intent"] : []), "the brief", "acceptance", ...(clarifications ? ["clarifications"] : []), ...(handoff ? ["handoff"] : [])];
   return `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
 }
 
@@ -152,6 +165,11 @@ export class SeenStore {
   approve(space: string, part: Pick<InstructionsPart, "key" | "text" | "scope">): void {
     this.approvals[`${space}/${part.key}`] = { hash: approvalHash(part), text: kept(part.text) };
     this.mark(space, part);
+  }
+
+  /** A space's start template was approved here at some time. */
+  approvedTemplate(space: string): boolean {
+    return this.approvals[`${space}/${TEMPLATE_PART}`] !== undefined;
   }
 
   approved(space: string, part: Pick<InstructionsPart, "key" | "text" | "scope">): boolean {

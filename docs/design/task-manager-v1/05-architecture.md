@@ -693,6 +693,21 @@ agent ends as stopped, not failed.
   default branch is the checkout's `origin/HEAD`, and when the checkout does not know it the
   confirmation says that was not checked. GitLab's per-project "auto-close referenced issues" switch
   is not read.
+- **Task intent.** A card without `intent`, or with `implement`, gets the prompt above. Any other
+  value (`analysis`; a typo too, so it never widens what an agent does) makes a start analysis only:
+  the built-in analysis prompt, which asks for findings and for no change or publication, never the
+  space's template; no closing keyword for the issue. The instructions then begin with `Intent:
+  analysis only`, so a seen or approved text does not survive a change of intent in either direction.
+  A card without an intent reads and hashes as before. A pick in the start confirmation is written to
+  the card before the claim. The intent is wording only: the agent's mode and permissions are those
+  of any start, and nothing technically stops it from writing.
+- **Preview.** The dashboard's start confirmation shows the first prompt (without a clarification
+  still being typed) and, for each setting, where it comes from: template, task file, intent, base,
+  agent, model, mode, effort, queue. It warns of unknown placeholders or an unusable template, a
+  `defaults.human_labels` that is ignored or misspelled, an intent it does not know, a space default
+  mode the provider lacks, and missing dashboard tools. Shared files are read as text only.
+- **Removed template.** Where this Mac approved a space's start template and the space no longer has
+  one, a part saying so joins the instructions, so unattended starts wait for a new approval.
 - **Title.** `<id> · <title>`, cut to Paseo's limit for explicit agent titles (200 characters), so God
   Mode can find the chat by the task's words.
 - **Labels.** `dashboard: "1"`, `dashboard.space`, `dashboard.task`, `dashboard.run`.

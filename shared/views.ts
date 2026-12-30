@@ -107,6 +107,8 @@ export const taskViewRpc = defineRpc({
     claims: z.array(z.object({ line: z.string(), at: z.string(), sha: z.string() })).optional(),
     /** The clarifications people gave when starting the task (`## Clarifications`), or empty. */
     clarifications: z.string(),
+    /** Set for an analysis-only task (shared/model.ts, taskIntent). */
+    intent: z.literal("analysis").optional(),
     /** The hash of the brief, acceptance, clarifications and handoff as shown, for marking them seen (tasks.seen). */
     instructions_hash: z.string(),
     /**

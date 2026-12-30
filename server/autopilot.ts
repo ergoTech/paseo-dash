@@ -3,7 +3,7 @@ import { closed, hasLiveRun, type Task } from "../shared/model.ts";
 import { MAX_RUNNING_CAP, MAX_USAGE_FLOOR } from "../shared/ui.ts";
 import type { Dashboard } from "./dashboard.ts";
 import { readJsonFile, writeJsonFile } from "./json-file.ts";
-import { instructionTexts, planStart } from "./api/reads.ts";
+import { instructionTexts, planStart, templateRelied } from "./api/reads.ts";
 import { isHumanWorkRefusal, localRun, questionHold, sortTasks, taskSection } from "./api/view.ts";
 import { agentHold, agentHoldOf } from "./api/start-verdict.ts";
 import { startTask, type StartRequest, type WriteContext } from "./api/writes.ts";
@@ -592,7 +592,7 @@ export class Autopilot {
     const consent = (fresh: Plan): string => {
       const loaded = fresh.entities.get(task.id);
       const root = this.dashboard.spaces.get(space)!.sync.root;
-      const left = loaded ? instructionTexts(root, loaded).filter((part) => !this.dashboard.seen?.approved(space, part)) : [];
+      const left = loaded ? instructionTexts(root, loaded, templateRelied(this.dashboard, space, loaded.entity)).filter((part) => !this.dashboard.seen?.approved(space, part)) : [];
       return left.length ? needsApproval(task.id, left) : "";
     };
     const request: StartRequest = { seen: plan.instructions.map((part) => part.hash), recordSeen: false, automatic: true, guard: (fresh) => (objection = guard(fresh) || consent(fresh)) || undefined };
@@ -710,7 +710,7 @@ export class Autopilot {
     const guard = (fresh: Plan): string | undefined => {
       const loaded = fresh.entities.get(task.id);
       const root = this.dashboard.spaces.get(space)!.sync.root;
-      objection = loaded?.entity.type === "task" ? unapproved(loaded.entity, instructionTexts(root, loaded)) : "";
+      objection = loaded?.entity.type === "task" ? unapproved(loaded.entity, instructionTexts(root, loaded, templateRelied(this.dashboard, space, loaded.entity))) : "";
       return objection || undefined;
     };
     const started = await startTask(ctx, { task: task.id }, { seen: plan.instructions.map((part) => part.hash), recordSeen: false, automatic: true, guard }).catch((error: unknown) => ({ ok: false, error: String((error as Error)?.message ?? error), id: task.id }));

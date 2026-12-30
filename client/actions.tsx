@@ -8,6 +8,7 @@ import { Platform, Text, View } from "react-native";
 import { releaseCheckRpc, tasksReleaseRpc, tasksUpdateRpc } from "../shared/api.ts";
 import { CLARIFICATION_MAX, tasksArchiveRpc, tasksArchiveWorkspaceRpc, uiMoveRpc, uiOptionsRpc, uiStartCheckRpc, uiStartRpc } from "../shared/ui.ts";
 import type { Glyph } from "../shared/map.ts";
+import { TASK_INTENTS, type TaskIntent } from "../shared/model.ts";
 import { Button, Chip, isWebUrl, ItemRow, type Styles } from "./common.tsx";
 import { Choice, Field, TaskPicker, useRefresh } from "./forms.tsx";
 
@@ -186,9 +187,9 @@ const START_GC_MS = 60_000;
  * refreshes both (`useRefresh`). The start sends, or checks against its own decision, every row of
  * the facts the dialog showed.
  */
-const startFacts = (check: StartCheck, task: string, branch?: BranchChoice, agent: { profile?: string; model?: string } = {}, chat?: "new") => ({
-  queryKey: ["dashboard-start", task, branch ?? "", agent.profile ?? "", agent.model ?? "", chat ?? ""],
-  queryFn: () => check({ task, anyway: true, ...(branch ? { branch } : {}), ...(chat ? { chat } : {}), ...(agent.profile ? { profile: agent.profile } : {}), ...(agent.model ? { model: agent.model } : {}) }),
+const startFacts = (check: StartCheck, task: string, branch?: BranchChoice, agent: { profile?: string; model?: string } = {}, chat?: "new", intent?: TaskIntent) => ({
+  queryKey: ["dashboard-start", task, branch ?? "", agent.profile ?? "", agent.model ?? "", chat ?? "", intent ?? ""],
+  queryFn: () => check({ task, anyway: true, ...(branch ? { branch } : {}), ...(chat ? { chat } : {}), ...(intent ? { intent } : {}), ...(agent.profile ? { profile: agent.profile } : {}), ...(agent.model ? { model: agent.model } : {}) }),
   staleTime: START_STALE_MS,
   gcTime: START_GC_MS,
 });
@@ -273,10 +274,13 @@ export function StartDialog({
    */
   const [profile, setProfile] = useState<string | undefined>();
   const [model, setModel] = useState<string | undefined>();
+  /** An intent picked here; undefined keeps the task's. */
+  const [intent, setIntent] = useState<TaskIntent | undefined>();
+  const [previewing, setPreviewing] = useState(false);
   const [clarification, setClarification] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const facts = useQuery({ ...startFacts(check, current, branch, { profile, model }, chat), enabled: open });
+  const facts = useQuery({ ...startFacts(check, current, branch, { profile, model }, chat, intent), enabled: open });
   const switchTo = (id: string) => {
     setCurrent(id);
     setAnyway(false);
@@ -286,6 +290,8 @@ export function StartDialog({
     setEffort(undefined);
     setProfile(undefined);
     setModel(undefined);
+    setIntent(undefined);
+    setPreviewing(false);
     setClarification("");
     setError("");
   };
@@ -320,10 +326,11 @@ export function StartDialog({
         start_past: anyway ? f.blocked_ids : [],
         ...(branch ? { branch } : {}),
         ...(chat ? { chat } : {}),
+        ...(intent ? { intent } : {}),
         seen: f.parts.map((p) => p.hash),
         clarification,
         // The facts may be up to a minute old: the start refuses if its own decision differs from them.
-        shown: { project: f.project, branch: f.branch, workspace: f.workspace, profile: f.profile, issue: f.issue, human: f.human },
+        shown: { project: f.project, branch: f.branch, workspace: f.workspace, profile: f.profile, issue: f.issue, human: f.human, intent: f.intent },
       });
       if (!answer.ok) {
         setError(answer.error);
@@ -378,6 +385,21 @@ export function StartDialog({
           <>
             <Text style={styles.heading}>{f.title}</Text>
             {f.human ? <Text style={styles.error}>{f.human}</Text> : null}
+            {f.preview.warnings.map((warning) => (
+              <Text key={warning} style={styles.error}>{`⚠ ${warning}`}</Text>
+            ))}
+            <View style={[styles.row, { flexWrap: "wrap" }]}>
+              {TASK_INTENTS.map((value) => (
+                <Chip
+                  key={value}
+                  label={value === "analysis" ? "Analysis only" : "Implement"}
+                  active={(intent ?? f.intent) === value}
+                  accessibilityLabel={value === "analysis" ? "Intent: analysis only, no code changes" : "Intent: implement the task"}
+                  onPress={busy ? undefined : () => setIntent(value)}
+                  styles={styles}
+                />
+              ))}
+            </View>
             {blocked ? (
               <View style={{ gap: 4 }}>
                 <Text style={styles.error}>{`⊘ Waits for ${f.blocked_by.length === 1 ? "a task that is" : "tasks that are"} not done:`}</Text>
@@ -527,6 +549,14 @@ export function StartDialog({
                       <Diff lines={p.diff} theme={theme} styles={styles} />
                     </View>
                   ))}
+                <Button label={previewing ? "Hide preview" : "Preview what the agent gets"} ghost onPress={() => setPreviewing(!previewing)} styles={styles} />
+                {previewing ? (
+                  <View style={{ gap: 4 }}>
+                    <Facts rows={f.preview.settings.map((s): [string, string] => [s.name, s.value])} styles={styles} />
+                    <Text style={styles.muted}>The first message, without the clarification typed below:</Text>
+                    <Text selectable style={styles.muted}>{f.preview.prompt}</Text>
+                  </View>
+                ) : null}
                 <Field
                   label="Clarifications (optional)"
                   value={clarification}
