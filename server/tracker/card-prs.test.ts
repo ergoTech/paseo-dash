@@ -11,6 +11,7 @@ import { type FakePr, PR_URL, reconcileSetup } from "../reconcile/testing.ts";
 import { writeRule } from "../reconcile/rules.ts";
 import { tieIndex } from "../reconcile/ties.ts";
 import { acceptanceBrief } from "../../shared/acceptance.ts";
+import { tasksResultRpc } from "../../shared/api.ts";
 import { acceptCheck, taskChecks, taskResult } from "../result.ts";
 import { RunStore } from "../runner/runs.ts";
 import { type FakeAgent, settled } from "../runner/testing.ts";
@@ -20,7 +21,7 @@ import { PARENT_AGENT_LABEL } from "../wait.ts";
 import { systemGit } from "../sync/git.ts";
 import { CardPrTracker } from "./card-prs.ts";
 import { cardTies, type TieRepo } from "./card-ties.ts";
-import { ForgeCli } from "./forge.ts";
+import { ForgeCli, prKey } from "./forge.ts";
 
 /**
  * A card's PR/MRs across repositories (JOBBY-DRZJQ): the run did part of its work in other projects of
@@ -584,7 +585,8 @@ test("which PR/MR of another repository is the card's", () => {
 test("a forge outage keeps the earlier entries in view as stale, never as current checks or review; a new read recovers", async () => {
   const s = await world();
   try {
-    const { own } = await merged41(s);
+    const { run, own } = await merged41(s);
+    await s.sync().record([{ op_id: "op-review", kind: "transition", id: ID, to: "review", run_id: run.run_id, run_pr: PR_URL(41), at: new Date().toISOString() }]).outcomes;
     s.github.prs = [own, pr(16, { repo: SITE, head: own.head, state: "MERGED", mergedAt: minutes(61) })];
     const ask = async () => {
       await s.dashboard.cards.readAnew(s.space(), s.taskOf(ID));
@@ -601,10 +603,169 @@ test("a forge outage keeps the earlier entries in view as stale, never as curren
     for (const name of ["Checks", "Review", "Merge"]) assert.notEqual(out.brief.evidence.find((e) => e.name === name)!.tone, "ok", name);
     assert.match(out.checks.text, /not read afresh/);
     assert.notEqual(out.brief.verdict.kind, "accept");
+    // God Mode hears which repository is missing. The merged PR/MR's own page still answered, so its
+    // row is not marked.
+    const spoken = await taskChecks(s.ctx, { task: ID }, s.github.runner());
+    assert.equal(spoken.checks, "passing");
+    assert.match(spoken.prs!.unread!, /acme\/site/);
+    assert.deepEqual(spoken.prs!.list.map((row) => [row.pr, row.checks]).sort(), [["#41", "passing"], ["acme/site#16", "passing"]]);
 
     s.github.silent = [];
     const back = await ask();
     assert.deepEqual([back.result.stale, back.checks.tone], [false, "ok"], back.checks.text);
+  } finally {
+    s.stop();
+  }
+});
+
+test("another repository's PR/MR whose page stops answering is marked cached in God Mode's result", async () => {
+  const s = await world();
+  try {
+    const { run, own } = await merged41(s);
+    await s.sync().record([{ op_id: "op-review", kind: "transition", id: ID, to: "review", run_id: run.run_id, run_pr: PR_URL(41), at: new Date().toISOString() }]).outcomes;
+    s.github.prs = [own, pr(16, { repo: SITE, head: run.branch })];
+    const spoken = async () => {
+      await s.dashboard.cards.readAnew(s.space(), s.taskOf(ID));
+      const answer = await taskChecks(s.ctx, { task: ID }, s.github.runner());
+      return { unread: answer.prs?.unread, rows: answer.prs?.list.map((row) => [row.pr, row.checks]).sort() };
+    };
+    assert.deepEqual(await spoken(), { unread: undefined, rows: [["#41", "passing"], ["acme/site#16", "passing"]] });
+
+    s.github.silent = [SITE];
+    s.github.unreadable = [16];
+    const out = await spoken();
+    // The gap once, with the count of the other two.
+    assert.match(out.unread!, /^acme\/site#16 could not be read: [^;]+ \(\+2\)$/);
+    assert.deepEqual(out.rows, [["#41", "passing"], ["acme/site#16", "passing (cached)"]]);
+  } finally {
+    s.stop();
+  }
+});
+
+/** A card in review whose own #41 and the site's #16 are merged, both passing and approved. */
+async function twoMerged(s: World) {
+  const { run, own } = await merged41(s);
+  await s.sync().record([{ op_id: "op-review", kind: "transition", id: ID, to: "review", run_id: run.run_id, run_pr: PR_URL(41), at: new Date().toISOString() }]).outcomes;
+  const approved = { review: "APPROVED" as const };
+  s.github.prs = [{ ...own, ...approved }, { ...pr(16, { repo: SITE, head: run.branch, state: "MERGED", mergedAt: minutes(61) }), ...approved }];
+  await s.dashboard.cards.readAnew(s.space(), s.taskOf(ID));
+}
+
+/** What the task screen and God Mode's two reads say of the card as it is read now. */
+async function readbacks(s: World) {
+  const result = await taskResult(s.ctx, { task: ID }, s.github.runner());
+  const brief = acceptanceBrief({ pr: null, prs: result.prs, merged: [], acceptance: [{ text: "Code works", done: true }], result });
+  const spoken = await taskChecks(s.ctx, { task: ID }, s.github.runner());
+  assert.deepEqual(tasksResultRpc.output.parse(spoken), spoken);
+  const check = await acceptCheck(s.ctx, { task: ID }, s.github.runner());
+  const tones = ["Checks", "Review", "Merge"].map((name) => brief.evidence.find((e) => e.name === name)!.tone);
+  return { result, brief, tones, spoken, check };
+}
+
+test("a repository unmapped after a good reading: its entries stay in view as cached and never make the card ready to accept", async () => {
+  const s = await world();
+  try {
+    await twoMerged(s);
+    const before = await readbacks(s);
+    assert.deepEqual([before.tones, before.brief.verdict.kind, before.spoken.prs?.unread], [["ok", "ok", "ok"], "accept", undefined], before.brief.verdict.reasons.join("; "));
+
+    s.dashboard.updateMapping([{ projectId: "prj_core", name: "core", remote: "https://github.com/acme/core", rootPath: s.roots.core }]);
+    const reading = await s.dashboard.cards.readAnew(s.space(), s.taskOf(ID));
+    assert.deepEqual([reading!.unread, reading!.cached], [[], [PR_URL(16, SITE)]]);
+    const gone = await readbacks(s);
+    assert.deepEqual([gone.result.stale, gone.result.prs?.total, gone.tones, gone.brief.verdict.kind], [false, 2, ["unknown", "unknown", "unknown"], "check"]);
+    assert.match(gone.brief.evidence.find((e) => e.name === "Checks")!.text, /acme\/site#16 checks passing at \w+ \(cached/);
+    assert.doesNotMatch(gone.brief.evidence.find((e) => e.name === "Checks")!.text, /#41 checks passing at \w+ \(cached/);
+    // God Mode: the own PR stays current, also in its row, and the retained one is marked.
+    assert.deepEqual([gone.spoken.checks, gone.spoken.prs?.summary], ["passing", "2 of 2 merged, not confirmed"]);
+    assert.match(gone.spoken.prs!.unread!, /^cached, repository not read now: acme\/site#16/);
+    assert.deepEqual(gone.spoken.prs!.list.map((row) => [row.pr, row.checks]).sort(), [["#41", "passing"], ["acme/site#16", "passing (cached)"]]);
+    assert.match(gone.check.result, /^PR #41 merged, checks passing, review approved; not confirmed: cached, repository not read now: acme\/site#16$/);
+
+    s.dashboard.updateMapping([
+      { projectId: "prj_core", name: "core", remote: "https://github.com/acme/core", rootPath: s.roots.core },
+      { projectId: "prj_site", name: "site", remote: "git@github.com:acme/site.git", rootPath: s.roots.site },
+    ]);
+    await s.dashboard.cards.readAnew(s.space(), s.taskOf(ID));
+    const back = await readbacks(s);
+    assert.deepEqual([back.tones, back.brief.verdict.kind, back.spoken.prs?.unread], [["ok", "ok", "ok"], "accept", undefined], back.brief.verdict.reasons.join("; "));
+  } finally {
+    s.stop();
+  }
+});
+
+test("a read that outlasts its wait is said in God Mode's result and acceptance readbacks, until a reading arrives", async () => {
+  const s = await world();
+  try {
+    await twoMerged(s);
+    // The real `within` and `read` with the wait cut short; only the gathering never answers.
+    const cards = s.dashboard.cards as any;
+    const real = { within: cards.within, gather: cards.gather, fresh: cards.fresh };
+    let arrive!: () => void;
+    const last = cards.latest(s.space(), s.taskOf(ID));
+    cards.within = (space: unknown, task: unknown) => real.within.call(cards, space, task, 1);
+    cards.fresh = () => undefined;
+    cards.gather = () => new Promise((resolve) => (arrive = () => resolve(last)));
+    const late = await readbacks(s);
+    assert.deepEqual([late.result.stale, late.brief.verdict.kind], [true, "check"]);
+    assert.deepEqual([late.spoken.pr, late.spoken.checks, late.spoken.review, late.spoken.error], ["#41", "passing", "approved", ""], "the own PR just read is kept");
+    assert.equal(late.spoken.prs?.summary, "2 of 2 merged, not confirmed");
+    assert.match(late.spoken.prs!.unread!, /^the card's other PR\/MRs were not read afresh/);
+    assert.deepEqual(late.spoken.prs!.list.map((row) => [row.pr, row.checks]).sort(), [["#41", "passing"], ["acme/site#16", "passing (cached)"]]);
+    assert.match(late.check.result, /^PR #41 merged, checks passing, review approved; not confirmed: the card's other PR\/MRs were not read afresh$/);
+
+    arrive();
+    await settled(() => cards.reading.size === 0);
+    Object.assign(cards, real);
+    const back = await readbacks(s);
+    assert.deepEqual([back.result.stale, back.brief.verdict.kind, back.spoken.prs?.summary], [false, "accept", "2 of 2 merged"]);
+    assert.doesNotMatch(back.check.result, /not confirmed/);
+  } finally {
+    s.stop();
+  }
+});
+
+test("a late reading is not said of a card with nothing beside its own PR/MR, nor is a failed read of that one", async () => {
+  const s = await world();
+  try {
+    const { own } = await merged41(s);
+    s.github.prs = [own];
+    await s.sync().record([{ op_id: "op-review", kind: "transition", id: ID, to: "review", run_id: s.taskOf(ID).run_id!, run_pr: PR_URL(41), at: new Date().toISOString() }]).outcomes;
+    const spoken = () => taskChecks(s.ctx, { task: ID }, s.github.runner());
+
+    // A space of one project, before any Paseo client said hello: the card's PR/MRs are not looked for.
+    const cards = s.dashboard.cards as any;
+    const projects = s.sync().plan.space!.projects;
+    const { core, ...rest } = projects;
+    const real = { read: cards.read, latest: cards.latest, fresh: cards.fresh };
+    cards.read = () => Promise.resolve(undefined);
+    cards.latest = () => undefined;
+    cards.fresh = () => undefined;
+    for (const key of Object.keys(rest)) delete projects[key];
+    const alone = await spoken();
+    assert.deepEqual([alone.checks, alone.prs], ["passing", undefined]);
+    assert.doesNotMatch((await acceptCheck(s.ctx, { task: ID }, s.github.runner())).result, /not confirmed/);
+    // Nor when that own PR/MR cannot be read: the read-back says so of it, and there is no other.
+    s.github.unreadable = [41];
+    assert.equal((await spoken()).prs, undefined);
+    assert.doesNotMatch((await acceptCheck(s.ctx, { task: ID }, s.github.runner())).result, /not confirmed/);
+    s.github.unreadable = [];
+
+    // With another repository in the space there is something left unconfirmed.
+    Object.assign(projects, rest);
+    assert.equal((await spoken()).prs?.summary, "other PR/MRs not confirmed");
+
+    // The card's reading could not read the own PR/MR, which the result then read itself.
+    Object.assign(cards, real);
+    const reading = { run: s.taskOf(ID).run_id!, key: "", at: new Date().toISOString(), prs: [], unread: ["acme/core#41 could not be read: no"], blind: [], notes: [], failed: { [prKey(PR_URL(41))]: "acme/core#41 could not be read: no" } };
+    cards.latest = () => reading;
+    cards.fresh = () => reading;
+    assert.equal((await spoken()).prs, undefined);
+    assert.doesNotMatch((await acceptCheck(s.ctx, { task: ID }, s.github.runner())).result, /not confirmed/);
+    // Nor when the result cannot read it either.
+    s.github.unreadable = [41];
+    assert.equal((await spoken()).prs, undefined);
+    assert.doesNotMatch((await acceptCheck(s.ctx, { task: ID }, s.github.runner())).result, /not confirmed/);
   } finally {
     s.stop();
   }

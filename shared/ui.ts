@@ -437,7 +437,7 @@ export const uiTaskResultRpc = defineRpc({
     prs: cardPrs.optional(),
     /** Each PR/MR the forge was read for, with the commit that reading is of; "" for what was not read. */
     revisions: z
-      .array(z.object({ pr: z.string(), url: z.string(), sha: z.string(), state: z.string(), checks: z.string(), review: z.string(), merged_at: z.string() }))
+      .array(z.object({ pr: z.string(), url: z.string(), sha: z.string(), state: z.string(), checks: z.string(), review: z.string(), merged_at: z.string(), /** Kept from an earlier reading: its repository is not read now. */ cached: z.boolean().optional() }))
       .optional(),
     /** Why the card's PR/MRs of the space's repositories may be incomplete, also when only one is listed; "" when they are all read. */
     unread: z.string().optional(),
