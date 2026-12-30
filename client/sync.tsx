@@ -60,7 +60,7 @@ export function SyncControl({ space, request, styles, theme }: {
     ? `Sync failed: ${String((syncing.error as Error)?.message ?? syncing.error)}`
     : error || (answered && !answered.ok && !answered.spaces.length ? `Sync failed: ${answered.error}` : "");
   return (
-    <View style={[styles.row, { flexWrap: "wrap", gap: 6 }]}>
+    <View style={[styles.row, { flexWrap: "wrap", gap: 6, flexShrink: 1 }]}>
       <Text style={styles.muted} accessibilityLiveRegion="polite">
         {syncing.isPending ? "Syncing…" : text}
       </Text>

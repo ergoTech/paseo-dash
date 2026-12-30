@@ -140,7 +140,8 @@ export function reconcileNeeds(dashboard: Dashboard, space: SpaceEntry, listed: 
       by,
       task: shown[0]!.task,
       title: one ? shown[0]!.title : `${cards.length} cards: ${GROUP_WORDS[hold.code]}`,
-      why: one ? cut(hold.text, WHY_CHARS) : cut(`${cards.length} cards, ${GROUP_WORDS[hold.code]}: ${hold.text}`, WHY_CHARS),
+      // One card's reason is cut once: the row and its card then say the same words, shown once.
+      why: one ? shown[0]!.note : cut(`${cards.length} cards, ${GROUP_WORDS[hold.code]}: ${hold.text}`, WHY_CHARS),
       next: hold.next,
       cards: shown,
     });

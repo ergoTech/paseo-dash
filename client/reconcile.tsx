@@ -8,6 +8,7 @@ import { type overviewRpc } from "../shared/overview.ts";
 import { reconcileRulesRpc, reconcileRulesSetRpc } from "../shared/reconcile.ts";
 import type { Styles } from "./common.tsx";
 import { isWebUrl } from "./common.tsx";
+import { repeatsRow } from "./need-card.ts";
 
 type Theme = PluginHostProps["theme"];
 type Item = RpcOutput<typeof overviewRpc>["needs_you"][number];
@@ -21,14 +22,17 @@ export function NeedCards({ item, onOpen, theme, styles }: { item: Item; onOpen:
   const cards = item.cards ?? [];
   if (!cards.length) return null;
   const merge = item.kind === "merge";
+  // The row above already has the title and the reason: the card is then its id, links and source.
+  const repeats = repeatsRow(item);
   return (
     <View style={{ gap: 6, paddingLeft: 24 }}>
       {cards.map((card, index) => (
         <View key={`${card.task}:${card.links[0]?.url ?? index}`} style={{ gap: 2 }}>
           <View style={[styles.row, { flexWrap: "wrap", gap: 6 }]}>
             {merge ? <Text style={[styles.muted, { minWidth: 18 }]}>{`${card.order}.`}</Text> : null}
-            <Pressable accessibilityRole="button" accessibilityLabel={`Open ${card.task} ${card.title}`} onPress={() => onOpen(card.task, card.title)}>
-              <Text style={[styles.text, { color: theme.colors.accent }]} numberOfLines={2}>{`${card.task} ${card.title}`}</Text>
+            {/* Shrinks, so a long title wraps inside a narrow screen instead of running off it. */}
+            <Pressable accessibilityRole="button" accessibilityLabel={`Open ${card.task} ${card.title}`} onPress={() => onOpen(card.task, card.title)} style={{ flexShrink: 1 }}>
+              <Text style={[styles.text, { color: theme.colors.accent }]} numberOfLines={2}>{repeats ? card.task : `${card.task} ${card.title}`}</Text>
             </Pressable>
             {card.links.map((link) =>
               isWebUrl(link.url) ? (
@@ -52,7 +56,8 @@ export function NeedCards({ item, onOpen, theme, styles }: { item: Item; onOpen:
             </View>
           ) : null}
           {merge && card.blockers?.length ? card.blockers.map((blocker) => <Text key={blocker} style={styles.muted}>{`  · ${blocker}`}</Text>) : null}
-          {!merge ? <Text style={styles.muted}>{`${card.note}${card.source ? ` (${card.source})` : ""}`}</Text> : null}
+          {!merge && !repeats ? <Text style={styles.muted}>{`${card.note}${card.source ? ` (${card.source})` : ""}`}</Text> : null}
+          {repeats && card.source ? <Text style={styles.muted}>{`Source: ${card.source}`}</Text> : null}
           {/* A ready row's note says what else the owner should know: work of its card that is not read. */}
           {merge && !card.blockers?.length && card.note !== "ready to merge" ? <Text style={styles.muted}>{card.note}</Text> : null}
         </View>

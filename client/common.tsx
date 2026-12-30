@@ -191,7 +191,7 @@ export function LiveStrip({ space, theme, onOpen, needsTab = "live" }: { space: 
     { label: "inbox", value: counts?.inbox, tab: "inbox" },
   ];
   return (
-    <View accessibilityRole="summary" style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 4 }}>
+    <View accessibilityRole="summary" style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 4, flexShrink: 1 }}>
       {badges.map((b) => {
         // Without a successful answer show no number: a zero would read as "all quiet".
         const text = b.value === undefined ? "–" : String(b.value);
@@ -321,6 +321,7 @@ export function ItemRow({
   glyph,
   title,
   note,
+  wholeNote,
   quote,
   labels,
   space,
@@ -332,6 +333,8 @@ export function ItemRow({
   glyph?: Glyph;
   title: string;
   note?: string;
+  /** The note is not cut at two lines: nothing else on the screen says it. */
+  wholeNote?: boolean;
   /** Where a search found the row: "notes: «…»". */
   quote?: string;
   labels?: ShownLabel[];
@@ -358,7 +361,7 @@ export function ItemRow({
           {title}
         </Text>
         {note ? (
-          <Text style={styles.muted} numberOfLines={2}>
+          <Text style={styles.muted} numberOfLines={wholeNote ? undefined : 2}>
             {note}
           </Text>
         ) : null}

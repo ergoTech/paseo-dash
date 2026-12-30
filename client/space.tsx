@@ -40,6 +40,7 @@ import { EventsSection } from "./events.tsx";
 import { RecapSection } from "./recap.tsx";
 import { PLUGIN_NAME } from "../shared/edition.ts";
 import { RankButtons } from "./rank.tsx";
+import { repeatsRow } from "./need-card.ts";
 import { NeedCards } from "./reconcile.tsx";
 import { AutopilotSection, StartCandidatesSection, StartNextButton } from "./queue.tsx";
 import { ReviewSection } from "./ready-review.tsx";
@@ -242,7 +243,7 @@ export function SpaceScreen({ theme, layout, params, navigation }: PluginScreenP
                 </View>
                 <LiveStrip space={space} theme={theme} onOpen={setTab} needsTab={grouped ? "decisions" : "live"} />
               </View>
-              <View style={[styles.row, { flexWrap: "wrap" }]}>
+              <View style={[styles.row, { flexWrap: "wrap", flexShrink: 1 }]}>
                 <SyncControl space={space} request={params.sync} styles={styles} theme={theme} />
                 <Button label="+ Task" onPress={() => setCreating("task")} styles={styles} />
                 <Button label="+ Feature" ghost onPress={() => setCreating("feature")} styles={styles} />
@@ -642,7 +643,7 @@ function LiveTab({ space, spaces, theme, styles, navigation, only, onOnly, more:
       </Section>
       {/* One section for review and acceptance: a card is listed once (04-ux.md, Live). */}
       <ReviewSection
-        key={asked ?? ""}
+        key={`review:${asked}`}
         space={asked}
         inReview={data?.review ?? []}
         total={data?.counts.review}
@@ -705,7 +706,7 @@ function LiveTab({ space, spaces, theme, styles, navigation, only, onOnly, more:
         styles={styles}
       />
       <StartCandidatesSection space={asked} styles={styles} theme={theme} />
-      <ManagedQueueSection key={asked ?? ""} space={asked} styles={styles} theme={theme} />
+      <ManagedQueueSection key={`queue:${asked}`} space={asked} styles={styles} theme={theme} />
       <AutopilotSection styles={styles} theme={theme} />
       {/* History last. */}
       <EventsSection space={asked} spaces={Boolean(spaces)} theme={theme} styles={styles} navigation={navigation} />
@@ -772,6 +773,7 @@ function NeedsRow({ item, who, mark, spaces, active, onOpen, onOpenCard, navigat
             space={spaces ? item.space : undefined}
             title={item.title}
             note={[who, needLabel(item), ago(item.since), mark, item.why].filter(Boolean).join(" · ")}
+            wholeNote={repeatsRow(item)}
             active={active}
             onPress={onOpen}
             theme={theme}

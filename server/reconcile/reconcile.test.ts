@@ -350,6 +350,28 @@ test("a forge that cannot be read closes nothing, says so with one next step, an
   }
 });
 
+test("a group of one card says its long reason in the same words as its card", async () => {
+  const s = await reconcileSetup();
+  try {
+    s.github.prs = [merged(41)];
+    await s.card("TST-AC001", `status: todo\n${links(41)}`, ALL_TICKED);
+    s.github.down = true;
+    await stays(s, "TST-AC001", "forge");
+    // Some holds are longer than a reason line: a chat's or an agent's words are appended to them.
+    const reconciler = s.dashboard.reconciler;
+    const verdict = reconciler.verdict.bind(reconciler);
+    reconciler.verdict = (space, task) => {
+      const said = verdict(space, task);
+      return said && { ...said, holds: said.holds.map((h) => ({ ...h, text: `${h.text}; ${"its agent says more ".repeat(12)}` })) };
+    };
+    const need = readOverview(s.dashboard, {}).needs_you.find((n) => n.kind === "reconcile");
+    assert.ok((need?.cards?.[0]?.note.length ?? 0) > 160, "the long reason is the one under test");
+    assert.equal(need?.why, need?.cards?.[0]?.note);
+  } finally {
+    s.stop();
+  }
+});
+
 test("facts that appear later change the diagnosis: a QA result and a tick close what was held", async () => {
   const s = await reconcileSetup();
   try {
