@@ -188,7 +188,7 @@ export interface InReview {
  * opens the task, whose screen starts, accepts and sends back.
  */
 export function ReviewSection({
-  space,
+  onMore, space,
   inReview,
   total,
   mark,
@@ -205,6 +205,8 @@ export function ReviewSection({
   inReview: InReview[];
   /** The review count the overview gives; more than `inReview` when it lists only an excerpt. */
   total: number | undefined;
+  /** Lists more of the cards in review. */
+  onMore: () => void;
   /** A card's sync trouble, "" without one. */
   mark: (task: string) => string;
   /** When the list was read, if it is not current; "" when it is. */
@@ -252,7 +254,7 @@ export function ReviewSection({
           theme={theme}
         />
       ))}
-      {total !== undefined && total > inReview.length ? <Text style={styles.muted}>{`${total - inReview.length} more not shown.`}</Text> : null}
+      {total !== undefined && total > inReview.length ? <Button label={`Show more in review (${total - inReview.length} left)`} ghost onPress={onMore} styles={styles} /> : null}
       {inReview.length > rows.length ? <Text style={styles.muted}>{`${inReview.length - rows.length} more are in Needs you above.`}</Text> : null}
       <View style={[styles.row, { justifyContent: "space-between" }]}>
         <Text style={styles.text}>Before starting</Text>

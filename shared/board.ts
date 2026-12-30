@@ -3,6 +3,7 @@ import { z } from "zod";
 import { spaceOfId } from "./across.ts";
 import { taskRow } from "./api.ts";
 import { eligibilityReason } from "./eligibility.ts";
+import { EXTENT_MAX } from "./list-view.ts";
 import { liveNow, liveOverlap } from "./live.ts";
 
 /**
@@ -51,6 +52,15 @@ export const boardRow = taskRow.extend({
   overlaps: z.array(liveOverlap).optional(),
 });
 
+/** A column's extent a person asked for, past its default limit above. */
+const extent = z.number().int().min(1).max(EXTENT_MAX).optional();
+
+/** Why a place among the tasks of a priority is not offered: the list does not show the whole order. */
+export function rankBlocked(narrowed: boolean, left: number): string {
+  if (narrowed) return "Clear the filters to reorder: a place is among all tasks of the priority.";
+  return left > 0 ? `Show the ${left} hidden tasks to reorder this column.` : "";
+}
+
 export const uiBoardRpc = defineRpc({
   name: "ui.board",
   input: z.object({
@@ -60,6 +70,8 @@ export const uiBoardRpc = defineRpc({
     query: z.string().trim().min(1).max(200).optional(),
     /** Only the archived tasks (done and canceled), in the done column; without it they are left out. */
     archived: z.boolean().optional(),
+    /** Columns listed past their default limit. The answer is one read, so no card repeats or is lost. */
+    more: z.object({ draft: extent, ready: extent, blocked: extent, running: extent, review: extent, done: extent }).optional(),
   }),
   output: z.object({
     columns: z.array(

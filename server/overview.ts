@@ -1,6 +1,6 @@
 import type { RpcInput, RpcOutput } from "@getpaseo/plugin";
 import type { Milestone, Task } from "../shared/model.ts";
-import { type Actor, NEEDS_KINDS, QUEUE_ACTORS, type overviewRpc } from "../shared/overview.ts";
+import { type Actor, LIVE_LIMIT, type LiveExtents, NEEDS_KINDS, QUEUE_ACTORS, type overviewRpc } from "../shared/overview.ts";
 import type { Dashboard } from "./dashboard.ts";
 import { closed, holdsTask } from "../shared/model.ts";
 import { isOpenPr, isPartial, partialText } from "./tracker/card-prs.ts";
@@ -16,6 +16,11 @@ import { stoppedReading } from "./reconcile/stopped.ts";
 import { goneMode } from "./gone.ts";
 
 type Overview = RpcOutput<typeof overviewRpc>;
+
+/** The Live tab's read (shared/overview.ts, ui.live). */
+export function readLive(dashboard: Dashboard, { space, more }: { space?: string; more?: LiveExtents }, host = localHost()): Overview {
+  return readOverview(dashboard, { space, limit: LIVE_LIMIT }, host, more);
+}
 
 /** The activities Working lists with this Mac's agent-gone switch on (server/gone.ts). */
 const AT_WORK: readonly string[] = ["launching", "working", "waiting"];
@@ -114,9 +119,9 @@ function excerpt(queue: Overview["queue"], cap: number): Overview["queue"] {
 /**
  * What is going on across the plan. Agent activity (needs_you, running) is known for this machine's
  * runs; another machine's live run is listed as working on its host. `host` is this machine's name as
- * runs record it (tests name one).
+ * runs record it (tests name one). `more` extends single lists past `limit` (the Live tab).
  */
-export function readOverview(dashboard: Dashboard, { space, limit }: RpcInput<typeof overviewRpc>, host = localHost()): Overview {
+export function readOverview(dashboard: Dashboard, { space, limit }: RpcInput<typeof overviewRpc>, host = localHost(), more: LiveExtents = {}): Overview {
   const empty: Overview = {
     needs_you: [],
     queue: [],
@@ -283,14 +288,15 @@ export function readOverview(dashboard: Dashboard, { space, limit }: RpcInput<ty
   result.running.sort((a, b) => attention.indexOf(a.activity) - attention.indexOf(b.activity) || oldest(a.since, b.since) || a.task.localeCompare(b.task));
   result.review.sort((a, b) => oldest(a.since, b.since) || a.task.localeCompare(b.task));
   const cap = limit ?? LIST_LIMIT;
-  const shown = result.needs_you.slice(0, cap);
+  const capOf = (list: keyof LiveExtents) => Math.max(cap, more[list] ?? 0);
+  const shown = result.needs_you.slice(0, capOf("needs_you"));
   // The one list of PR/MRs to merge stays in a short excerpt too.
-  const merge = result.needs_you.slice(cap).find((item) => item.kind === "merge");
+  const merge = result.needs_you.slice(capOf("needs_you")).find((item) => item.kind === "merge");
   if (merge && shown.length && !shown.some((item) => item.kind === "merge")) shown[shown.length - 1] = merge;
   result.needs_you = shown;
-  result.queue = excerpt(result.queue, cap);
-  result.running = result.running.slice(0, cap);
-  result.review = result.review.slice(0, cap);
+  result.queue = excerpt(result.queue, capOf("queue"));
+  result.running = result.running.slice(0, capOf("running"));
+  result.review = result.review.slice(0, capOf("review"));
   result.milestones.sort((a, b) => (a.due || "9999").localeCompare(b.due || "9999"));
   result.milestones = result.milestones.slice(0, LIST_LIMIT);
   return result;

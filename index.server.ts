@@ -31,7 +31,7 @@ import { featureView, liveRuns, planOptions, roadmapText, taskCodeMap, taskRuns,
 import { Dashboard } from "./server/dashboard.ts";
 import { readChanges } from "./server/changes.ts";
 import { changesRpc } from "./shared/changes.ts";
-import { readOverview } from "./server/overview.ts";
+import { readLive, readOverview } from "./server/overview.ts";
 import { listEvents, markEventsRead } from "./server/events.ts";
 import { eventsListRpc, eventsSeenRpc } from "./shared/events.ts";
 import { readRecap } from "./server/recap.ts";
@@ -84,7 +84,7 @@ import {
 import { projectsCreateCheckRpc, projectsCreateRpc } from "./shared/new-project.ts";
 import { createCheck, createProject } from "./server/spaces/create.ts";
 import { SPACE_KEY_PATTERN } from "./shared/model.ts";
-import { helloRpc, overviewRpc } from "./shared/overview.ts";
+import { helloRpc, overviewRpc, uiLiveRpc } from "./shared/overview.ts";
 import { decisionsReadRpc } from "./shared/decisions.ts";
 import { readDecisions } from "./server/decisions.ts";
 import {
@@ -216,6 +216,14 @@ export default function contribute(server: PluginServerContext) {
     dashboard.peekPrs();
     await dashboard.chats.ready();
     return readOverview(dashboard, input);
+  });
+
+  server.handle(uiLiveRpc, async (input, { paseo }) => {
+    dashboard.attach(paseo);
+    await dashboard.start();
+    dashboard.peekPrs();
+    await dashboard.chats.ready();
+    return readLive(dashboard, input);
   });
 
   // The token a visible screen polls (client/changes.ts); the token itself is read from memory.

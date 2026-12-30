@@ -11,7 +11,8 @@ import { spacesListRpc } from "../shared/spaces.ts";
 import { mapRpc, type MetroMap } from "../shared/map.ts";
 import { uiPrefsRpc, uiPrefsSetRpc, uiRoadmapRpc } from "../shared/ui.ts";
 import { GROUP_LABELS, groupOf, groupTarget, groupViews, NAV_GROUPS, type NavGroup, resolveView, type SpaceTab, TAB_LABELS, viewsOf } from "../shared/nav-groups.ts";
-import { overviewRpc, workingMark } from "../shared/overview.ts";
+import { LIVE_LIMIT, type LiveExtents, overviewRpc, uiLiveRpc, workingMark } from "../shared/overview.ts";
+import { decodeView, describeFilters, encodeView, EXTENT_MAX, type Extents, type ListFilters, type ListView, NO_FILTERS, NO_VIEW, pickedFilters } from "../shared/list-view.ts";
 import { useChanges, useReachable } from "./changes.ts";
 import { liveState, syncedAt, syncProblems } from "./live-state.ts";
 import { Button, Chip, FoldSection, ItemRow, LineBadge, LiveStrip, Mark, REFRESH_MS, Section, SpaceTag, type Styles, Tabs, Toggle, useStyles } from "./common.tsx";
@@ -122,10 +123,22 @@ export function SpaceScreen({ theme, layout, params, navigation }: PluginScreenP
   const [q, setQ] = useState(params.q ?? "");
   useEffect(() => {
     if (params.q !== undefined) setQ(params.q);
-  }, [params.q]);
+  }, [params.q, params.space]);
   useArrival("space", params);
   // The inspector (client/peek.ts): what it shows travels in `peek`, so a screen opened from it leads
   // back with it open; a link with `peek` opens it, also on a reused screen.
+  // The lists' filters and extents, here for the same reason as `q`: every view reads the same ones.
+  const [listView, setListView] = useState<ListView>(() => decodeView(params.view));
+  useEffect(() => {
+    if (params.view !== undefined) setListView(decodeView(params.view));
+  }, [params.view, params.space]);
+  const setListFilters = useCallback((change: Partial<ListFilters>) => {
+    setReset(undefined);
+    setListView((v) => ({ ...v, filters: { ...v.filters, ...change } }));
+  }, []);
+  const setExtent = useCallback((list: string, extent: number) => setListView((v) => ({ ...v, more: { ...v.more, [list]: extent } })), []);
+  // What a reset dropped, said until the filters, the words or the tab change.
+  const [reset, setReset] = useState<{ text: string; q: string; tab: string }>();
   const [peek, setPeek] = useState<PeekState>(CLOSED);
   useEffect(() => {
     const asked = decode(params.peek);
@@ -138,15 +151,12 @@ export function SpaceScreen({ theme, layout, params, navigation }: PluginScreenP
   const here = useMemo<ScreenLocation>(
     () => ({
       screenId: "space",
-      params: { space, tab, group: filters.group, empty: filters.empty ? "" : "off", done: filters.done ? "on" : "", peek: encode(shown), q },
+      params: { space, tab, group: filters.group, empty: filters.empty ? "" : "off", done: filters.done ? "on" : "", peek: encode(shown), q, view: encodeView(listView) },
       title,
     }),
-    [space, tab, filters, title, shown, q],
+    [space, tab, filters, title, shown, q, listView],
   );
   const openScreen = useOpen(space || allSpaces ? here : { screenId: "space", params: {}, title: PLUGIN_NAME });
-
-  // Counts "Show all" presses; declared before the early return, as every hook must be.
-  const [tasksKey, setTasksKey] = useState(0);
 
   if (!space && !allSpaces) {
     // What the caller asked for (a new task, a project to add) goes on with the space picked.
@@ -182,15 +192,27 @@ export function SpaceScreen({ theme, layout, params, navigation }: PluginScreenP
         : shown?.kind === "line"
           ? { kind: "line", id: shown.project, title: shown.project, space: shown.space }
           : undefined;
-  // "Show all" from the search: this screen's Tasks tab when it is the space searched, else that space's.
-  // The Tasks tab is opened afresh, its status, Mine, label and space filters cleared, so it lists
-  // what "Show all" counted (until those filters move into the location too: the audit's Phase 4).
+  // Another space starts unfiltered; the screen opened says what that dropped.
+  const toSpace = (target: string, to?: { tab: Tab; q?: string }) => {
+    const dropped = pickedFilters(listView.filters, to?.q === undefined ? q : "", Boolean(space));
+    // Said empty, not left out: the host may reuse this mounted screen, which keeps what no param names.
+    openScreen("space", { ...(target ? { space: target } : {}), q: "", view: encodeView(NO_VIEW), ...to, ...(dropped.length ? { notice: `Filters not carried over: ${dropped.join(" · ")}.` } : {}) });
+  };
+  // "Show all" from the search: this screen's Tasks tab when it is the space searched, else that space's,
+  // without the filters, so it lists what "Show all" counted.
   const showAll = (target: string, words: string) => {
-    if (target === space) {
-      setQ(words);
-      setTasksKey((k) => k + 1);
-      setTab("tasks");
-    } else openScreen("space", { ...(target ? { space: target } : {}), tab: "tasks", q: words });
+    if (target !== space) return toSpace(target, { tab: "tasks", q: words });
+    const dropped = pickedFilters(listView.filters, "", Boolean(space));
+    setReset(dropped.length ? { text: `Filters cleared to list every match: ${dropped.join(" · ")}.`, q: words, tab: "tasks" } : undefined);
+    setQ(words);
+    setListView((v) => ({ ...v, filters: NO_FILTERS }));
+    setTab("tasks");
+  };
+  const described = describeFilters(tab, listView.filters, q, Boolean(space));
+  const clearFilters = () => {
+    setReset({ text: `Filters cleared: ${[...described.applied, ...described.ignored].join(" · ")}.`, q: "", tab });
+    setListView((v) => ({ ...v, filters: NO_FILTERS }));
+    setQ("");
   };
   return (
     <Here value={here}>
@@ -207,12 +229,12 @@ export function SpaceScreen({ theme, layout, params, navigation }: PluginScreenP
                   </Text>
                   <Text style={styles.muted}>{current?.key ?? ""}</Text>
                   {!allSpaces && spaces.length > 1 ? (
-                    <Pressable accessibilityRole="button" accessibilityLabel="Open all spaces" onPress={() => openScreen("space", {})}>
+                    <Pressable accessibilityRole="button" accessibilityLabel="Open all spaces" onPress={() => toSpace("")}>
                       <Text style={[styles.muted, { textDecorationLine: "underline" }]}>All</Text>
                     </Pressable>
                   ) : null}
                   {others.map((o) => (
-                    <Pressable key={o.key} accessibilityRole="button" accessibilityLabel={`Open space ${o.name}`} onPress={() => openScreen("space", { space: o.key })}>
+                    <Pressable key={o.key} accessibilityRole="button" accessibilityLabel={`Open space ${o.name}`} onPress={() => toSpace(o.key)}>
                       <Text style={[styles.muted, { textDecorationLine: "underline" }]}>{o.key}</Text>
                     </Pressable>
                   ))}
@@ -249,24 +271,37 @@ export function SpaceScreen({ theme, layout, params, navigation }: PluginScreenP
             ) : (
               <Tabs tabs={tabs} value={tab} onChange={setTab} styles={styles} theme={theme} />
             )}
+            {reset && reset.q === q && reset.tab === tab ? (
+              <Text style={styles.muted} accessibilityLiveRegion="polite">
+                {reset.text}
+              </Text>
+            ) : null}
+            {described.applied.length || described.ignored.length ? (
+              <View style={[styles.row, { flexWrap: "wrap" }]}>
+                <Text style={[styles.muted, { flexShrink: 1 }]}>
+                  {[described.applied.length ? `Filtered: ${described.applied.join(" · ")}` : "", described.ignored.length ? `Not applied on this view: ${described.ignored.join(" · ")}` : ""].filter(Boolean).join(". ")}
+                </Text>
+                <Button label="Clear filters" ghost onPress={clearFilters} styles={styles} />
+              </View>
+            ) : null}
           </View>
           {/* Wide: the inspector beside the tab; phones: over the whole screen (the last child, below). */}
           <View style={{ flex: 1, flexDirection: "row" }}>
             <View style={{ flex: 1, minWidth: 0 }}>
               {tab === "roadmap" && allSpaces ? (
-                <SpacesRoadmaps spaces={spaces} theme={theme} styles={styles} />
+                <SpacesRoadmaps onSpace={(key) => toSpace(key, { tab: "roadmap" })} spaces={spaces} theme={theme} styles={styles} />
               ) : tab === "map" || tab === "lines" || tab === "features" ? (
-                <MapTabs space={space} tab={tab} theme={theme} styles={styles} compact={layout.compact} onProjects={() => setTab("projects")} filters={filters} setFilters={setFilters} navigation={navigation} />
+                <MapTabs space={space} tab={tab} theme={theme} styles={styles} compact={layout.compact} onProjects={() => setTab("projects")} filters={filters} setFilters={setFilters} only={space ? "" : listView.filters.only} onSpace={toSpace} navigation={navigation} />
               ) : tab === "board" ? (
-                <BoardTab space={space} spaces={choices} theme={theme} styles={styles} compact={layout.compact} onNew={() => setCreating("task")} query={q} onQuery={setQ} />
+                <BoardTab space={space} spaces={choices} theme={theme} styles={styles} compact={layout.compact} onNew={() => setCreating("task")} query={q} onQuery={setQ} filters={listView.filters} onFilters={setListFilters} more={listView.more} onMore={setExtent} />
               ) : tab === "decisions" ? (
-                <DecisionsView space={current?.key ?? space} spaces={choices} theme={theme} styles={styles} navigation={navigation} onView={setTab} />
+                <DecisionsView only={listView.filters.only} onOnly={(only) => setListFilters({ only })} space={current?.key ?? space} spaces={choices} theme={theme} styles={styles} navigation={navigation} onView={setTab} />
               ) : tab === "execution" ? (
-                <ExecutionView space={current?.key ?? space} spaces={choices} theme={theme} styles={styles} onView={setTab} />
+                <ExecutionView only={listView.filters.only} onOnly={(only) => setListFilters({ only })} space={current?.key ?? space} spaces={choices} theme={theme} styles={styles} onView={setTab} />
               ) : tab === "live" ? (
-                <LiveTab space={space} spaces={choices} theme={theme} styles={styles} navigation={navigation} />
+                <LiveTab space={space} spaces={choices} theme={theme} styles={styles} navigation={navigation} only={listView.filters.only} onOnly={(only) => setListFilters({ only })} more={listView.more} onMore={setExtent} />
               ) : tab === "tasks" ? (
-                <TasksTab key={tasksKey} space={space} spaces={choices} theme={theme} styles={styles} query={q} onQuery={setQ} />
+                <TasksTab space={space} spaces={choices} theme={theme} styles={styles} query={q} onQuery={setQ} filters={listView.filters} onFilters={setListFilters} />
               ) : tab === "roadmap" ? (
                 <RoadmapTab space={space} styles={styles} theme={theme} />
               ) : tab === "projects" ? (
@@ -274,7 +309,7 @@ export function SpaceScreen({ theme, layout, params, navigation }: PluginScreenP
               ) : tab === "team" ? (
                 <TeamTab space={space} styles={styles} theme={theme} />
               ) : (
-                <InboxTab space={space} spaces={choices} theme={theme} styles={styles} onImport={() => setImporting(true)} query={q} onQuery={setQ} />
+                <InboxTab space={space} spaces={choices} theme={theme} styles={styles} onImport={() => setImporting(true)} query={q} onQuery={setQ} filters={listView.filters} onFilters={setListFilters} />
               )}
             </View>
             {panel && !layout.compact ? <View style={{ width: INSPECTOR_WIDTH, flexShrink: 0 }}>{panel}</View> : null}
@@ -313,7 +348,7 @@ function useMap(space: string, done: boolean, group: string, empty: boolean) {
   });
 }
 
-function MapTabs({ space, tab, theme, styles, compact, onProjects, filters, setFilters, navigation }: {
+function MapTabs({ space, tab, theme, styles, compact, onProjects, filters, setFilters, only, onSpace, navigation }: {
   space: string;
   tab: Tab;
   theme: Theme;
@@ -322,6 +357,10 @@ function MapTabs({ space, tab, theme, styles, compact, onProjects, filters, setF
   onProjects: () => void;
   filters: MapFilters;
   setFilters: (change: (filters: MapFilters) => MapFilters) => void;
+  /** The space filter of the all-spaces lists: only that space's band is drawn. */
+  only: string;
+  /** Opens one space's screen, saying which filters are not carried over. */
+  onSpace: (space: string, to?: { tab: Tab }) => void;
   navigation: PluginScreenProps["navigation"];
 }) {
   const openScreen = useOpen();
@@ -350,7 +389,8 @@ function MapTabs({ space, tab, theme, styles, compact, onProjects, filters, setF
   if (map.error) return <Text style={[styles.error, { margin: 16 }]}>{map.error}</Text>;
 
   // A band whose space has none of the group's lines has nothing to show under that filter.
-  const shown = banded && group ? maps.filter((m) => m.lines.length || m.folded.length) : maps;
+  const picked = only ? maps.filter((m) => m.space.key === only) : maps;
+  const shown = banded && group ? picked.filter((m) => m.lines.length || m.folded.length) : picked;
   const anyStation = maps.some((m) => m.stations.length);
   const band = (m: MetroMap) => {
     const key = m.space.key;
@@ -365,7 +405,7 @@ function MapTabs({ space, tab, theme, styles, compact, onProjects, filters, setF
     return (
       <View key={key} style={{ gap: 12 }}>
         {banded ? (
-          <Pressable accessibilityRole="button" accessibilityLabel={`Open space ${m.space.name}`} onPress={() => openScreen("space", { space: key })} style={[styles.row, { paddingTop: 8 }]}>
+          <Pressable accessibilityRole="button" accessibilityLabel={`Open space ${m.space.name}`} onPress={() => onSpace(key)} style={[styles.row, { paddingTop: 8 }]}>
             <Text accessibilityRole="header" style={styles.heading}>
               {m.space.name}
             </Text>
@@ -376,7 +416,7 @@ function MapTabs({ space, tab, theme, styles, compact, onProjects, filters, setF
           <View style={[styles.card, { gap: 8 }]}>
             <Text style={styles.heading}>No projects yet</Text>
             <Text style={styles.muted}>Each project in Paseo Dash is a line on the map. Add your Paseo projects, or any repository by URL.</Text>
-            <Button label="Add projects" onPress={banded ? () => openScreen("space", { space: key, tab: "projects" }) : onProjects} styles={styles} />
+            <Button label="Add projects" onPress={banded ? () => onSpace(key, { tab: "projects" }) : onProjects} styles={styles} />
           </View>
         ) : null}
         {tab === "map" ? (
@@ -497,14 +537,22 @@ function Depot({ map, theme, styles }: { map: MetroMap; theme: Theme; styles: St
 
 type Choices = { key: string; name: string }[] | undefined;
 
-function LiveTab({ space, spaces, theme, styles, navigation }: { space: string; spaces: Choices; theme: Theme; styles: Styles; navigation: PluginScreenProps["navigation"] }) {
+function LiveTab({ space, spaces, theme, styles, navigation, only, onOnly, more: extents, onMore }: { space: string; spaces: Choices; theme: Theme; styles: Styles; navigation: PluginScreenProps["navigation"]; only: string; onOnly: (space: string) => void; more: Extents; onMore: (list: string, extent: number) => void }) {
   const show = useShow();
-  const read = useRpc(overviewRpc);
+  const read = useRpc(uiLiveRpc);
   // All spaces: one board across them (needs you most urgent first), narrowed to one by the filter.
-  const [only, setOnly] = useState("");
   const asked = space || only;
-  // The whole lists, not God Mode's excerpts of ten.
-  const query = useQuery({ queryKey: ["dashboard", "overview", asked, "board"], queryFn: () => read({ space: asked || undefined, limit: BOARD_LIMIT }), refetchInterval: REFRESH_MS });
+  // The whole lists, not God Mode's excerpts of ten, and past their limit what "Show more" asked for.
+  // Not part of the key: the lists stay on screen while more are read.
+  const wanted = useRef<LiveExtents>({});
+  wanted.current = Object.fromEntries(Object.entries(extents).flatMap(([list, n]) => (list.startsWith("live.") ? [[list.slice("live.".length), n]] : [])));
+  const query = useQuery({ queryKey: ["dashboard", "overview", asked, "board"], queryFn: () => read({ space: asked || undefined, more: wanted.current }), refetchInterval: REFRESH_MS });
+  const showMore = (list: keyof LiveExtents, shown: number) => {
+    const extent = Math.min(EXTENT_MAX, shown + LIVE_LIMIT);
+    wanted.current = { ...wanted.current, [list]: extent };
+    onMore(`live.${list}`, extent);
+    void query.refetch();
+  };
   // Lists and counts come from a successful answer only; a stale one is shown as of its time.
   const state = liveState(query, useReachable());
   const data = state.data;
@@ -526,10 +574,14 @@ function LiveTab({ space, spaces, theme, styles, navigation }: { space: string; 
   const list = board.filter((t, i) => board.findIndex((o) => o.id === t.id) === i);
   const shows = (task: string) => show.shows({ kind: "task", task });
   const openTask = (task: string, title: string) => show.task(task, { title, list });
-  const more = (shown: number, total: number | undefined) => (total !== undefined && total > shown ? <Text style={styles.muted}>{`${total - shown} more not shown.`}</Text> : null);
+  // `listed`: the rows of the whole list on screen, which the queue's groups share.
+  const more = (list: keyof LiveExtents, listed: number, shown: number, total: number | undefined) =>
+    total !== undefined && total > shown ? (
+      <Button label={`Show more (${total - shown} left)`} ghost disabled={query.isFetching} onPress={() => showMore(list, listed)} styles={styles} />
+    ) : null;
   return (
     <ScrollView contentContainerStyle={[styles.content, { paddingTop: 12 }]}>
-      {spaces ? <SpaceFilter spaces={spaces} value={only} onChange={setOnly} styles={styles} /> : null}
+      {spaces ? <SpaceFilter spaces={spaces} value={only} onChange={onOnly} styles={styles} /> : null}
       {state.phase === "initial" ? <Text style={styles.muted}>Reading…</Text> : null}
       {state.phase === "failed" ? <Text style={styles.error}>{`Could not read: ${state.reason}`}</Text> : null}
       {stale ? <Text style={styles.error} accessibilityLiveRegion="polite">{`Not current: showing what was read at ${stale}. ${state.reason}`}</Text> : null}
@@ -564,7 +616,7 @@ function LiveTab({ space, spaces, theme, styles, navigation }: { space: string; 
             />
           </View>
         ))}
-        {more(data?.needs_you.length ?? 0, data?.counts.needs_you)}
+        {more("needs_you", data?.needs_you.length ?? 0, data?.needs_you.length ?? 0, data?.counts.needs_you)}
       </Section>
       <Section title={`Working · ${data?.counts.running ?? "–"}`} styles={styles}>
         {data?.running.map((r) => (
@@ -584,7 +636,7 @@ function LiveTab({ space, spaces, theme, styles, navigation }: { space: string; 
             {r.chat_id && navigation ? <Button label="Open chat" ghost onPress={() => navigation.openAgent({ agentId: r.chat_id })} styles={styles} /> : null}
           </View>
         ))}
-        {more(data?.running.length ?? 0, data?.counts.running)}
+        {more("running", data?.running.length ?? 0, data?.running.length ?? 0, data?.counts.running)}
       </Section>
       {/* One section for review and acceptance: a card is listed once (04-ux.md, Live). */}
       <ReviewSection
@@ -592,6 +644,7 @@ function LiveTab({ space, spaces, theme, styles, navigation }: { space: string; 
         space={asked}
         inReview={data?.review ?? []}
         total={data?.counts.review}
+        onMore={() => showMore("review", data?.review.length ?? 0)}
         listedAbove={new Set((data?.needs_you ?? []).flatMap((n) => (n.task ? [n.task] : [])))}
         tag={tag}
         mark={markOf}
@@ -632,7 +685,7 @@ function LiveTab({ space, spaces, theme, styles, navigation }: { space: string; 
                   styles={styles}
                 />
               ))}
-              {more(items.length, total)}
+              {more("queue", data!.queue.length, items.length, total)}
             </Section>
           );
         })}
@@ -674,9 +727,6 @@ const STATE_WORDS: Record<string, string> = {
   checkout: "checkout ended",
   elsewhere: "on another machine",
 };
-
-/** How many of each list the Live tab shows (the overview answers at most 200). */
-const BOARD_LIMIT = 200;
 
 /**
  * One thing waiting for the person, with what can be done about it in place: open the agent's chat,
@@ -733,13 +783,11 @@ function NeedsRow({ item, who, mark, spaces, active, onOpen, onOpenCard, navigat
   );
 }
 
-function TasksTab({ space, spaces, theme, styles, query, onQuery }: { space: string; spaces: Choices; theme: Theme; styles: Styles; query: string; onQuery: (query: string) => void }) {
+function TasksTab({ space, spaces, theme, styles, query, onQuery, filters, onFilters }: { space: string; spaces: Choices; theme: Theme; styles: Styles; query: string; onQuery: (query: string) => void; filters: ListFilters; onFilters: (change: Partial<ListFilters>) => void }) {
   const show = useShow();
+  const { only, mine, label } = filters;
   // Unpicked: the server's default, open tasks, or every status while searching.
-  const [status, setStatus] = useState<(typeof TASK_FILTERS)[number] | undefined>(undefined);
-  const [mine, setMine] = useState(false);
-  const [label, setLabel] = useState("");
-  const [only, setOnly] = useState("");
+  const status = filters.status || undefined;
   const asked = space || only;
   const keys = spaces?.map((s) => s.key) ?? [];
   const own = useSpaceOptions(space).data?.labels;
@@ -773,6 +821,8 @@ function TasksTab({ space, spaces, theme, styles, query, onQuery }: { space: str
   const total = pages[0]?.total ?? 0;
   const error = pages.find((page) => page.error)?.error;
   const listed = tasks.map((t) => ({ id: t.id, title: t.title }));
+  // Sorted by section: only the last one listed may go on past what is shown, so its order is not known.
+  const open = list.hasNextPage ? tasks.at(-1)?.section : undefined;
   return (
     <ScrollView contentContainerStyle={[styles.content, { paddingTop: 12 }]}>
       <View style={styles.row}>
@@ -780,11 +830,11 @@ function TasksTab({ space, spaces, theme, styles, query, onQuery }: { space: str
       </View>
       <View style={[styles.row, { flexWrap: "wrap" }]}>
         {TASK_FILTERS.map((f) => (
-          <Chip key={f} label={f.replace("_", " ")} active={f === shownStatus} onPress={() => setStatus(f === status ? undefined : f)} styles={styles} />
+          <Chip key={f} label={f.replace("_", " ")} active={f === shownStatus} onPress={() => onFilters({ status: f === status ? "" : f })} styles={styles} />
         ))}
       </View>
-      {spaces ? <SpaceFilter spaces={spaces} value={only} onChange={setOnly} styles={styles} /> : null}
-      <TaskFilters space={asked} spaces={keys} mine={mine} onMine={setMine} label={label} onLabel={setLabel} styles={styles} />
+      {spaces ? <SpaceFilter spaces={spaces} value={only} onChange={(only) => onFilters({ only })} styles={styles} /> : null}
+      <TaskFilters space={asked} spaces={keys} mine={mine} onMine={(mine) => onFilters({ mine })} label={label} onLabel={(label) => onFilters({ label })} styles={styles} />
       <TextInput
         value={query}
         onChangeText={onQuery}
@@ -818,7 +868,7 @@ function TasksTab({ space, spaces, theme, styles, query, onQuery }: { space: str
           />
           </View>
           {/* A move is among all tasks of the priority: offered only while the list shows them all, in their order. */}
-          {RANKED.has(t.section) && !words && !mine && !label ? <RankButtons task={t.id} styles={styles} compact /> : null}
+          {RANKED.has(t.section) && t.section !== open && !words && !mine && !label ? <RankButtons task={t.id} styles={styles} compact /> : null}
           </View>
         </View>
       ))}
@@ -847,12 +897,10 @@ const SECTION_TITLE: Record<string, string> = {
 };
 
 /** Drafts to triage (04-ux.md, Triage the inbox): accept with a project, merge into a task, reject. */
-function InboxTab({ space, spaces, theme, styles, onImport, query, onQuery }: { space: string; spaces: Choices; theme: Theme; styles: Styles; onImport: () => void; query: string; onQuery: (query: string) => void }) {
+function InboxTab({ space, spaces, theme, styles, onImport, query, onQuery, filters, onFilters }: { space: string; spaces: Choices; theme: Theme; styles: Styles; onImport: () => void; query: string; onQuery: (query: string) => void; filters: ListFilters; onFilters: (change: Partial<ListFilters>) => void }) {
   const show = useShow();
   const read = useRpc(inboxListRpc);
-  const [mine, setMine] = useState(false);
-  const [label, setLabel] = useState("");
-  const [only, setOnly] = useState("");
+  const { only, mine, label } = filters;
   const asked = space || only;
   const keys = spaces?.map((s) => s.key) ?? [];
   const own = useSpaceOptions(space).data?.labels;
@@ -863,16 +911,27 @@ function InboxTab({ space, spaces, theme, styles, onImport, query, onQuery }: { 
     const timer = setTimeout(() => setWords(query.trim()), 300);
     return () => clearTimeout(timer);
   }, [query]);
-  const list = useQuery({
+  // A page at a time, as the Tasks tab reads.
+  const list = useInfiniteQuery({
     queryKey: ["dashboard", "inbox", asked, mine, label, words],
-    queryFn: () => read({ space: asked || undefined, mine: mine || undefined, label: label || undefined, query: words || undefined, limit: 50 }),
+    queryFn: ({ pageParam }) => read({ space: asked || undefined, mine: mine || undefined, label: label || undefined, query: words || undefined, limit: PAGE, offset: pageParam }),
+    initialPageParam: 0,
+    getNextPageParam: (last, pages) => {
+      const seen = pages.reduce((n, page) => n + page.items.length, 0);
+      return last.items.length === PAGE && seen < last.total ? seen : undefined;
+    },
     refetchInterval: REFRESH_MS,
   });
+  const pages = list.data?.pages ?? [];
+  const first = pages[0];
+  const items = pages.flatMap((page) => page.items).filter((item, i, all) => all.findIndex((o) => o.id === item.id) === i);
+  const total = first?.total ?? 0;
+  const error = pages.find((page) => page.error)?.error;
   const filtered = mine || Boolean(label) || Boolean(only) || /[\p{L}\p{N}]/u.test(words);
   const [dialog, setDialog] = useState<{ kind: "accept" | "merge" | "reject"; id: string; title: string } | undefined>();
   const close = () => setDialog(undefined);
   const [issues, setIssues] = useState(false);
-  const drafts = (list.data?.items ?? []).map((item) => ({ id: item.id, title: item.title }));
+  const drafts = items.map((item) => ({ id: item.id, title: item.title }));
   return (
     <ScrollView contentContainerStyle={[styles.content, { paddingTop: 12 }]}>
       <View style={[styles.row, { flexWrap: "wrap" }]}>
@@ -880,8 +939,8 @@ function InboxTab({ space, spaces, theme, styles, onImport, query, onQuery }: { 
         <Button label="Import from GitHub/GitLab…" ghost onPress={() => setIssues(true)} styles={styles} />
       </View>
       {issues ? <IssueImport space={space} spaces={spaces ?? []} open onClose={() => setIssues(false)} styles={styles} theme={theme} /> : null}
-      {spaces ? <SpaceFilter spaces={spaces} value={only} onChange={setOnly} styles={styles} /> : null}
-      <TaskFilters space={asked} spaces={keys} mine={mine} onMine={setMine} label={label} onLabel={setLabel} styles={styles} />
+      {spaces ? <SpaceFilter spaces={spaces} value={only} onChange={(only) => onFilters({ only })} styles={styles} /> : null}
+      <TaskFilters space={asked} spaces={keys} mine={mine} onMine={(mine) => onFilters({ mine })} label={label} onLabel={(label) => onFilters({ label })} styles={styles} />
       <TextInput
         value={query}
         onChangeText={onQuery}
@@ -890,12 +949,13 @@ function InboxTab({ space, spaces, theme, styles, onImport, query, onQuery }: { 
         accessibilityLabel="Filter the drafts"
         style={[styles.text, { borderWidth: 1, borderColor: theme.colors.border, borderRadius: 8, padding: 8 }]}
       />
-      {list.data?.error ? <Text style={styles.error}>{list.data.error}</Text> : null}
-      {list.data?.searched_for ? <Text style={styles.muted}>{`Nothing matched as typed; showing «${list.data.searched_for}», the other keyboard layout.`}</Text> : null}
-      {list.data?.partial ? <Text style={styles.muted}>No draft has every word; these have some of them.</Text> : null}
-      {list.data && list.data.total === 0 && !list.data.error ? <Text style={styles.muted}>{filtered ? "No drafts match these filters." : "The inbox is empty."}</Text> : null}
-      {list.data && list.data.total > list.data.items.length ? <Text style={styles.muted}>{`Showing ${list.data.items.length} of ${list.data.total}.`}</Text> : null}
-      {list.data?.items.map((item) => (
+      {list.isError ? <Text style={styles.error}>{`Could not read: ${String(list.error)}`}</Text> : null}
+      {error ? <Text style={styles.error}>{error}</Text> : null}
+      {first?.searched_for ? <Text style={styles.muted}>{`Nothing matched as typed; showing «${first.searched_for}», the other keyboard layout.`}</Text> : null}
+      {first?.partial ? <Text style={styles.muted}>No draft has every word; these have some of them.</Text> : null}
+      {first && total === 0 && !error ? <Text style={styles.muted}>{filtered ? "No drafts match these filters." : "The inbox is empty."}</Text> : null}
+      {total > items.length ? <Text style={styles.muted}>{`Showing ${items.length} of ${total}.`}</Text> : null}
+      {items.map((item) => (
         <View key={item.id} style={[styles.card, show.shows({ kind: "task", task: item.id }) ? styles.chipActive : null]}>
           <Pressable accessibilityRole="button" accessibilityLabel={`Open draft ${item.title}`} onPress={() => show.task(item.id, { title: item.title, list: drafts })} style={{ gap: 4 }}>
             <View style={styles.row}>
@@ -913,6 +973,9 @@ function InboxTab({ space, spaces, theme, styles, onImport, query, onQuery }: { 
           </View>
         </View>
       ))}
+      {list.hasNextPage ? (
+        <Button label={list.isFetchingNextPage ? "Loading…" : `Show more (${total - items.length} left)`} ghost disabled={list.isFetchingNextPage} onPress={() => void list.fetchNextPage()} styles={styles} />
+      ) : null}
       {dialog?.kind === "accept" ? <TaskFormFor task={dialog.id} accept onClose={close} styles={styles} theme={theme} /> : null}
       {/* A draft merges into a task of its own space. */}
       {dialog?.kind === "merge" ? <MergeDialog space={space || spaceOfId(dialog.id)} task={dialog.id} title={dialog.title} open onClose={close} styles={styles} theme={theme} /> : null}
@@ -925,13 +988,12 @@ function InboxTab({ space, spaces, theme, styles, onImport, query, onQuery }: { 
 }
 
 /** All spaces: each repository has its own ROADMAP.md, so the tab lists the spaces, each opening its own. */
-function SpacesRoadmaps({ spaces, theme, styles }: { spaces: { key: string; name: string }[]; theme: Theme; styles: Styles }) {
-  const openScreen = useOpen();
+function SpacesRoadmaps({ spaces, onSpace, theme, styles }: { spaces: { key: string; name: string }[]; onSpace: (space: string) => void; theme: Theme; styles: Styles }) {
   return (
     <ScrollView contentContainerStyle={[styles.content, { paddingTop: 12 }]}>
       <Text style={styles.muted}>Each space keeps its own roadmap in its plan repository.</Text>
       {spaces.map((s) => (
-        <ItemRow key={s.key} space={s.key} title={s.name} note="ROADMAP.md" onPress={() => openScreen("space", { space: s.key, tab: "roadmap" })} theme={theme} styles={styles} />
+        <ItemRow key={s.key} space={s.key} title={s.name} note="ROADMAP.md" onPress={() => onSpace(s.key)} theme={theme} styles={styles} />
       ))}
     </ScrollView>
   );

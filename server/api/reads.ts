@@ -356,7 +356,8 @@ export async function readBoard(ctx: ReadContext, input: RpcInput<typeof uiBoard
     const column = byColumn.get(input.archived ? "done" : taskSection(item.plan, item.task));
     if (!column) continue;
     column.total += 1;
-    if (column.tasks.length >= (column.column === "done" ? BOARD_DONE_LIMIT : BOARD_COLUMN_LIMIT)) continue;
+    const listed = column.column === "done" ? BOARD_DONE_LIMIT : BOARD_COLUMN_LIMIT;
+    if (column.tasks.length >= Math.max(listed, input.more?.[column.column] ?? 0)) continue;
     const merged = ctx.dashboard.merged.shown(item.plan, item.task);
     const live = liveNowOf(ctx.dashboard.runs, ctx.dashboard.follower, item.task);
     const shared = overlaps.get(item.task.id);
