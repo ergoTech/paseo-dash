@@ -58,14 +58,14 @@ function Link({ url, text, styles, theme }: { url: string; text: string; styles:
 }
 
 /** The card's PR/MRs in every repository: how many are merged, and each with its state and checks. */
-function CardPrs({ prs, styles, theme }: { prs: NonNullable<TaskView["prs"]>; styles: Styles; theme: Theme }) {
+function CardPrs({ prs, cached, styles, theme }: { prs: NonNullable<TaskView["prs"]>; cached: Set<string>; styles: Styles; theme: Theme }) {
   return (
     <View style={[styles.card, { gap: 2 }]}>
       <Text style={styles.text}>{`PR/MRs: ${prs.summary}`}</Text>
       {prs.list.map((pr) => (
         <View key={pr.url} style={[styles.row, { flexWrap: "wrap", gap: 6 }]}>
           <Link url={pr.url} text={pr.pr} styles={styles} theme={theme} />
-          <Text style={pr.checks === "failing" ? styles.error : styles.muted}>{[pr.state, pr.checks ? CHECKS[pr.checks] ?? pr.checks : ""].filter(Boolean).join(" · ")}</Text>
+          <Text style={pr.checks === "failing" ? styles.error : styles.muted}>{[pr.state, pr.checks ? CHECKS[pr.checks] ?? pr.checks : "", cached.has(pr.url) ? "cached, its repository is not read now" : ""].filter(Boolean).join(" · ")}</Text>
         </View>
       ))}
       {prs.more ? <Text style={styles.muted}>{`and ${prs.more} more`}</Text> : null}
@@ -119,7 +119,7 @@ export function ResultSection({ view: t, onCover, styles, theme }: { view: TaskV
       {reading ? <Text style={styles.muted}>Reading the evidence…</Text> : brief ? <DecisionSummary brief={brief} styles={styles} theme={theme} /> : null}
       {!t.pr && !t.prs ? <Text style={styles.muted}>No PR/MR is known for this run. Read the agent's last message above.</Text> : null}
       {r?.stale ? <Text style={[styles.muted, { color: theme.colors.statusWarning }]}>The PR/MRs could not be read afresh; Refresh to read them again.</Text> : null}
-      {t.prs ? <CardPrs prs={t.prs} styles={styles} theme={theme} /> : null}
+      {t.prs ? <CardPrs cached={new Set(r?.revisions?.filter((pr) => pr.cached).map((pr) => pr.url))} prs={t.prs} styles={styles} theme={theme} /> : null}
       {t.pr && !pr ? <Link url={t.pr.url} text={t.pr.text} styles={styles} theme={theme} /> : null}
       {pr ? (
         <View style={{ gap: 2 }}>

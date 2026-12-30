@@ -18,6 +18,8 @@ export interface AcceptancePrInput {
   sha: string;
   review: string;
   mergedAt: string;
+  /** Kept from an earlier reading: its repository is not read now, so nothing of it passes. */
+  cached?: boolean;
 }
 
 export interface AcceptanceInput {
@@ -45,7 +47,7 @@ export interface AcceptanceInput {
   /** ui.task-result as read; undefined while it is not read or the task has no PR/MR. */
   result?:
     | {
-        revisions?: { pr: string; url: string; sha: string; state: string; checks: string; review: string; merged_at: string }[] | undefined;
+        revisions?: { pr: string; url: string; sha: string; state: string; checks: string; review: string; merged_at: string; cached?: boolean | undefined }[] | undefined;
         no_checks_ok?: boolean | undefined;
         qa?: { expected: boolean; at: string } | undefined;
         unread?: string | undefined;
@@ -124,7 +126,7 @@ function prsOf(input: AcceptanceInput): AcceptancePrInput[] {
     const now = r?.state || state;
     // A closed PR/MR is no work of the card, whichever read names it.
     if (now === "closed") return;
-    out.push({ label, url, state: now, checks: r?.checks || checks, sha: r?.sha ?? "", review: r?.review ?? "", mergedAt: r?.merged_at ?? "" });
+    out.push({ label, url, state: now, checks: r?.checks || checks, sha: r?.sha ?? "", review: r?.review ?? "", mergedAt: r?.merged_at ?? "", ...(r?.cached ? { cached: true } : {}) });
   };
   for (const pr of input.prs?.list ?? []) add(pr.pr, pr.url, pr.state, pr.checks);
   if (input.pr) add(read.get(input.pr.url)?.pr || input.pr.text, input.pr.url, "", "");
@@ -135,7 +137,7 @@ function prsOf(input: AcceptanceInput): AcceptancePrInput[] {
 
 /** Whether something made at `sha` is still about the revisions under review; undefined when it cannot be told. */
 function current(sha: string, prs: AcceptancePrInput[]): boolean | undefined {
-  const heads = prs.map((pr) => pr.sha).filter(Boolean);
+  const heads = prs.filter((pr) => !pr.cached).map((pr) => pr.sha).filter(Boolean);
   if (!sha || !heads.length) return undefined;
   if (heads.includes(sha)) return true;
   // A head not read may be the one.
@@ -151,7 +153,7 @@ function atRevision(sha: string, prs: AcceptancePrInput[], stale: boolean): { te
   const is = current(sha, prs);
   if (is === false) return { text: `at ${short(sha)}, which is no PR/MR's current revision (superseded, or not pushed)`, superseded: true };
   if (!is) return { text: `at ${short(sha)}; the current revision is not read`, superseded: false };
-  const of = prs.filter((pr) => pr.sha === sha).map((pr) => pr.label);
+  const of = prs.filter((pr) => !pr.cached && pr.sha === sha).map((pr) => pr.label);
   return { text: `at ${short(sha)}, the current revision of ${of.join(", ")}${prs.length > of.length ? " (says nothing of the other PR/MRs)" : ""}`, superseded: false };
 }
 
@@ -174,6 +176,10 @@ function worst(tones: Tone[]): Tone {
 }
 
 const FORGE = "the forge, read for this screen";
+const forgeSource = (prs: AcceptancePrInput[]) => (prs.some((pr) => pr.cached) ? `${FORGE}; cached entries are an earlier reading` : FORGE);
+/** A cached entry proves nothing; a failure it recorded stays in view. */
+const asOf = (pr: AcceptancePrInput, tone: Tone): Tone => (pr.cached && (tone === "ok" || tone === "info") ? "unknown" : tone);
+const cachedMark = (pr: AcceptancePrInput) => (pr.cached ? " (cached, its repository is not read now)" : "");
 
 function agentOf(input: AcceptanceInput, prs: AcceptancePrInput[]): Evidence {
   const name = "Agent";
@@ -199,18 +205,18 @@ function checksOf(input: AcceptanceInput, prs: AcceptancePrInput[]): Evidence {
     if (step.state === "none") return { name, tone: "unknown", text: "no checks ran: nothing says the tests pass", source: "this Mac's last reading of the forge" };
     return { name, tone: CHECK_TONE[step.state] ?? "unknown", text: step.fact || step.state, source: "this Mac's last reading of the forge; its revision is not recorded" };
   }
-  const tones = prs.map((pr): Tone => (pr.checks === "none" ? (allowed ? "info" : "unknown") : (CHECK_TONE[pr.checks] ?? "unknown")));
+  const tones = prs.map((pr) => asOf(pr, pr.checks === "none" ? (allowed ? "info" : "unknown") : (CHECK_TONE[pr.checks] ?? "unknown")));
   const text = prs
-    .map((pr) => `${pr.label} ${pr.checks === "none" ? (allowed ? "no checks ran (this project's rule accepts that; CI verified nothing)" : "no checks ran: nothing says the tests pass") : pr.checks ? `checks ${pr.checks}` : "checks not read"}${pr.sha ? ` at ${short(pr.sha)}` : ""}`)
+    .map((pr) => `${pr.label} ${pr.checks === "none" ? (allowed ? "no checks ran (this project's rule accepts that; CI verified nothing)" : "no checks ran: nothing says the tests pass") : pr.checks ? `checks ${pr.checks}` : "checks not read"}${pr.sha ? ` at ${short(pr.sha)}` : ""}${cachedMark(pr)}`)
     .join("; ");
-  return { name, tone: worst(tones), text, source: FORGE };
+  return { name, tone: worst(tones), text, source: forgeSource(prs) };
 }
 
 function reviewOf(prs: AcceptancePrInput[]): Evidence {
   const name = "Review";
   if (!prs.length) return { name, tone: "unknown", text: "no PR/MR to review", source: "none" };
-  const tones = prs.map((pr): Tone => (pr.review === "approved" ? "ok" : pr.review === "changes requested" ? "bad" : "unknown"));
-  return { name, tone: worst(tones), text: prs.map((pr) => `${pr.label} ${pr.review || "no review decision read"}`).join("; "), source: FORGE };
+  const tones = prs.map((pr) => asOf(pr, pr.review === "approved" ? "ok" : pr.review === "changes requested" ? "bad" : "unknown"));
+  return { name, tone: worst(tones), text: prs.map((pr) => `${pr.label} ${pr.review || "no review decision read"}${cachedMark(pr)}`).join("; "), source: forgeSource(prs) };
 }
 
 /** PR/MRs of the card closed without a merge: part of the work may be missing (the closing rule holds it too). */
@@ -230,9 +236,9 @@ function mergeOf(input: AcceptanceInput, prs: AcceptancePrInput[], note: string)
   const dropped = closed.length ? `; closed without a merge: ${closed.join(", ")}` : "";
   if (!prs.length) return { name, tone: "unknown", text: `no PR/MR is known for this card${dropped}${note ? `; ${note}` : ""}`, source: "none" };
   const merged = prs.filter((pr) => pr.state === "merged").length;
-  const text = `${merged} of ${prs.length} merged: ${prs.map((pr) => `${pr.label} ${pr.state || "state not read"}`).join("; ")}${dropped}${note ? `; ${note}` : ""}`;
-  const tone: Tone = note || closed.length || prs.some((pr) => !pr.state) ? "unknown" : merged === prs.length ? "ok" : "wait";
-  return { name, tone, text, source: input.result?.revisions ? FORGE : "the plan and this Mac's last reading" };
+  const text = `${merged} of ${prs.length} merged: ${prs.map((pr) => `${pr.label} ${pr.state || "state not read"}${cachedMark(pr)}`).join("; ")}${dropped}${note ? `; ${note}` : ""}`;
+  const tone: Tone = note || closed.length || prs.some((pr) => !pr.state || pr.cached) ? "unknown" : merged === prs.length ? "ok" : "wait";
+  return { name, tone, text, source: input.result?.revisions ? forgeSource(prs) : "the plan and this Mac's last reading" };
 }
 
 const UNSETTLED_BAD = ["failed", "blocked", "skipped"];
@@ -255,7 +261,7 @@ function qaOf(input: AcceptanceInput, prs: AcceptancePrInput[]): Evidence {
     const later = prs.find((pr) => Date.parse(pr.mergedAt) > at);
     if (later) return { name, tone: "unknown", text: `${text}; stale: recorded before ${later.label} merged`, source };
     // A cached reading may not show a merge made since the result was recorded.
-    if (prs.length && staleForge(input)) return { name, tone: "unknown", text: `${text}; stale: a later merge may not be read`, source };
+    if (prs.length && (staleForge(input) || prs.some((pr) => pr.cached))) return { name, tone: "unknown", text: `${text}; stale: a later merge may not be read`, source };
     return { name, tone: pending.length ? "unknown" : "ok", text, source };
   }
   return { name, tone: expected === false ? "info" : "wait", text: expected === false ? `no QA is recorded for this card (${step.fact})` : text, source };
@@ -311,7 +317,7 @@ export function acceptanceBrief(input: AcceptanceInput): AcceptanceBrief {
   const lost = Boolean(input.deliveryExpected && (!delivery || input.deliveryStale));
   const delivered = [qa, ...builds, publicationOf(read)].map((e): Evidence => {
     // A build was compared with the merges that were known; a cached reading may miss one.
-    if (!lost && stale && prs.length && e.tone === "ok" && e.name.startsWith("Build")) return { ...e, tone: "unknown", text: `${e.text}; stale: a later merge may not be read` };
+    if (!lost && (stale || prs.some((pr) => pr.cached)) && prs.length && e.tone === "ok" && e.name.startsWith("Build")) return { ...e, tone: "unknown", text: `${e.text}; stale: a later merge may not be read` };
     if (!lost) return e;
     if (!delivery) return { name: e.name, tone: "unknown", text: "unknown: the delivery facts could not be read", source: "none" };
     return e.tone === "ok" || e.tone === "info" ? { ...e, tone: "unknown", text: `${e.text}; stale: the latest delivery read failed` } : e;
@@ -342,7 +348,7 @@ export function acceptanceBrief(input: AcceptanceInput): AcceptanceBrief {
   }
   const revision = prs
     .filter((pr) => pr.sha)
-    .map((pr) => `${pr.label} at ${short(pr.sha)}${stale ? " (cached)" : ""}`)
+    .map((pr) => `${pr.label} at ${short(pr.sha)}${stale || pr.cached ? " (cached)" : ""}`)
     .join(", ")
     .slice(0, 400);
   return { verdict, criteria, evidence, prs, prsNote, revision, next, screenshots: screenshots.slice(0, SCREENSHOTS_SHOWN) };

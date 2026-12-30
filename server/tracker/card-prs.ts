@@ -50,6 +50,13 @@ export interface CardPrReading {
   blind: string[];
   /** What is not read and shows no work of the card: said, and holds nothing. */
   notes: string[];
+  /**
+   * URLs of entries kept from an earlier reading because their repository is not looked at now. For
+   * what the result and acceptance reads show only: closing and reconciling do not read it.
+   */
+  cached?: string[];
+  /** The `unread` sentences that are about one PR/MR's own page, by its `prKey`. */
+  failed?: Record<string, string>;
 }
 
 export const isOpenPr = (pr: Pick<CardPr, "state">): boolean => pr.state === "open" || pr.state === "draft";
@@ -264,6 +271,20 @@ export class CardPrTracker {
     return Boolean(task.run_id) || Boolean(this.options.also?.(space, task));
   }
 
+  /**
+   * Whether the card may have a PR/MR beside the one at `url`, for a reading that is late to be worth
+   * saying: another repository in the space, a sub-agent's checkout, or another PR/MR named or read.
+   */
+  reaches(space: SpaceEntry, task: Task, url: string): boolean {
+    const run = this.run(task);
+    const known = [task.run_pr, run?.reportedPr, ...task.links.filter((link) => PR_LIKE.test(link)), ...(this.latest(space, task)?.prs ?? run?.cardPrs ?? []).map((pr) => pr.url)];
+    return (
+      Object.keys(space.sync.plan.space?.projects ?? {}).length > 1 ||
+      Boolean(run?.subCheckouts?.length) ||
+      known.some((other) => Boolean(other) && prKey(prPage(other!)) !== prKey(url))
+    );
+  }
+
   /** Every open card it wants, one at a time. */
   async pass(): Promise<void> {
     if (this.passing || this.stopped || this.options.ready?.() === false) return;
@@ -370,7 +391,7 @@ export class CardPrTracker {
       .then((reading) => {
         if (!reading || this.stopped) return undefined;
         this.readings.set(id, reading);
-        const shown = JSON.stringify([reading.prs.map((pr) => [pr.url, pr.state, pr.checks?.state]), reading.unread, reading.blind]);
+        const shown = JSON.stringify([reading.prs.map((pr) => [pr.url, pr.state, pr.checks?.state]), reading.unread, reading.blind, reading.cached]);
         if (this.shown.get(id) !== shown) {
           this.shown.set(id, shown);
           this.revision += 1;
@@ -703,6 +724,7 @@ export class CardPrTracker {
     const [only] = ordered;
     const listOnly = ordered.length === 1 && Boolean(only!.repo.home && only!.listed && only!.ways.some((way) => way !== "sub_agent"));
     const prs: CardPr[] = [];
+    const failed: Record<string, string> = {};
     await Promise.all(
       ordered.slice(0, PRS_MAX).map(async ({ repo, url, listed, ways, previous: last }) => {
         const label = listed?.label ?? last?.label ?? url.replace(/^.*\/(\d+)\/?$/, (_m, n: string) => `${forgeOf(repo.remote) === "github" ? "#" : "!"}${n}`);
@@ -757,11 +779,12 @@ export class CardPrTracker {
           // An open one stays open whatever its page says; anything else is not known.
           if (listed?.state === "open") prs.push(asListed(listed));
           else if (last) prs.push(last);
-          if (listed?.state !== "open") gaps.unread.push(`${repo.path}${label} could not be read: ${cut(why, 120)}`);
+          if (listed?.state !== "open") gaps.unread.push((failed[prKey(url)] = `${repo.path}${label} could not be read: ${cut(why, 120)}`));
         }
       }),
     );
-    prs.push(...kept.filter((pr) => !prs.some((read) => read.url === pr.url)));
+    const cached = kept.filter((pr) => !prs.some((read) => read.url === pr.url));
+    prs.push(...cached);
     const all = inOrder(prs);
     if (run) {
       const remembered = all.filter((pr) => pr.state !== "closed");
@@ -770,6 +793,6 @@ export class CardPrTracker {
         this.options.runs()?.save();
       }
     }
-    return { run: task.run_id ?? "", key, at, prs: all, unread: gaps.unread.sort(), blind: gaps.blind.sort(), notes: gaps.notes.sort() };
+    return { run: task.run_id ?? "", key, at, prs: all, unread: gaps.unread.sort(), blind: gaps.blind.sort(), notes: gaps.notes.sort(), ...(cached.length ? { cached: cached.map((pr) => pr.url).sort() } : {}), ...(Object.keys(failed).length ? { failed } : {}) };
   }
 }

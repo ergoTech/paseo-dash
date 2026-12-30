@@ -7,7 +7,7 @@ import { releaseCheck } from "./api/reads.ts";
 import { resolveEntity, resolveTaskForRead } from "./api/resolve.ts";
 import { continueTask, ownerError, type WriteContext } from "./api/writes.ts";
 import type { PaseoApi } from "./paseo.ts";
-import { type CommandRunner, forgeOf, systemCommand } from "./tracker/forge.ts";
+import { type CommandRunner, forgeOf, prKey, systemCommand } from "./tracker/forge.ts";
 import { prDetails } from "./tracker/details.ts";
 import { stoppedReading } from "./reconcile/stopped.ts";
 import { cardPrsView, partialText } from "./tracker/card-prs.ts";
@@ -31,6 +31,36 @@ const GONE_WAIT_MS = 12_000;
 /** How long it waits, beside that, for the card's PR/MRs across repositories. */
 const SPREAD_WAIT_MS = 12_000;
 
+/** Cached entries a caveat names; the rest are counted. */
+const CACHED_NAMED = 3;
+/** As long as `cardPrs.unread` gets: the caveat comes first, so a cut keeps it. */
+const UNREAD_MAX = 200;
+
+/**
+ * The card's PR/MRs as God Mode reads them, in the fields it has: what is not confirmed is said in the
+ * summary and `unread`, the checks of an entry that was not read now are marked cached, and the run's
+ * own PR/MR shows what was just read.
+ */
+function spokenPrs({ result, caveat, old, own }: ReadResult): TaskResult["prs"] {
+  const view = result.prs;
+  if (!caveat) return view;
+  // A gap the caveat is made of is what `unread` of the view starts with too, with the count of the rest.
+  const more = view?.unread;
+  return {
+    ...(view ?? { merged: 0, total: 0, list: [] }),
+    ...(view
+      ? {
+          list: view.list.map((row) => {
+            if (own && prKey(row.url) === prKey(own.url)) return { ...row, state: own.state, checks: own.checks };
+            return old.has(row.url) && row.checks ? { ...row, checks: `${row.checks} (cached)` } : row;
+          }),
+        }
+      : {}),
+    summary: view ? `${view.summary}, not confirmed` : "other PR/MRs not confirmed",
+    unread: cut(more?.startsWith(caveat) ? more : [caveat, more].filter(Boolean).join("; "), UNREAD_MAX),
+  };
+}
+
 /** The run's own PR/MR: the tracker's view of the live run, else the run's recorded one. */
 function runUrl(ctx: WriteContext, task: Task): string {
   const seen = ctx.dashboard.prs.seen.get(task.id);
@@ -51,19 +81,28 @@ interface ReadResult {
   /** The forge of the task's project, when it has a checkout here to ask. */
   forge?: "github" | "gitlab";
   result: TaskResult;
+  /** Why the card's PR/MRs beside the run's own are not confirmed as they are now; "" when they are. */
+  caveat: string;
+  /** The URLs of the entries kept from an earlier reading. */
+  old: Set<string>;
+  /** The run's own PR/MR, when the forge answered for it now. */
+  own?: NonNullable<TaskResult["revisions"]>[number];
 }
 
 async function readResult(ctx: WriteContext, asked: string, run: CommandRunner): Promise<ReadResult> {
   const readAt = (ctx.now ?? (() => new Date()))().toISOString();
   const answer = (fields: Partial<TaskResult>): TaskResult => ({ pr: null, changes: null, checks: null, review: "", read_at: readAt, error: "", ...fields });
   const owner = ownerError(ctx);
-  if (owner) return { result: answer({ error: owner }) };
+  const refused = (error: string): ReadResult => ({ result: answer({ error }), caveat: "", old: new Set() });
+  if (owner) return refused(owner);
   // A read that only shows: a vague name may still find the one task search points to.
   const { found } = resolveTaskForRead([...ctx.dashboard.spaces.values()], asked);
-  if (!found.ok) return { result: answer({ error: found.error }) };
+  if (!found.ok) return refused(found.error);
   const { entity: task, space } = found.value;
   const spreading = ctx.dashboard.cards.within(space, task, SPREAD_WAIT_MS);
   let own: NonNullable<TaskResult["revisions"]>[number] | undefined;
+  let caveat = "";
+  let old = new Set<string>();
   /** The card's PR/MRs of every repository go with every answer about the task, its own unread or not. */
   const all = async (fields: Partial<TaskResult>) => {
     await spreading;
@@ -71,13 +110,36 @@ async function readResult(ctx: WriteContext, asked: string, run: CommandRunner):
     // Past the wait `latest` is an older reading, and one the forge did not fully answer (`unread`)
     // keeps entries from earlier ones: shown, never as current. `blind` gaps are permanent and said by
     // `unread` below, not by this.
-    const stale = ctx.dashboard.cards.wants(space, task) && (!ctx.dashboard.cards.fresh(space, task) || Boolean(reading?.unread.length));
+    const wants = ctx.dashboard.cards.wants(space, task);
+    const late = wants && !ctx.dashboard.cards.fresh(space, task);
+    const stale = late || (wants && Boolean(reading?.unread.length));
     const prs = cardPrsView(reading);
     const revisions = new Map<string, NonNullable<TaskResult["revisions"]>[number]>(
-      (reading?.prs ?? []).map((pr) => [pr.url, { pr: pr.name, url: pr.url, sha: pr.headSha, state: pr.state, checks: pr.checks?.state ?? "", review: pr.review, merged_at: pr.mergedAt }]),
+      (reading?.prs ?? []).map((pr) => [
+        pr.url,
+        { pr: pr.name, url: pr.url, sha: pr.headSha, state: pr.state, checks: pr.checks?.state ?? "", review: pr.review, merged_at: pr.mergedAt, ...(reading!.cached?.includes(pr.url) ? { cached: true } : {}) },
+      ]),
     );
     // The PR/MR just read is newer than the card's cached reading of it.
     if (own) revisions.set(own.url, own);
+    // God Mode is warned only about what lies beside the PR/MR just read here: that one is current
+    // whatever became of the others, also when the card's own reading could not read it.
+    const beside = (url: string) => !own || prKey(url) !== prKey(own.url);
+    // Also when it could not be read: that is said of it already, it is no "other" one.
+    const primary = own?.url ?? resultUrl(ctx, task);
+    const missed = late && ctx.dashboard.cards.reaches(space, task, primary);
+    const others = [...revisions.values()].filter((r) => beside(r.url));
+    const kept = others.filter((r) => r.cached);
+    const ownGap = reading?.failed?.[prKey(primary)];
+    old = new Set(others.filter((r) => missed || r.cached || reading?.failed?.[prKey(r.url)]).map((r) => r.url));
+    caveat =
+      [
+        missed ? "the card's other PR/MRs were not read afresh" : "",
+        kept.length ? `cached, repository not read now: ${kept.slice(0, CACHED_NAMED).map((r) => r.pr).join(", ")}${kept.length > CACHED_NAMED ? ` and ${kept.length - CACHED_NAMED} more` : ""}` : "",
+      ]
+        .filter(Boolean)
+        .join("; ") ||
+      cut(reading?.unread.find((gap) => gap !== ownGap) ?? reading?.blind[0] ?? "", UNREAD_MAX);
     return answer({
       ...fields,
       ...(prs ? { prs } : {}),
@@ -91,21 +153,26 @@ async function readResult(ctx: WriteContext, asked: string, run: CommandRunner):
   // A card whose agent is gone may not have been read yet: ask before saying there is no PR/MR.
   if (!resultUrl(ctx, task) && ctx.dashboard.reconciler.stoppedHold(space, task, ctx.host ?? localHost())) await ctx.dashboard.reconciler.readNow(space, task, GONE_WAIT_MS);
   const url = resultUrl(ctx, task);
-  if (!url) return { task, result: await all({}) };
+  /** `all` first: it sets the caveat. */
+  const read = async (fields: Partial<TaskResult>, forge?: "github" | "gitlab"): Promise<ReadResult> => {
+    const result = await all(fields);
+    return { task, ...(forge ? { forge } : {}), result, caveat, old, ...(own ? { own } : {}) };
+  };
+  if (!url) return read({});
   const project = task.project ? space.sync.plan.space?.projects[task.project] : undefined;
   const projectId = task.project ? space.record.mapping[task.project] : undefined;
   const root = projectId ? ctx.dashboard.projectRoots.get(projectId) : undefined;
   const link = { url, label: "", title: "", state: "", base: "", head: "" };
-  if (!project || !root) return { task, result: await all({ pr: link, error: `Project ${task.project ?? "(none)"} has no checkout on this Mac, so its forge cannot be asked; open the link instead.` }) };
+  if (!project || !root) return read({ pr: link, error: `Project ${task.project ?? "(none)"} has no checkout on this Mac, so its forge cannot be asked; open the link instead.` });
   const forge = forgeOf(project.remote);
   try {
     const details = await prDetails(root, project.remote, url, run);
     const { changes, checks, review, merge: _merge, merged_at: _at, merge_sha: _sha, head_sha: _head, created_at: _created, fork: _fork, verified: _verified, ...pr } = details;
     const state = checks ? (checks.state === "passing" && !_verified ? "none" : checks.state) : "";
     own = { pr: pr.label, url: pr.url, sha: _head, state: pr.state, checks: state, review, merged_at: _at };
-    return { task, forge, result: await all({ pr, changes, checks, review }) };
+    return read({ pr, changes, checks, review }, forge);
   } catch (error) {
-    return { task, forge, result: await all({ pr: link, error: String((error as Error)?.message ?? error) }) };
+    return read({ pr: link, error: String((error as Error)?.message ?? error) }, forge);
   }
 }
 
@@ -122,8 +189,10 @@ const CHECK_NAME_MAX = 100;
  * not its fields.
  */
 export async function taskChecks(ctx: WriteContext, input: RpcInput<typeof tasksResultRpc>, run: CommandRunner = systemCommand): Promise<TaskChecks> {
-  const { task, forge, result } = await readResult(ctx, input.task, run);
+  const answered = await readResult(ctx, input.task, run);
+  const { task, forge, result } = answered;
   const { pr, checks } = result;
+  const prs = spokenPrs(answered);
   const url = pr?.url ?? "";
   const checksUrl = checks?.url || (forge === "github" && pr?.label ? `${url.replace(/\/+$/, "")}/checks` : "");
   return {
@@ -141,7 +210,7 @@ export async function taskChecks(ctx: WriteContext, input: RpcInput<typeof tasks
     checks_url: checksUrl,
     pr_title: pr?.title ?? "",
     read_at: result.read_at,
-    ...(result.prs ? { prs: result.prs } : {}),
+    ...(prs ? { prs } : {}),
     error: result.error && url && !result.error.includes(url) ? `${result.error.replace(/[.\s]*$/, ".")} Link: ${url}` : result.error,
   };
 }
@@ -191,7 +260,7 @@ export async function acceptCheck(ctx: WriteContext, input: RpcInput<typeof acce
   const read = await readResult(ctx, task.id, run);
   // Accepting a card with part of its PR/MRs still open is said before it is confirmed.
   const partial = partialText(ctx.dashboard.cardPrsOf(task));
-  return { ...held, result: [resultLine(read), partial].filter(Boolean).join("; "), agent, error: "" };
+  return { ...held, result: [resultLine(read), partial, read.caveat && `not confirmed: ${read.caveat}`].filter(Boolean).join("; "), agent, error: "" };
 }
 
 /**
