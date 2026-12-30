@@ -1071,6 +1071,24 @@ an answer ([06-god-mode.md](06-god-mode.md#task-events-and-chatgpt) has what rea
   a local path or an SSH alias without a dot gives none. Paseo 0.13 has no URL that opens a plugin
   screen.
 
+## Notifications
+
+`server/notifications.ts`, `plugin-data/dashboard/notifications.json` (0600, this machine's opt-in,
+off by default). `server.notifications` exists from Paseo 0.18 and the plugin supports 0.13, so it is
+feature-detected; the SDK pinned for typechecking has no type for it.
+
+- The source is the Decisions view's read, every 30 s, in the daemon: no client or sidebar is needed.
+- One per signature (decision key, run, since, reason), sent once two passes saw it. A wait for an
+  answer leaves the reason out (its message is read later), as does unpushed sync (its count moves).
+- For 6 minutes after a start (forge readings are in memory only) just permissions, questions and
+  failed agents are sent; the rest that shows up then is recorded silently.
+- Switching on records what waits without sending. A backlog is three and one summary.
+- `sent`, `deduplicated` and `suppressed` are final; `rate_limited` and a thrown send are tried again.
+  `sent` means the daemon accepted it, not that a device showed it.
+- The text is fixed words and the task's id. The tap target is declarative (`open`): the agent for a
+  chat decision, else the task screen, else Decisions.
+- It reads no event and marks none.
+
 ## Forge issue import
 
 - Inbox → "Import from GitHub/GitLab…": pick a project, optionally a forge label or milestone, list
