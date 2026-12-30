@@ -127,8 +127,23 @@ export const needItem = z.object({
   gone: z.object({ evidence: z.enum(GONE_EVIDENCE), record: z.boolean() }).optional(),
 });
 
+/**
+ * A hold its agent left behind (server/gone.ts `isAbandoned`): what tasks.release-many needs to release
+ * it, and what a person should know before doing so.
+ */
+export const abandonedItem = needItem.extend({
+  /** The hold's revision, as tasks.holds says it. */
+  revision: z.string(),
+  /** Work of the card is merged: it is not to be started again. */
+  merged: z.boolean(),
+  /** Acceptance lines not ticked. */
+  open_lines: z.number().int(),
+});
+
 export const overviewOutput = z.object({
   needs_you: z.array(needItem),
+  /** Runs whose chat is archived or gone and that ask nothing: apart from needs_you and its count. */
+  abandoned: z.array(abandonedItem),
   /** What others do next, QA's first. */
   queue: z.array(needItem.extend({ by: z.enum(QUEUE_ACTORS), who: z.string() })),
   running: z.array(
@@ -153,6 +168,7 @@ export const overviewOutput = z.object({
   review: z.array(z.object({ task: z.string(), title: z.string(), pr: z.string(), since: z.string() })),
   counts: z.object({
     needs_you: z.number().int(),
+    abandoned: z.number().int(),
     /** The queue's totals; `ci` holds the deploys too. */
     qa: z.number().int(),
     ci: z.number().int(),
@@ -201,7 +217,7 @@ export const overviewRpc = defineRpc({
 /** A list's extent a person asked for on the Live tab. */
 const extent = z.number().int().min(1).max(EXTENT_MAX).optional();
 
-export const liveExtents = z.object({ needs_you: extent, queue: extent, running: extent, review: extent });
+export const liveExtents = z.object({ needs_you: extent, abandoned: extent, queue: extent, running: extent, review: extent });
 export type LiveExtents = z.output<typeof liveExtents>;
 
 /** How many of each list the Live tab shows before a person asks for more. */

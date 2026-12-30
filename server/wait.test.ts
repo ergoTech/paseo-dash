@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { writeGoneSettings } from "./gone.ts";
 import { getTask } from "./api/reads.ts";
 import { setup } from "./api/testing.ts";
 import { startTask, updateTask } from "./api/writes.ts";
@@ -143,6 +144,7 @@ test("a turn that ends while a sub-agent works makes no unread event", async () 
 
 test("a stopped run says its PR/MR, handoff and open acceptance; a lost record is said apart from an ended run", async () => {
   const s = await setup();
+  writeGoneSettings(s.dashboard, { mode: "shadow" });
   try {
     const { run, task } = await running(s);
     s.dashboard.runs!.setActivity(run, "stopped", new Date().toISOString());

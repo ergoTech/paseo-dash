@@ -18,6 +18,7 @@ import { liveState, syncedAt, syncProblems } from "./live-state.ts";
 import { Button, Chip, FoldSection, ItemRow, LineBadge, LiveStrip, Mark, REFRESH_MS, Section, SpaceTag, type Styles, Tabs, Toggle, useStyles } from "./common.tsx";
 import { GLYPH_CHAR } from "./glyphs.ts";
 import { glyphStrip, MetroLegend, MetroView } from "./metro.tsx";
+import { AbandonedSection } from "./abandoned.tsx";
 import { MergeDialog, StatusDialog } from "./actions.tsx";
 import { FeatureForm, ReleaseForm, TaskForm, TaskFormFor } from "./forms.tsx";
 import { ago, ChatLinks, type NeedsItem, NEEDS_GLYPH, needLabel, ReplyInput, useReply } from "./needs.tsx";
@@ -570,6 +571,7 @@ function LiveTab({ space, spaces, theme, styles, navigation, only, onOnly, more:
     ...(data?.queue ?? []).map((n) => ({ id: n.task, title: n.title })),
     ...(data?.running ?? []).map((r) => ({ id: r.task, title: r.title })),
     ...(data?.review ?? []).map((r) => ({ id: r.task, title: r.title })),
+    ...(data?.abandoned ?? []).map((n) => ({ id: n.task, title: n.title })),
   ];
   const list = board.filter((t, i) => board.findIndex((o) => o.id === t.id) === i);
   const shows = (task: string) => show.shows({ kind: "task", task });
@@ -645,7 +647,7 @@ function LiveTab({ space, spaces, theme, styles, navigation, only, onOnly, more:
         inReview={data?.review ?? []}
         total={data?.counts.review}
         onMore={() => showMore("review", data?.review.length ?? 0)}
-        listedAbove={new Set((data?.needs_you ?? []).flatMap((n) => (n.task ? [n.task] : [])))}
+        listedAbove={new Set([...(data?.needs_you ?? []), ...(data?.abandoned ?? [])].flatMap((n) => (n.task ? [n.task] : [])))}
         tag={tag}
         mark={markOf}
         asOf={stale}
@@ -691,6 +693,17 @@ function LiveTab({ space, spaces, theme, styles, navigation, only, onOnly, more:
         })}
         {data && QUEUES.every(({ count }) => !data.counts[count]) ? <Text style={styles.muted}>{stale ? `Nobody else had a step to take at ${stale}.` : "Nobody else has a step to take."}</Text> : null}
       </FoldSection>
+      <AbandonedSection
+        key={`abandoned:${asked ?? ""}`}
+        items={data?.abandoned ?? []}
+        total={data?.counts.abandoned ?? 0}
+        more={more("abandoned", data?.abandoned.length ?? 0, data?.abandoned.length ?? 0, data?.counts.abandoned)}
+        spaces={Boolean(spaces)}
+        onOpen={openTask}
+        navigation={navigation}
+        theme={theme}
+        styles={styles}
+      />
       <StartCandidatesSection space={asked} styles={styles} theme={theme} />
       <ManagedQueueSection key={asked ?? ""} space={asked} styles={styles} theme={theme} />
       <AutopilotSection styles={styles} theme={theme} />

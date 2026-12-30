@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { writeGoneSettings } from "../gone.ts";
 import { join } from "node:path";
 import { reconcile } from "../api/reconcile.ts";
 import { getTask, getTaskWithRuns, readBoard } from "../api/reads.ts";
@@ -129,6 +130,7 @@ test("a sub-agent's PR in another repository is the card's, also after Paseo for
 
 test("a partly merged card whose agent is gone: every read counts all its PR/MRs and none says nothing is merged", async () => {
   const s = await world();
+  writeGoneSettings(s.dashboard, { mode: "shadow" });
   try {
     const run = await running(s);
     four(s, run);
@@ -183,6 +185,7 @@ test("a partly merged card whose agent is gone: every read counts all its PR/MRs
 
 test("another repository's merged PR with the card's id beside the own draft: delivery names both", async () => {
   const s = await world();
+  writeGoneSettings(s.dashboard, { mode: "shadow" });
   try {
     const run = await running(s);
     await s.sync().record([{ op_id: "op-review", kind: "transition", id: ID, to: "review", run_id: run.run_id, run_pr: PR_URL(33), at: new Date().toISOString() }]).outcomes;

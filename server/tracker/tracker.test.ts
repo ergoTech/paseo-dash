@@ -38,6 +38,7 @@ async function started(extra: Parameters<typeof setup>[0] = {}, options: Paramet
 
 test("lifecycle hooks move this machine's run between working, needs input, waiting, failed and stopped", async () => {
   const t = await started();
+    writeGoneSettings(t.s.dashboard, { mode: "shadow" });
   try {
     await t.hooks.fire("agent.permission_requested", t.event({ request: { id: "q1", name: "Bash", kind: "tool", title: "Run npm test -- totp" } }));
     assert.deepEqual([t.run.activity, t.run.waitingFor], ["needs_input", "Run npm test -- totp"]);
@@ -238,6 +239,7 @@ test("a run the plan no longer holds is not reconciled", async () => {
 
 test("needs you: one item per task, most urgent kind first, and a space's changes that cannot be pushed", async () => {
   const t = await started();
+    writeGoneSettings(t.s.dashboard, { mode: "shadow" });
   try {
     const kinds = () => readOverview(t.s.dashboard, {}).needs_you.map((n) => [n.kind, n.task, n.why]);
     const run = t.run;
@@ -511,6 +513,7 @@ test("a review row says the forge could not be read, until a check reads it agai
     return { code: 0, stdout: args[1] === "list" ? JSON.stringify([found]) : JSON.stringify(found) };
   });
   const t = await started({}, { forge });
+    writeGoneSettings(t.s.dashboard, { mode: "shadow" });
   try {
     branch = (t.s.task("TST-FX001") as Task).run_branch!;
     const pass = () => t.s.dashboard.prs.check({ sync: t.s.sync(), mapping: t.s.dashboard.spaces.get("TST")!.record.mapping }, t.s.task("TST-FX001") as Task);
