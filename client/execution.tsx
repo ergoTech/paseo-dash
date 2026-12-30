@@ -19,7 +19,10 @@ import { useAutopilot, useSetAutopilot } from "./queue.tsx";
 type Theme = PluginScreenProps["theme"];
 type Choices = { key: string; name: string }[] | undefined;
 
-export function ExecutionView({ space, spaces, theme, styles, onView }: {
+export function ExecutionView({ only, onOnly, space, spaces, theme, styles, onView }: {
+  /** The all-spaces space filter, kept by the space screen. */
+  only: string;
+  onOnly: (space: string) => void;
   space: string;
   spaces: Choices;
   theme: Theme;
@@ -27,7 +30,6 @@ export function ExecutionView({ space, spaces, theme, styles, onView }: {
   onView: (tab: SpaceTab) => void;
 }) {
   const show = useShow();
-  const [only, setOnly] = useState("");
   const asked = space || only;
   const query = useAutopilot();
   const state = liveState(query, useReachable());
@@ -62,7 +64,7 @@ export function ExecutionView({ space, spaces, theme, styles, onView }: {
     ));
   return (
     <ScrollView contentContainerStyle={[styles.content, { paddingTop: 12 }]}>
-      {spaces ? <SpaceFilter spaces={spaces} value={only} onChange={setOnly} styles={styles} /> : null}
+      {spaces ? <SpaceFilter spaces={spaces} value={only} onChange={onOnly} styles={styles} /> : null}
       <View style={styles.card}>
         <Text style={styles.heading}>What can start work by itself on this Mac</Text>
         <Text style={styles.text}>Each check starts at most one task: the first that can, task switches first, then line switches, then the managed queue.</Text>
