@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Background work runs again on Paseo 0.23
+
+- Fixed: on Paseo 0.23 the dashboard could keep a Paseo client that is closed after one request
+  ("Caller-scoped context.paseo cannot be used after its handler returned"). What needs Paseo then failed: a
+  task could not be started, stopped runs' chats were not read, and the Activity list, the start options of
+  the autopilot and the agent profiles could not be loaded. `hello` could not load this machine's projects,
+  so PRs and MRs were not read either. The dashboard now uses the plugin's own Paseo client.
+
 ### Live no longer repeats its Review section
 
 - Fixed: Live added another copy of the Review section each time it was redrawn, because two sections shared

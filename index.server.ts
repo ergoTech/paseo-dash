@@ -5,6 +5,7 @@ import { resumeCheck, resumeTask } from "./server/autopilot-resume.ts";
 import { cliStopper } from "./server/runner/stop.ts";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { beforeHook } from "./server/hooks.ts";
+import { withOwnClient } from "./server/own-client.ts";
 import { getTaskWithRuns, listInbox, listTasks, readBoard, readRoadmap, releaseCheck, startCheck, uiStartCheck } from "./server/api/reads.ts";
 import {
   addToInbox,
@@ -204,7 +205,9 @@ function within<T>(work: Promise<T>, onLate: (error: unknown) => void): Promise<
   return Promise.race([work.then((value) => ({ done: true as const, value })), late]).finally(() => clearTimeout(timer));
 }
 
-export default function contribute(server: PluginServerContext) {
+export default function contribute(host: PluginServerContext) {
+  // Every handler below gets a client that outlives the call (server/own-client.ts).
+  const server = withOwnClient(host);
   // No I/O here: the first RPC starts the dashboard (lock, spaces, fetch loop).
   const dashboard = new Dashboard({ stopAgent: cliStopper() });
 
