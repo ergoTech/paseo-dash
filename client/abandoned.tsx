@@ -107,7 +107,7 @@ export function AbandonedSection({ items, total, spaces, onOpen, more, navigatio
       {mergedPicked ? <Text style={styles.muted}>Release to todo is off: the selection has merged work, which is not to be started again.</Text> : null}
       {items.map((item) => (
         <View key={item.task} style={styles.row}>
-          <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: picked.has(item.task) }} accessibilityLabel={`Select ${item.task} ${item.title}`} onPress={() => toggle(item.task)} style={{ padding: 8 }}>
+          <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: picked.has(item.task) }} aria-checked={picked.has(item.task)} accessibilityLabel={`Select ${item.task} ${item.title}`} onPress={() => toggle(item.task)} style={{ padding: 8 }}>
             <Text style={styles.text}>{picked.has(item.task) ? "☑" : "☐"}</Text>
           </Pressable>
           <View style={{ flex: 1 }}>

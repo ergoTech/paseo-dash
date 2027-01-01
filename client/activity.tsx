@@ -200,7 +200,7 @@ export function LineActivity({ space, project, navigation, theme, styles, onOpen
       ))}
       {entry && entry.past.length ? (
         <View style={{ gap: 4 }}>
-          <Pressable accessibilityRole="button" accessibilityState={{ expanded: showPast }} onPress={() => setShowPast(!showPast)} style={{ paddingVertical: 4 }}>
+          <Pressable accessibilityRole="button" accessibilityState={{ expanded: showPast }} aria-expanded={showPast} onPress={() => setShowPast(!showPast)} style={{ paddingVertical: 4 }}>
             <Text style={styles.heading}>{`${showPast ? "▾" : "▸"} Earlier · ${entry.past.length}`}</Text>
           </Pressable>
           {showPast ? entry.past.map((p) => <PastRow key={`${p.workspace_id}:${p.archived_at}`} p={p} styles={styles} />) : null}

@@ -16,7 +16,7 @@ import { decodeView, describeFilters, encodeView, EXTENT_MAX, type Extents, type
 import { useChanges, useReachable } from "./changes.ts";
 import { liveState, syncedAt, syncProblems } from "./live-state.ts";
 import { Button, Chip, FoldSection, ItemRow, LineBadge, LiveStrip, Mark, REFRESH_MS, Section, SpaceTag, type Styles, Tabs, Toggle, useStyles } from "./common.tsx";
-import { GLYPH_CHAR } from "./glyphs.ts";
+import { GLYPH_CHAR, stationStatus } from "./glyphs.ts";
 import { glyphStrip, MetroLegend, MetroView } from "./metro.tsx";
 import { AbandonedSection } from "./abandoned.tsx";
 import { MergeDialog, StatusDialog } from "./actions.tsx";
@@ -40,6 +40,7 @@ import { EventsSection } from "./events.tsx";
 import { RecapSection } from "./recap.tsx";
 import { PLUGIN_NAME } from "../shared/edition.ts";
 import { RankButtons } from "./rank.tsx";
+import { focusNode, type FocusMemory, rememberFocus, returnFocus, setInert } from "./web.ts";
 import { repeatsRow } from "./need-card.ts";
 import { NeedCards } from "./reconcile.tsx";
 import { AutopilotSection, StartCandidatesSection, StartNextButton } from "./queue.tsx";
@@ -147,7 +148,36 @@ export function SpaceScreen({ theme, layout, params, navigation }: PluginScreenP
     if (asked) setPeek((state) => open(state, asked));
   }, [params.peek]);
   const shown = onView(peek);
-  const openPeek = useCallback((entry: Peek) => setPeek((state) => open(state, entry)), []);
+  // Focus follows the inspector (client/web.ts): into it on each open, back where it was on close.
+  const root = useRef<View>(null);
+  const head = useRef<View>(null);
+  const body = useRef<View>(null);
+  const side = useRef<View>(null);
+  const opener = useRef<FocusMemory | undefined>(undefined);
+  const [opens, setOpens] = useState(0);
+  const openPeek = useCallback((entry: Peek) => {
+    // Opened from inside the panel, the way back stays the one that opened the panel.
+    opener.current = rememberFocus(side.current) ?? opener.current;
+    setOpens((n) => n + 1);
+    setPeek((state) => open(state, entry));
+  }, []);
+  const covered = Boolean(shown) && layout.compact;
+  // Before the focus effects: what is under the panel must be reachable again when focus returns to it.
+  useEffect(() => {
+    setInert(head.current, covered);
+    setInert(body.current, covered);
+  }, [covered]);
+  useEffect(() => {
+    if (opens) focusNode(side.current);
+  }, [opens]);
+  const wasOpen = useRef(false);
+  useEffect(() => {
+    if (wasOpen.current && !shown) {
+      returnFocus(opener.current, root.current);
+      opener.current = undefined;
+    }
+    wasOpen.current = Boolean(shown);
+  }, [Boolean(shown)]);
   const inspector = useMemo<InspectorContext>(() => ({ open: openPeek, on: shown }), [openPeek, shown]);
   const title = tabs.find((t) => t.id === tab)?.label ?? PLUGIN_NAME;
   const here = useMemo<ScreenLocation>(
@@ -219,8 +249,9 @@ export function SpaceScreen({ theme, layout, params, navigation }: PluginScreenP
   return (
     <Here value={here}>
       <PeekHere value={inspector}>
-        <View style={styles.screen}>
-          <View style={[styles.content, { paddingBottom: 0, gap: 10 }]}>
+        <View ref={root} style={styles.screen}>
+          {/* Under the phone's inspector, the screen is hidden from screen readers (inert does it on the web). */}
+          <View ref={head} accessibilityElementsHidden={covered} importantForAccessibility={covered ? "no-hide-descendants" : "auto"} style={[styles.content, { paddingBottom: 0, gap: 10 }]}>
             <TopBar here={here} space={space} theme={theme} styles={styles} compact={layout.compact} focus={params.search} remember={remembered} onShowAll={showAll} back={false} />
             {params.notice ? <Text style={styles.muted}>{params.notice}</Text> : null}
             <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
@@ -288,7 +319,7 @@ export function SpaceScreen({ theme, layout, params, navigation }: PluginScreenP
             ) : null}
           </View>
           {/* Wide: the inspector beside the tab; phones: over the whole screen (the last child, below). */}
-          <View style={{ flex: 1, flexDirection: "row" }}>
+          <View ref={body} accessibilityElementsHidden={covered} importantForAccessibility={covered ? "no-hide-descendants" : "auto"} style={{ flex: 1, flexDirection: "row" }}>
             <View style={{ flex: 1, minWidth: 0 }}>
               {tab === "roadmap" && allSpaces ? (
                 <SpacesRoadmaps onSpace={(key) => toSpace(key, { tab: "roadmap" })} spaces={spaces} theme={theme} styles={styles} />
@@ -314,13 +345,13 @@ export function SpaceScreen({ theme, layout, params, navigation }: PluginScreenP
                 <InboxTab space={space} spaces={choices} theme={theme} styles={styles} onImport={() => setImporting(true)} query={q} onQuery={setQ} filters={listView.filters} onFilters={setListFilters} />
               )}
             </View>
-            {panel && !layout.compact ? <View style={{ width: INSPECTOR_WIDTH, flexShrink: 0 }}>{panel}</View> : null}
+            {panel && !layout.compact ? <View ref={side} tabIndex={-1} role="region" aria-label="Inspector" style={{ width: INSPECTOR_WIDTH, flexShrink: 0 }}>{panel}</View> : null}
           </View>
           {creating === "task" ? <TaskForm space={space} spaces={choices} initial={{}} open onClose={stopCreating} styles={styles} theme={theme} /> : null}
           {creating === "feature" ? <FeatureForm space={space} spaces={choices} open onClose={stopCreating} styles={styles} theme={theme} /> : null}
           {creating === "release" ? <ReleaseForm space={space} spaces={choices} open onClose={stopCreating} styles={styles} theme={theme} /> : null}
           {importing ? <LaconoteImport space={space} spaces={choices} open onClose={() => setImporting(false)} styles={styles} theme={theme} /> : null}
-          {panel && layout.compact ? <View style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }}>{panel}</View> : null}
+          {panel && layout.compact ? <View ref={side} tabIndex={-1} role="region" aria-label="Inspector" style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }}>{panel}</View> : null}
         </View>
       </PeekHere>
     </Here>
@@ -487,7 +518,7 @@ function LinesList({ map, space, styles, theme }: { map: MetroMap; space: string
     <View style={{ gap: 4 }}>
       <Text style={styles.muted}>{map.columns.map((c) => c.title).join(" ┆ ")}</Text>
       {map.lines.map((line) => (
-        <Pressable key={line.project} accessibilityRole="button" onPress={() => show.line(space, line.project)} style={[styles.row, { paddingVertical: 8 }]}>
+        <Pressable key={line.project} accessibilityRole="button" accessibilityLabel={lineSpoken(map, line.row)} onPress={() => show.line(space, line.project)} style={[styles.row, { paddingVertical: 8 }]}>
           <View style={{ width: 112 }}>
             <LineBadge project={line.project} color={line.color} theme={theme} size="small" />
           </View>
@@ -500,6 +531,15 @@ function LinesList({ map, space, styles, theme }: { map: MetroMap; space: string
   );
 }
 
+/** A line of the list for a screen reader: its marks in words, release by release. */
+function lineSpoken(map: MetroMap, row: number): string {
+  const releases = map.columns.flatMap((column, i) => {
+    const glyphs = map.stations.filter((s) => s.row === row && s.column === i).flatMap((s) => s.tasks.map((t) => t.glyph));
+    return glyphs.length ? [`${column.title}: ${stationStatus(glyphs)}`] : [];
+  });
+  return [`Line ${map.lines[row]?.project}`, ...(releases.length ? releases : ["no tasks"])].join(", ");
+}
+
 function FeatureCards({ map, styles }: { map: MetroMap; styles: Styles }) {
   const show = useShow();
   return (
@@ -509,7 +549,19 @@ function FeatureCards({ map, styles }: { map: MetroMap; styles: Styles }) {
         const stations = map.stations.filter((s) => s.column === ic.column && s.feature === ic.feature);
         const all = stations.flatMap((s) => s.tasks);
         return (
-          <Pressable key={ic.key} accessibilityRole="button" onPress={() => show.feature(ic.feature, ic.title)} style={styles.card}>
+          <Pressable
+            key={ic.key}
+            accessibilityRole="button"
+            accessibilityLabel={[
+              `Feature ${ic.title}`,
+              map.columns[ic.column]?.title,
+              `${all.filter((t) => t.glyph === "done").length} of ${all.length} done`,
+              ic.branch,
+              ...stations.map((s) => `${map.lines[s.row]?.project}: ${stationStatus(s.tasks.map((t) => t.glyph))}`),
+            ].filter(Boolean).join(", ")}
+            onPress={() => show.feature(ic.feature, ic.title)}
+            style={styles.card}
+          >
             <Text style={styles.heading}>{ic.title}</Text>
             <Text style={styles.muted}>{`${map.columns[ic.column]?.title} · ${all.filter((t) => t.glyph === "done").length}/${all.length}${ic.branch ? ` · ${ic.branch}` : ""}`}</Text>
             <Text style={styles.text}>{stations.map((s) => `${map.lines[s.row]?.project} ${GLYPH_CHAR[s.glyph]}`).join("  ")}</Text>
@@ -972,7 +1024,7 @@ function InboxTab({ space, spaces, theme, styles, onImport, query, onQuery, filt
       {total > items.length ? <Text style={styles.muted}>{`Showing ${items.length} of ${total}.`}</Text> : null}
       {items.map((item) => (
         <View key={item.id} style={[styles.card, show.shows({ kind: "task", task: item.id }) ? styles.chipActive : null]}>
-          <Pressable accessibilityRole="button" accessibilityLabel={`Open draft ${item.title}`} onPress={() => show.task(item.id, { title: item.title, list: drafts })} style={{ gap: 4 }}>
+          <Pressable accessibilityRole="button" accessibilityLabel={[`Open draft ${item.title}`, spaces ? `space ${spaceOfId(item.id)}` : "", item.id, item.project || "no project yet", item.assignee, item.meeting_title, ...item.labels.map((l) => `label ${l}`)].filter(Boolean).join(", ")} onPress={() => show.task(item.id, { title: item.title, list: drafts })} style={{ gap: 4 }}>
             <View style={styles.row}>
               <Mark glyph="todo" theme={theme} />
               {spaces ? <SpaceTag space={spaceOfId(item.id)} theme={theme} /> : null}

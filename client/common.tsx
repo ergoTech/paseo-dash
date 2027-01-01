@@ -70,6 +70,13 @@ export function Mark({ glyph, theme, size = 15 }: { glyph: Glyph; theme: Theme; 
   );
 }
 
+/*
+ * react-native-web drops `accessibilityState`, so the web and desktop apps hear a state only through
+ * aria-* props: pass both. Two of them are missing from React Native's types, hence these.
+ */
+const webPressed = (pressed: boolean): object => ({ "aria-pressed": pressed });
+const webCurrent = (current: boolean): object => (current ? { "aria-current": true } : {});
+
 export function Chip({
   label,
   active,
@@ -88,6 +95,7 @@ export function Chip({
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel}
       accessibilityState={{ selected: Boolean(active) }}
+      {...(active === undefined ? {} : webPressed(active))}
       onPress={onPress}
       style={[styles.chip, active ? styles.chipActive : null]}
     >
@@ -122,6 +130,7 @@ export function Tabs<T extends string>({ tabs, value, onChange, styles, theme, s
             key={tab.id}
             accessibilityRole="tab"
             accessibilityState={{ selected: active }}
+            aria-selected={active}
             onPress={() => onChange(tab.id)}
             style={{ paddingVertical: small ? 4 : 8, paddingHorizontal: small ? 8 : 12, marginBottom: -1, borderBottomWidth: 2, borderBottomColor: active ? theme.colors.accent : "transparent" }}
           >
@@ -139,6 +148,7 @@ export function Toggle({ label, value, onChange, theme }: { label: string; value
     <Pressable
       accessibilityRole="switch"
       accessibilityState={{ checked: value }}
+      aria-checked={value}
       accessibilityLabel={label}
       onPress={() => onChange(!value)}
       style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingVertical: 4, paddingHorizontal: 8, borderRadius: 6, backgroundColor: value ? theme.colors.surface2 : "transparent" }}
@@ -351,6 +361,7 @@ export function ItemRow({
       accessibilityRole={onPress ? "button" : "text"}
       accessibilityLabel={[glyph ? GLYPH_LABEL[glyph] : "", space ? `space ${space}` : "", title, note ?? "", quote ?? "", ...(labels ?? []).map((l) => `label ${l.name}`)].filter(Boolean).join(", ")}
       accessibilityState={active ? { selected: true } : undefined}
+      {...webCurrent(Boolean(active))}
       onPress={onPress}
       style={[styles.row, { paddingVertical: 6 }, active ? { backgroundColor: theme.colors.surface2, borderRadius: 6, marginHorizontal: -6, paddingHorizontal: 6 } : null]}
     >
