@@ -161,3 +161,67 @@ export function dropTarget(node: unknown, handlers: { over?: () => void; drop: (
     el.removeEventListener("drop", drop);
   };
 }
+
+/** The parts of a DOM element focus handling needs; on the web a View's ref is one. */
+interface FocusNode {
+  isConnected?: boolean;
+  focus?(): void;
+  getAttribute?(name: string): string | null;
+  getClientRects?(): { length: number };
+  contains?(other: unknown): boolean;
+  querySelector?(selector: string): unknown;
+  querySelectorAll?(selector: string): ArrayLike<unknown>;
+  setAttribute?(name: string, value: string): void;
+  removeAttribute?(name: string): void;
+}
+
+/** What has the keyboard's focus; undefined when nothing does, and off the web. */
+function focused(): FocusNode | undefined {
+  if (Platform.OS !== "web") return undefined;
+  const page = (globalThis as unknown as { document?: { activeElement?: unknown; body?: unknown } }).document;
+  const active = page?.activeElement;
+  return active && active !== page?.body ? (active as FocusNode) : undefined;
+}
+
+/** Focuses `node` (a View's ref) on the web; false when it cannot take focus (gone, or not shown). */
+export function focusNode(node: unknown): boolean {
+  const el = node as FocusNode | null | undefined;
+  if (Platform.OS !== "web" || !el?.focus || el.isConnected === false || el.getClientRects?.().length === 0) return false;
+  el.focus();
+  return true;
+}
+
+/** Where focus was: the element, and its name to find it again if the screen drew it anew. */
+export interface FocusMemory {
+  node: unknown;
+  label: string;
+}
+
+/** The focus to return to later; undefined when there is none or it is inside `except`. */
+export function rememberFocus(except: unknown): FocusMemory | undefined {
+  const el = focused();
+  if (!el || (except as FocusNode | null)?.contains?.(el)) return undefined;
+  return { node: el, label: el.getAttribute?.("aria-label") ?? "" };
+}
+
+/**
+ * Gives focus back after something that held it closed: to what `memory` names, the element itself
+ * or one of the same name under `root`, else to `root`'s selected tab. Focus that the person has
+ * already moved elsewhere stays there.
+ */
+export function returnFocus(memory: FocusMemory | undefined, root: unknown): void {
+  if (focused()) return;
+  if (focusNode(memory?.node)) return;
+  const el = root as FocusNode | null;
+  const named = memory?.label ? Array.from(el?.querySelectorAll?.("[aria-label]") ?? []).find((n) => (n as FocusNode).getAttribute?.("aria-label") === memory.label) : undefined;
+  if (focusNode(named)) return;
+  focusNode(el?.querySelector?.('[role="tab"][aria-selected="true"]'));
+}
+
+/** Takes what is under `node` (a View's ref) out of the Tab order and the screen reader's reach on the web. */
+export function setInert(node: unknown, inert: boolean): void {
+  const el = node as FocusNode | null;
+  if (Platform.OS !== "web" || !el?.setAttribute || !el.removeAttribute) return;
+  if (inert) el.setAttribute("inert", "");
+  else el.removeAttribute("inert");
+}

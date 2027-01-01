@@ -48,6 +48,7 @@ export function Swatches({ value, onPick, theme, what = "Line color" }: { value:
             key={color}
             accessibilityRole="radio"
             accessibilityState={{ checked: chosen }}
+            aria-checked={chosen}
             accessibilityLabel={`${what} ${color}`}
             onPress={() => onPick(color)}
             style={{ width: 28, height: 28, borderRadius: 14, borderWidth: 2, borderColor: chosen ? theme.colors.foreground : "transparent", alignItems: "center", justifyContent: "center" }}

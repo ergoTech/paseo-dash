@@ -209,7 +209,7 @@ export function OwnerQueuePopover({ theme, layout }: PluginButtonContentProps) {
         ))}
         {data?.waiting.length ? (
           <View style={{ paddingTop: 8 }}>
-            <Pressable accessibilityRole="button" accessibilityState={{ expanded: open }} onPress={() => setOpen(!open)}>
+            <Pressable accessibilityRole="button" accessibilityState={{ expanded: open }} aria-expanded={open} onPress={() => setOpen(!open)}>
               <Text style={{ color: theme.colors.foregroundMuted, fontSize: 14 }}>{`${open ? "▾" : "▸"} Чекає на умову: ${data.waiting.length}`}</Text>
             </Pressable>
             {open ? data.waiting.map((item) => <Item key={item.id} item={item} ready={false} theme={theme} />) : null}

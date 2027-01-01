@@ -133,6 +133,7 @@ export function LaconoteImport({ space: fixed, spaces = [], open, onClose, style
                           accessibilityRole="checkbox"
                           accessibilityLabel={item.text}
                           accessibilityState={{ checked, disabled: item.imported }}
+                          aria-checked={checked}
                           disabled={item.imported}
                           onPress={() => toggle(item.text)}
                           style={[styles.row, { alignItems: "flex-start", opacity: item.imported ? 0.6 : 1 }]}

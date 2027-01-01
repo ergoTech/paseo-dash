@@ -114,6 +114,7 @@ export function IssueImport({ space: fixed, spaces = [], open, onClose, styles, 
                   accessibilityRole="checkbox"
                   accessibilityLabel={`#${issue.number} ${issue.title}`}
                   accessibilityState={{ checked, disabled: taken }}
+                  aria-checked={checked}
                   disabled={taken}
                   onPress={() => toggle(issue.number)}
                   style={[styles.row, { alignItems: "flex-start", opacity: taken ? 0.6 : 1 }]}

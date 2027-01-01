@@ -10,13 +10,14 @@ import { tasksUpdateRpc } from "../shared/api.ts";
 import { type BoardColumn, type BoardMove, BOARD_COLUMN_LIMIT, BOARD_DONE_LIMIT, boardMove, rankBlocked, RANKED_COLUMNS, uiBoardRpc } from "../shared/board.ts";
 import { EXTENT_MAX, type Extents, type ListFilters } from "../shared/list-view.ts";
 import { ELIGIBILITY_TITLE, NOT_CHECKED_TEXT } from "../shared/eligibility.ts";
-import { overlapText } from "../shared/live.ts";
+import { liveSpoken, overlapText } from "../shared/live.ts";
 import { tasksArchiveRpc, tasksRankRpc } from "../shared/ui.ts";
 import { ArchiveTasksDialog, StatusDialog } from "./actions.tsx";
 import { Button, Chip, isWebUrl, LabelChips, Mark, REFRESH_MS, SpaceTag, type Styles } from "./common.tsx";
 import { TaskFormFor, useRefresh } from "./forms.tsx";
 import { SpaceFilter, TaskFilters, useOptionsOf, useSpaceOptions, withColors } from "./labels.tsx";
 import { LiveLine } from "./live.tsx";
+import { GLYPH_LABEL } from "./glyphs.ts";
 import { useShow } from "./nav.ts";
 import { RankButtons } from "./rank.tsx";
 import { draggable, dropTarget, onPageKey, onView } from "./web.ts";
@@ -317,6 +318,32 @@ function Column({ column, archived, onArchiveAll, onArchive, total, tasks, over,
   );
 }
 
+/** The card's name for a screen reader: all it shows, since the name replaces its texts. */
+function cardSpoken(card: Card, column: BoardColumn, space: string | undefined): string {
+  return [
+    `Open ${card.title}`,
+    GLYPH_LABEL[card.glyph],
+    `in ${card.archived ? "Archived" : COLUMN_TITLE[column]}`,
+    space ? `space ${space}` : "",
+    card.id,
+    card.priority,
+    card.project || (card.status === "inbox" ? "no project yet" : ""),
+    card.assignee,
+    card.activity,
+    card.live ? `the agent is ${liveSpoken(card.live, 0, false)}` : "",
+    card.overlaps?.length ? `warning: also changed here by ${card.overlaps.map(overlapText).join("; ")}` : "",
+    card.blocked_by && !card.eligibility?.some((r) => r.kind === "dependency") ? `waits for ${card.blocked_by}` : "",
+    ...(card.eligibility?.map((r) => (r.kind === "dependency" ? r.reason : `${ELIGIBILITY_TITLE[r.kind]}: ${r.reason}. Next: ${r.next}`)) ?? []),
+    card.status === "todo" && RANKED_COLUMNS.has(column) && !card.eligibility?.length ? NOT_CHECKED_TEXT : "",
+    (card.needs === "merged" || card.needs === "qa") && card.next ? `merged work waits: ${card.next}` : "",
+    card.unheld ? "no run holds it" : "",
+    card.quote && card.matched_in && card.matched_in !== "title" && card.matched_in !== "id" ? `${card.matched_in.replace("_", " ")}: ${card.quote}` : "",
+    ...(card.labels ?? []).map((name) => `label ${name}`),
+  ]
+    .filter(Boolean)
+    .join(", ");
+}
+
 /** What "Mark done" says about a card whose work was merged outside the dashboard. */
 function mergedNote(card: Card): string {
   const prs = (card.merged ?? []).map((pr) => pr.label).join(", ");
@@ -359,7 +386,7 @@ function BoardCard({ card, column, active, onOpen, onDrop, onDragEnd, act, onArc
   const note = [card.id, card.priority, card.project || (card.status === "inbox" ? "no project yet" : ""), card.assignee, card.activity].filter(Boolean).join(" · ");
   return (
     <View ref={ref} style={[styles.card, { gap: 4 }, active ? styles.chipActive : null]}>
-      <Pressable accessibilityRole="button" accessibilityLabel={`Open ${card.title}`} onPress={onOpen} style={{ gap: 4 }}>
+      <Pressable accessibilityRole="button" accessibilityLabel={cardSpoken(card, column, space)} onPress={onOpen} style={{ gap: 4 }}>
         <View style={[styles.row, { alignItems: "flex-start" }]}>
           <Mark glyph={card.glyph} theme={theme} />
           {space ? <SpaceTag space={space} theme={theme} /> : null}
